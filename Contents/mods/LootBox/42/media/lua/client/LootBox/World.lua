@@ -1174,18 +1174,30 @@ function World:walkTargets(point, visited, place)
             end
         end
         Sort(rects, function(value) return value.away, value.y1, value.x1 end)
-        -- In each rectangle, the tiles within 30 of its point nearest the target: farther ones are worse.
-        -- Unloaded tiles cost little, so only loaded ones count against the budget; the reach is bounded too.
+        -- Each rectangle outward from its point nearest the target, every third tile, so the nearer
+        -- ones come first. Unloaded tiles cost little, so only loaded ones count against the budget;
+        -- the reach is bounded too.
+        local function outward(first, last, from)
+            -- The rectangle's own grid of every third tile, from its second, whatever the target.
+            first = first + math.min(1, last - first)
+            from = math.max(first, first + math.floor((from - first) / 3) * 3)
+            local values, step = {}, 0
+            while from - step >= first or from + step <= last do
+                if from + step <= last then values[#values + 1] = from + step end
+                if step > 0 and from - step >= first then values[#values + 1] = from - step end
+                step = step + 3
+            end
+            return values
+        end
         local budget, reach = 1500, 20000
         for _, rect in ipairs(rects) do
             if budget <= 0 or reach <= 0 or #candidates >= 16 then break end
             local cx = math.max(rect.x1, math.min(rect.x2 - 1, point.x))
             local cy = math.max(rect.y1, math.min(rect.y2 - 1, point.y))
-            local x1, x2 = math.max(rect.x1, cx - 30), math.min(rect.x2 - 1, cx + 30)
-            local y1, y2 = math.max(rect.y1, cy - 30), math.min(rect.y2 - 1, cy + 30)
-            for y = y1 + math.min(1, y2 - y1), y2, 3 do
+            local columns = outward(rect.x1, rect.x2 - 1, cx)
+            for _, y in ipairs(outward(rect.y1, rect.y2 - 1, cy)) do
                 if budget <= 0 or reach <= 0 then break end
-                for x = x1 + math.min(1, x2 - x1), x2, 3 do
+                for _, x in ipairs(columns) do
                     reach = reach - 1
                     if consider(x, y, level, rect.owned) then budget = budget - 1 end
                     if budget <= 0 or reach <= 0 then break end

@@ -526,10 +526,22 @@ case("In a huge room the frontier is looked for near the side facing the target"
         getX2 = function() return 240 end, getY2 = function() return 240 end}
     local room = {getZ = function() return 0 end, getBuilding = function() return definition end,
         getRects = function() return list({rectangle}) end}
-    f.square(231, 228)
+    f.square(232, 229)
     local targets = f.world:walkTargets({x = 300, y = 230, z = 0}, {}, {rooms = {room}, buildings = {[definition] = true}})
     equal(targets and #targets, 1)
-    equal(targets[1].x .. "," .. targets[1].y, "231,228", "A tile 231 tiles away, beyond a scan from the far corner")
+    equal(targets[1].x .. "," .. targets[1].y, "232,229", "A tile 232 tiles away, beyond a scan from the far corner")
+end)
+
+case("A long corridor's only loaded tile is found though it is far from the target end", function(f)
+    local definition = {}
+    local rectangle = {getX = function() return 0 end, getY = function() return 0 end,
+        getX2 = function() return 240 end, getY2 = function() return 3 end}
+    local room = {getZ = function() return 0 end, getBuilding = function() return definition end,
+        getRects = function() return list({rectangle}) end}
+    f.square(31, 1)
+    local targets = f.world:walkTargets({x = 300, y = 1, z = 0}, {}, {rooms = {room}, buildings = {[definition] = true}})
+    equal(targets and #targets, 1)
+    equal(targets[1].x .. "," .. targets[1].y, "31,1", "Thirty-one tiles in, 269 from the target")
 end)
 
 case("Current-floor frontiers can lead toward stairs in an unloaded upper wing", function(f)

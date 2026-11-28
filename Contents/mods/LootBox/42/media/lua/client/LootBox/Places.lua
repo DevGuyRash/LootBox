@@ -24,6 +24,10 @@ end
 
 local function integer(value) return type(value) == "number" and value == math.floor(value) end
 
+-- A missing tile is out of sight only where the ground under it is too; over loaded ground it is
+-- open air, or earth below a basement.
+local function unseen(cell, x, y) return cell:getGridSquare(x, y, 0) == nil end
+
 -- The game's own name for a kind of room, the one it gives the keys to such places.
 local names = {}
 function Places.typeName(raw)
@@ -49,7 +53,7 @@ local function rectsOf(def)
 end
 
 -- The building records that share this one's ground or stand on it, as a basement does.
--- Also returns the records whose neighbours were all found.
+-- Also returns, for each record whose neighbours were all found, the list of them.
 local function stacked(grid, first)
     local found, order, cursor, expanded = {[first] = true}, {first}, 1, {}
     local near = ArrayList and ArrayList.new()
@@ -59,14 +63,15 @@ local function stacked(grid, first)
         near:clear()
         call(grid, "getBuildingsIntersecting", call(def, "getX") - 1, call(def, "getY") - 1, (call(def, "getW") or 0) + 2,
             (call(def, "getH") or 0) + 2, near)
-        local whole = true
+        local whole, touching = true, {}
         for index = 0, near:size() - 1 do
             local other = near:get(index)
+            if other and other ~= def then touching[#touching + 1] = other end
             if other and not found[other] then
                 if #order < MAX_BUILDINGS then found[other] = true; order[#order + 1] = other else whole = false end
             end
         end
-        expanded[def] = whole
+        expanded[def] = whole and touching
     end
     return order, expanded
 end
@@ -124,7 +129,7 @@ local function between(cell, a, b, wantOpen, measureOnly)
     local function look(x1, y1, x2, y2)
         if measureOnly or open or walked and not wantOpen then return end
         local from, to = cell:getGridSquare(x1, y1, z), cell:getGridSquare(x2, y2, z)
-        if not from or not to then unknown = true
+        if not from or not to then unknown = unknown or unseen(cell, x1, y1) or unseen(cell, x2, y2)
         elseif from:isDoorTo(to) then walked = true
         elseif not (from:isWallTo(to) or from:isWindowTo(to)) then walked, open = true, true end
     end
@@ -166,7 +171,10 @@ local function landing(cell, x, y, z, square)
     else return nil end
     for _ = 1, 3 do
         local step = cell:getGridSquare(x + dx, y + dy, z)
-        if not step then return nil, nil, true end
+        if not step then
+            if unseen(cell, x + dx, y + dy) then return nil, nil, true end
+            break
+        end
         if not (dy ~= 0 and step:HasStairsNorth() or dx ~= 0 and step:HasStairsWest()) then break end
         x, y = x + dx, y + dy
     end
@@ -192,7 +200,7 @@ local function stairsUp(cell, room, nearby)
             for y = y1 + (3 - (x + y1) % 3) % 3, y2, 3 do
                 pause()
                 local square = cell:getGridSquare(x, y, room.z)
-                if not square then unknown = true
+                if not square then unknown = unknown or unseen(cell, x, y)
                 elseif square:HasStairs() then
                     local lx, ly, hidden = landing(cell, x, y, room.z, square)
                     unknown = unknown or hidden == true
@@ -380,14 +388,15 @@ local function bigRooms()
     return found
 end
 
--- A place's name. A kind of room names it when most of its named rooms are of that kind and named
--- rooms are at least a quarter of it, as in a gun store or a motel. Otherwise a kind on the game's
--- list of rooms that name whole buildings does, as wards make a hospital of all its offices.
--- Otherwise it has none here; see answer().
+-- A place's name. A kind of room names it when most of its named rooms are of that kind and there
+-- are three of them or named rooms are a quarter of the place, as in a gun store or a motel; one
+-- office in a police station says little. Otherwise a kind on the game's list of rooms that name
+-- whole buildings does when it is a third of the named rooms, as wards make a hospital of all its
+-- offices, but one stockroom does not make a mall a warehouse. Otherwise see answer().
 local function place(rooms)
     local result = {rooms = {}, buildings = {}, floors = {}, area = 0, count = #rooms}
     local floors, count, area, whole = {}, {}, {}, nil
-    local bigKinds, wholeRank = bigRooms(), nil
+    local bigKinds = bigRooms()
     local named = 0
     for _, room in ipairs(rooms) do
         result.rooms[#result.rooms + 1] = room.def
@@ -399,7 +408,7 @@ local function place(rooms)
             named = named + 1
             count[name], area[name] = (count[name] or 0) + 1, (area[name] or 0) + room.area
             local rank = bigKinds[room.name]
-            if rank and (not wholeRank or rank < wholeRank) then whole, wholeRank = name, rank end
+            if rank then whole = whole or {}; whole[name] = rank end
         end
     end
     Sort(result.floors)
@@ -409,7 +418,14 @@ local function place(rooms)
             best = name
         end
     end
-    if best and count[best] * 2 > named and named * 4 >= #rooms then result.name = best else result.name = whole end
+    if best and count[best] * 2 > named and (count[best] >= 3 or named * 4 >= #rooms) then result.name = best
+    else
+        -- The earliest such kind in the game's list that is a real part of the place: a third of its named rooms.
+        local rank
+        for name, order in pairs(whole or {}) do
+            if count[name] * 3 >= named and (not rank or order < rank) then result.name, rank = name, order end
+        end
+    end
     return result
 end
 
@@ -486,8 +502,14 @@ local function graphOf(grid, record)
     -- Kept for the records read in full, whose neighbours were all read too; the rest are only its edge.
     local byDef, records = {}, {[record] = true}
     for _, room in ipairs(rooms) do byDef[room.def] = room end
-    for _, def in ipairs(defs) do if expanded[def] and full[def] then records[def] = true end end
-    local find, join, open, neighbours, assumed = connect(rooms, getCell())
+    for _, def in ipairs(defs) do
+        local whole = expanded[def] and full[def]
+        for _, other in ipairs(whole and expanded[def] or {}) do whole = whole and full[other] end
+        if whole then records[def] = true end
+    end
+    local find, join, open, neighbours, guesses = connect(rooms, getCell())
+    local assumed, seen = {}, {}
+    for _, room in ipairs(guesses) do if not seen[room] then seen[room] = true; assumed[#assumed + 1] = room end end
     settle(rooms, find, join, neighbours)
     kindred(rooms, find, join)
     return {rooms = rooms, byDef = byDef, records = records, find = find, open = open, assumed = assumed}
@@ -546,7 +568,7 @@ local function answer(graph, here)
     end
     -- The game names a key by any room of its record; a shop next door is not this place.
     for _, room in ipairs(rooms) do
-        if text and room.name == raw and find(room.index) ~= root then text = nil end
+        if text and room.name == raw and find(room.index) ~= root and result.building.buildings[room.building] then text = nil end
     end
     result.building.name = text
     return result
@@ -556,10 +578,14 @@ local graphs, answers, warming = {}, {}, {}
 
 -- Whether the graph assumed how rooms near this spot connect; there the world soon loads and can say.
 guessed = function(graph, x, y)
+    local spot = x .. ":" .. y
+    if graph.spot == spot then return graph.near end
+    local near = false
     for _, room in ipairs(graph.assumed) do
-        if room.x and room.x - CLOSE <= x and x <= room.x2 + CLOSE and room.y - CLOSE <= y and y <= room.y2 + CLOSE then return true end
+        if room.x and room.x - CLOSE <= x and x <= room.x2 + CLOSE and room.y - CLOSE <= y and y <= room.y2 + CLOSE then near = true; break end
     end
-    return false
+    graph.spot, graph.near = spot, near
+    return near
 end
 
 local function fresh(record, stamp, x, y)

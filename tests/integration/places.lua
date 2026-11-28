@@ -321,6 +321,29 @@ test("a police station with one office among its rooms is named for its zone", f
     equal(assert(Places.around(m.player(1, 1, 0))).building.name, "Police Station", "One named room in ten says little")
 end)
 
+test("one stockroom of a kind that names whole buildings does not name a mall", function()
+    local m = map()
+    local record = m.record()
+    for index, kind in ipairs({"gunstore", "gardenstore", "grocery", "office", "cafeteria", "motelroom"}) do
+        m.room(record, kind, 0, {index * 4, 0, 4, 4})
+        m.room(record, "hall", 0, {index * 4, 4, 4, 2}); m.door(index * 4 + 1, 3, index * 4 + 1, 4)
+        if index > 1 then m.opening(m.rooms[#m.rooms], m.rooms[#m.rooms - 2]) end
+    end
+    m.keyName = function() return "Police" end
+    equal(assert(Places.around(m.player(5, 1, 0))).building.name, "Police Station", "Six shops, one each: the place's own name is the zone's")
+end)
+
+test("open air above loaded ground is not out of sight", function()
+    local m = map()
+    local record = m.record()
+    m.room(record, "grocery", 1, {0, 0, 6, 6})
+    m.room(record, "office", 2, {0, 0, 6, 6})
+    m.loaded = function(x, y, z) return not (z == 1 and x == 5) end
+    local here = assert(Places.around(m.player(1, 1, 1)))
+    equal(names(here.building), "grocery", "No stairs, and nothing unseen to assume them")
+    equal(here.provisional, false)
+end)
+
 test("a huge record read to the limit leaves its small neighbour its own answer", function()
     local m = map()
     local huge, small = m.record(), m.record()
