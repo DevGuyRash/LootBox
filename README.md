@@ -27,8 +27,10 @@ Right-click an item, a container, a container's icon or title, a vehicle, or the
 | An item | All of that type, of its category, or of one of your categories: put in the open container, put away, haul, drop, throw away, or take. Then **Belongs here** (one click: every one of its kind goes in the container it lies in, or the open one), **Where it goes** (any of your storage, for its kind, its category or only this one, with Show me), **Pick up when looting** and **Keep** (each for every one of its kind or only this one), and **Categories**. |
 | A container, its icon, its NeatUI title or its empty space | The object's original options (for example Turn on, Settings, Disassemble), then **Take everything**, **Take my loot list**, **Take what I already carry**, **Move contents**, **Put in**, **Throw away contents**, and **Belongs here**: its labels, labelling it with the categories or the exact items inside, anything else, when to fill it, and copy, paste and clear. |
 | A vehicle | **Load**, **My vehicle**, and the compartments you can reach. |
-| The ground | **Around here**: within reach, this room, this building, or an area you mark. |
+| The ground | **Around here**: within reach, this room, this floor, this building, or an area you mark. |
 | The ground, while a job runs | **Job: ...** with Pause, Resume, Stop and Show progress. |
+
+A room, floor or building is what you can walk through from where you stand, read from the game's own map: two shops that share one of the game's building records are two buildings, a house and its basement are one, and a hospital or a research facility is all its floors. Each row says how big the place is and is offered only when it is larger than the one before; on a terrace or balcony it is **The building here**, on a roof **The building below**. Buildings are named by their rooms as the game names their keys, such as Hospital, Gun Store, Motel or Residence.
 
 Choosing an action starts it at once. A strip appears when a job takes a while or needs you. It can be dragged, hidden, and clicked open for notes. Press the job key (**F7**, rebindable) to bring it back, or to open the planner when nothing is running.
 

@@ -22,7 +22,7 @@ Help.topics = {
         steps = {
             "Build a loot list once: right-click things you like and tick Pick up when looting, or use the Loot list page.",
             "Stand in the room and right-click the floor. Choose LootBox, Around here, This room, Take my loot list.",
-            "This building works the same way and walks every floor it can reach.",
+            "This floor and This building work the same way. A building is what you can walk through from where you stand: two shops in one block are two buildings, and a basement belongs to the house above it. The row's tooltip says how many floors and rooms it has.",
             "Items go into your bags first, next to similar items, then into your main inventory.",
         },
         notes = { "Keep, favorite, worn and held items stay with you.", "A place your character cannot reach is listed in the notes instead of being retried forever." },

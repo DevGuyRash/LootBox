@@ -37,6 +37,17 @@ end
 package.loaded["LootBox/Jobs"] = nil
 local Jobs = require "LootBox/Jobs"
 require = originalRequire
+-- Places reads the world map, which these doubles do not have. Here "this room" is the fixture's room record,
+-- made of the tiles in f.roomSquares (tests/integration/places.lua covers Places itself).
+package.loaded["LootBox/Places"] = {
+    around = function()
+        local f = active
+        local place = {rooms = {f.roomDef}, buildings = {[f.buildingDef] = true}}
+        return {where = "inside", z = 0, room = place, floor = place, building = place}
+    end,
+    warm = function() end,
+    forget = function() end,
+}
 local World = require "LootBox/World"
 local Categories = require "LootBox/Categories"
 
@@ -77,7 +88,25 @@ local function fixture()
     f.square = square
     f.at = square(0, 0)
     f.roomSquares = {f.at}
-    f.room = {getSquares = function() return list(f.roomSquares) end, getName = function() return "kitchen" end}
+    f.buildingDef = {getIDString = function() return "house" end}
+    local function tile(square)
+        return {getX = function() return square.x end, getY = function() return square.y end,
+            getX2 = function() return square.x + 1 end, getY2 = function() return square.y + 1 end}
+    end
+    f.roomDef = {getIDString = function() return "kitchen" end, getName = function() return "kitchen" end,
+        getZ = function() return 0 end, getBuilding = function() return f.buildingDef end,
+        getRects = function()
+            local rects = {}
+            for _, square in ipairs(f.roomSquares) do if square.z == 0 then rects[#rects + 1] = tile(square) end end
+            return list(rects)
+        end,
+        contains = function(_, x, y)
+            for _, square in ipairs(f.roomSquares) do if square.x == x and square.y == y and square.z == 0 then return true end end
+            return false
+        end}
+    f.room = {getName = function() return "kitchen" end, getRoomDef = function() return f.roomDef end,
+        getSquares = function() return list(f.roomSquares) end}
+    f.roomDef.getIsoRoom = function() return f.room end
 
     function f.near(target)
         return target ~= nil and target.z == f.at.z and not (f.wall and f.wall(f.at, target)) and math.abs(target.x - f.at.x) <= 1 and math.abs(target.y - f.at.y) <= 1
@@ -1672,7 +1701,7 @@ case("an error while checking protection protects the item", function(f)
     assert(f.run(f.request({kind = "inventory"})).done == 0 and crate:contains(item))
 end)
 
-case("menu questions describe containers, the room and what is carried without changing anything", function(f)
+case("menu questions describe containers, the place and what is carried without changing anything", function(f)
     f.world.graph = assert(Categories.new({{id = "custom:camp", name = "Camp", types = {"Base.Rope"}}}))
     local crate = f.crate(f.square(5, 0), "crate")
     crate.capacity = 60
@@ -1703,10 +1732,15 @@ case("menu questions describe containers, the room and what is carried without c
     f.crate(f.square(6, 0), "empty")
     local unopened = f.crate(f.square(7, 0), "unopened"); unopened.explored = false
     f.drop(f.square(5, 0), "Base.Leaf")
-    local room = f.world:roomFacts(f.at)
-    assert(room.name == "kitchen" and room.containers == 2 and room.groundItems == 1 and not room.truncated)
-    f.room = nil
-    assert(f.world:roomFacts(f.at) == nil)
+    local here = assert(package.loaded["LootBox/Places"].around()).room
+    local room = f.world:placeFacts(here)
+    assert(room.containers == 2 and room.groundItems == 1 and not room.truncated and not room.unloaded)
+    local away = {getIsoRoom = function() return nil end}
+    local split = f.world:placeFacts({rooms = {f.roomDef, away}})
+    assert(split.containers == 2 and split.groundItems == 1 and split.unloaded, "What is loaded still counts")
+    f.roomDef.getArea = function() return #f.roomSquares + 5 end
+    assert(f.world:placeFacts(here).unloaded, "A room with tiles still to load is not known to be empty")
+    f.roomDef.getArea = nil
 end)
 
 case("menu questions about labels, bins and the vehicle come from saved state", function(f)

@@ -16,7 +16,7 @@
 -- world:countCarriedCategory(id, exclude)      -> the same for a native or custom category
 -- world:countCarriedFilter(filter)             -> the same for a filter
 --                                          exclude leaves out what lies inside that container.
--- world:roomFacts(square)               -> {name, containers, groundItems, truncated}, or nil outside a room
+-- world:placeFacts(place)              -> {containers, groundItems, truncated, unloaded} for a place from Places
 -- world:deletionAllowed()               -> boolean, false where a server forbids emptying cans
 -- world:knownBins(near)                 -> list of {key, point, capacity, away}, nearest first; away is in tiles from
 --                                          the player or from near, whichever is closer
@@ -172,7 +172,7 @@ end
 local function readRoom(room, result)
     local squares = room:getSquares()
     local count = squares:size()
-    result.truncated = count > MAX_SQUARES
+    result.truncated = result.truncated or count > MAX_SQUARES
     local function add(container)
         if container and (not container:isExplored() or not container:getItems():isEmpty()) then
             result.containers = result.containers + 1
@@ -188,14 +188,21 @@ local function readRoom(room, result)
         for slot = 0, corpses:size() - 1 do add(call(corpses:get(slot), "getContainer")) end
         result.groundItems = result.groundItems + tile:getWorldObjects():size()
     end
+    return count
 end
 
-function Facts:roomFacts(square)
-    local room = call(square, "getRoom")
-    if not room then return nil end
-    local result = {name = call(room, "getName"), containers = 0, groundItems = 0, truncated = false}
-    local ok, err = pcall(readRoom, room, result)
-    if not ok then Log.fault(nil, "Facts.roomFacts", err) end
+-- What the loaded part of a place from Places holds; unloaded says some of it is out of sight.
+function Facts:placeFacts(place)
+    local result = {containers = 0, groundItems = 0, truncated = false, unloaded = false}
+    for _, def in ipairs(place.rooms) do
+        local room = call(def, "getIsoRoom")
+        if room then
+            local ok, read = pcall(readRoom, room, result)
+            if not ok then Log.fault(nil, "Facts.placeFacts", read)
+            -- The game can make a room before its tiles have loaded.
+            elseif type(read) == "number" and read < (call(def, "getArea") or 0) then result.unloaded = true end
+        else result.unloaded = true end
+    end
     return result
 end
 

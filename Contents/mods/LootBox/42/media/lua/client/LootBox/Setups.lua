@@ -10,7 +10,7 @@ Setups.defaults = { pourLootToLoot = false, pourMainOnly = false, pourEquippedFi
     condenseButton = true, condenseRebalance = false, condenseUseUnequipped = false, condenseNested = false,
     storageTitles = true, storageTips = true, putAwayButton = true, autoPutAway = false }
 
-local scopes = { inventory = true, container = true, lootPane = true, reach = true, room = true,
+local scopes = { inventory = true, container = true, lootPane = true, reach = true, room = true, floor = true,
     building = true, area = true, labeled = true }
 local destinations = { inventory = true, floor = true, container = true,
     vehicle = true, labels = true, trash = true, matching = true }

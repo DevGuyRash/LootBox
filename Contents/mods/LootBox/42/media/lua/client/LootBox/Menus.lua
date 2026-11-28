@@ -13,6 +13,7 @@ local Selection = require "LootBox/Selection"
 local ObjectMenu = require "LootBox/ObjectMenu"
 local Focus = require "LootBox/ContainerFocus"
 local PaneClicks = require "LootBox/PaneClicks"
+local Places = require "LootBox/Places"
 local StorageMenu = require "LootBox/StorageMenu"
 
 local Menus = {}
@@ -33,7 +34,7 @@ local icons = {
     label = "Item_Pencil", more = "media/ui/craftingMenus/Icon_List.png", keep = "media/ui/LootableMaps/map_lock.png",
     list = "media/ui/LootableMaps/map_checkmark.png", newCategory = "media/ui/Entity/BTN_Plus_Icon_48x48.png",
     tag = "media/ui/Entity/icon_link_io.png", around = "media/ui/LootableMaps/map_target.png", reach = "media/ui/LootableMaps/map_o.png",
-    room = "media/ui/LootableMaps/map_house.png", building = "media/ui/LootableMaps/map_skyscraper.png",
+    room = "media/ui/LootableMaps/map_house.png", floor = "media/ui/LootableMaps/map_columns.png", building = "media/ui/LootableMaps/map_skyscraper.png",
     area = "media/ui/LootableMaps/map_diamond.png", preset = "media/ui/LootableMaps/map_vhs.png", plan = "media/ui/LootableMaps/map_gears.png",
     amount = "media/ui/LootableMaps/map_spade.png", inside = "media/ui/LootableMaps/map_door.png", belongs = "Item_Clipboard",
 }
@@ -92,11 +93,12 @@ function Node:check(icon, title, on, action, tip)
     return option
 end
 
-function Node:sub(icon, title, item)
+function Node:sub(icon, title, item, tip)
     return node(function()
         local menu = self:menu()
         local option = menu:addOption(title, nil, nil)
         if item then option.itemForTexture = item else option.iconTexture = iconOf(icon) end
+        tooltip(option, title, tip)
         local child = ISContextMenu:getNew(menu)
         menu:addSubMenu(option, child)
         return child
@@ -104,14 +106,14 @@ function Node:sub(icon, title, item)
 end
 
 -- One choice needs no submenu, unless it deletes things.
-local function group(host, icon, title, rows, item)
+local function group(host, icon, title, rows, item, tip)
     if #rows == 0 then return end
     if #rows == 1 and rows[1].icon ~= "trash" then
         local row = rows[1]
-        host:row(row.icon, row.single or row.title, row.run, row.tip)
+        host:row(row.icon, row.single or row.title, row.run, row.tip or tip)
         return
     end
-    local child = host:sub(icon, title, item)
+    local child = host:sub(icon, title, item, tip)
     for _, row in ipairs(rows) do child:row(row.icon, row.title, row.run, row.tip) end
 end
 
@@ -511,7 +513,7 @@ local function aroundRows(host, s)
     if not square then return end
     local list, away, clicked = listFilter(s.app), s.world:binDistance(), Log.point(square)
     local child = host:sub("around", "Around here")
-    local function place(target, icon, title, scope, options)
+    local function place(target, icon, title, scope, options, about)
         local rows = {}
         local function add(rowIcon, text, kind, filter, tip)
             rows[#rows + 1] = { icon = rowIcon, title = text, single = title .. ": " .. text:sub(1, 1):lower() .. text:sub(2),
@@ -521,7 +523,7 @@ local function aroundRows(host, s)
         add("take", "Take everything", "inventory", everything())
         if s.world:hasStorageLabels() then add("sort", "Put away loose items", "labels", everything()) end
         if away then add("trash", "Throw everything away", "trash", everything(), throwTip(away)) end
-        group(target, icon, title, rows)
+        group(target, icon, title, rows, nil, about)
     end
     local loot = getPlayerLoot and getPlayerLoot(s.playerIndex)
     local reachable = false
@@ -530,10 +532,13 @@ local function aroundRows(host, s)
         if facts and not facts.locked and (facts.takeable > 0 or facts.explored == false) then reachable = true; break end
     end
     if reachable then place(child, "reach", "Within reach", "reach") end
-    if square:getRoom() then
-        local room = s.world:roomFacts(square)
-        if room and (room.containers > 0 or room.groundItems > 0) then place(child, "room", "This room", "room") end
-        if square:getBuilding() then place(child, "building", "This building", "building") end
+    local here = Places.around(s.player)
+    for _, row in ipairs(here and Places.rows(here) or {}) do
+        -- An empty room in plain sight has nothing to offer; anything larger may still hide something.
+        local facts = row.scope == "room" and s.world:placeFacts(row.place)
+        if not facts or facts.unloaded or facts.containers > 0 or facts.groundItems > 0 then
+            place(child, row.scope == "room" and "room" or row.scope == "floor" and "floor" or "building", row.title, row.scope, nil, row.tip)
+        end
     end
     local ready = #s.world:putAway()
     if ready > 0 then child:row("sort", "Put away what I carry (" .. ready .. ")", function() UI.putAway(s.playerIndex, "menu.around") end) end

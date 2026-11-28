@@ -2,6 +2,26 @@ if type(package) == "table" and type(package.path) == "string" then
     package.path = "Contents/mods/LootBox/42/media/lua/client/?.lua;" .. package.path
 end
 
+-- Places reads the world map, which these doubles do not have. Its stand-in groups the fixture's own room records:
+-- the player's room, the rooms on its level, and every room of its building record (tests/integration/places.lua covers Places itself).
+package.loaded["LootBox/Places"] = {
+    around = function(player)
+        local square = player:getCurrentSquare()
+        local here = square and square.room and square.room:getRoomDef()
+        if not here then return nil, "Not in or by a building" end
+        local building, all, level = here:getBuilding(), {}, {}
+        local rooms = building:getRooms()
+        for index = 0, rooms:size() - 1 do
+            local room = rooms:get(index)
+            all[#all + 1] = room
+            if room:getZ() == here:getZ() then level[#level + 1] = room end
+        end
+        local function place(list) return {rooms = list, buildings = {[building] = true}} end
+        return {where = "inside", z = here:getZ(), room = place({here}), floor = place(level), building = place(all)}
+    end,
+    warm = function() end,
+    forget = function() end,
+}
 local World = require "LootBox/World"
 local Categories = require "LootBox/Categories"
 local saved = {getCell = getCell, instanceof = instanceof, isClient = isClient,
@@ -459,6 +479,69 @@ case("A building section includes native floor 31 and excludes another building"
     local scan, missing = f.world:scanSection(section, {scope = "building"})
     equal(f.names(scan), "UpperFood")
     equal(missing, 1)
+end)
+
+case("A survey walks toward an unloaded room through the loaded tiles of its own place, however far", function(f)
+    local definition = {}
+    local rectangle = {getX = function() return 30 end, getY = function() return 0 end,
+        getX2 = function() return 34 end, getY2 = function() return 2 end}
+    local room = {getZ = function() return 0 end, getBuilding = function() return definition end,
+        getRects = function() return list({rectangle}) end}
+    f.square(31, 1)
+    local place = {rooms = {room}, buildings = {[definition] = true}}
+    local targets, direct = f.world:walkTargets({x = 100, y = 0, z = 0}, {}, place)
+    equal(direct, false)
+    equal(#targets, 1, "Thirty-one tiles away is beyond the tiles near the player")
+    equal(targets[1].x .. "," .. targets[1].y .. "," .. targets[1].z, "31,1,0")
+    local again, why = f.world:walkTargets({x = 100, y = 0, z = 0}, {["31:1:0"] = true}, place)
+    equal(again, nil, "A tile already walked to is not offered twice")
+    assert(why:find("frontier", 1, true))
+end)
+
+case("From a yard or a roof the building can be searched, but no room or floor", function(f)
+    local Places = package.loaded["LootBox/Places"]
+    local saved = Places.around
+    local _, _, room = building()
+    local living = room("living room", 0, 0, 0, 2, 1)
+    local place = {rooms = {living}, buildings = {[living:getBuilding()] = true}}
+    Places.around = function() return {where = "outside", z = 0, room = place, floor = place, building = place} end
+    local ok, scope, inRoom, onFloor, whyRoom, whyFloor = pcall(function()
+        local scan = f.world:scan({scope = "building"})
+        local a, b = f.world:scan({scope = "room"})
+        local c, d = f.world:scan({scope = "floor"})
+        return scan, a, c, b, d
+    end)
+    Places.around = saved
+    assert(ok, tostring(scope))
+    assert(scope and scope.survey, "The building is searched")
+    equal(inRoom, nil)
+    equal(whyRoom, "You are not inside a room")
+    equal(onFloor, nil)
+    equal(whyFloor, "Stand inside to search this floor")
+end)
+
+case("In a huge room the frontier is looked for near the side facing the target", function(f)
+    local definition = {}
+    local rectangle = {getX = function() return 0 end, getY = function() return 0 end,
+        getX2 = function() return 240 end, getY2 = function() return 240 end}
+    local room = {getZ = function() return 0 end, getBuilding = function() return definition end,
+        getRects = function() return list({rectangle}) end}
+    f.square(232, 229)
+    local targets = f.world:walkTargets({x = 300, y = 230, z = 0}, {}, {rooms = {room}, buildings = {[definition] = true}})
+    equal(targets and #targets, 1)
+    equal(targets[1].x .. "," .. targets[1].y, "232,229", "A tile 232 tiles away, beyond a scan from the far corner")
+end)
+
+case("A long corridor's only loaded tile is found though it is far from the target end", function(f)
+    local definition = {}
+    local rectangle = {getX = function() return 0 end, getY = function() return 0 end,
+        getX2 = function() return 240 end, getY2 = function() return 3 end}
+    local room = {getZ = function() return 0 end, getBuilding = function() return definition end,
+        getRects = function() return list({rectangle}) end}
+    f.square(31, 1)
+    local targets = f.world:walkTargets({x = 300, y = 1, z = 0}, {}, {rooms = {room}, buildings = {[definition] = true}})
+    equal(targets and #targets, 1)
+    equal(targets[1].x .. "," .. targets[1].y, "31,1", "Thirty-one tiles in, 269 from the target")
 end)
 
 case("Current-floor frontiers can lead toward stairs in an unloaded upper wing", function(f)
@@ -984,9 +1067,9 @@ case("Survey waypoints reject a loaded neighboring building while bin travel rem
     local _, attach = otherRoom("neighbor", 0, 50, 50, 1, 1)
     attach(f.far)
     local point = {x = 50, y = 50, z = 0}
-    local targets, reason = f.world:walkTargets(point, {}, original)
+    local targets, reason = f.world:walkTargets(point, {}, {rooms = {}, buildings = {[original] = true}})
     equal(targets, nil)
-    assert(reason:find("original building", 1, true))
+    assert(reason:find("outside the place being searched", 1, true))
     local outside, direct = f.world:walkTargets(point, {})
     equal(outside[1], point)
     equal(direct, true)
