@@ -1368,6 +1368,54 @@ case("Matching reads each native source and target map once for a large source l
     equal(calls[f.junk], 1)
 end)
 
+case("The quick matching question agrees with the full answer: protected, nested, aliased, reserved and empty", function(f)
+    local maps = matchingFixture(f)
+    -- Only protected things of a kind the target holds: nothing goes.
+    local kept = f.item(f.inventory, "Beans"); f.state.keep[tostring(kept.id)] = true
+    local favorite = f.item(f.inventory, "Beans"); function favorite:isFavorite() return true end
+    maps[f.inventory]["Fixture.Beans"] = {kept, favorite}
+    equal(#f.world:matchingRecords("displayed"), 0)
+    equal(f.world:hasMatching("displayed"), false)
+    -- One unprotected bean in a bag inside a bag: it goes.
+    local outer = f.item(f.inventory, "OuterBag", "Container")
+    outer.inventory = f.container("bag"); outer.inventory.bag = outer
+    local inner = f.item(outer.inventory, "InnerBag", "Container")
+    inner.inventory = f.container("bag"); inner.inventory.bag = inner
+    local deep = f.item(inner.inventory, "Beans")
+    maps[outer.inventory] = {}
+    maps[inner.inventory] = {["Fixture.Beans"] = {deep}}
+    equal(#f.world:matchingRecords("displayed"), 1)
+    equal(f.world:hasMatching("displayed"), true)
+    -- A clothing alias the target shares counts, as the game's own rule says.
+    maps[inner.inventory] = {}
+    local holster = f.item(f.inventory, "HolsterLeft")
+    maps[f.inventory]["Native.HolsterAlias"] = {holster}
+    maps[f.junk]["Native.HolsterAlias"] = {f.junk.items[1]}
+    equal(#f.world:matchingRecords("displayed"), 1)
+    equal(f.world:hasMatching("displayed"), true)
+    -- The only target reserved for recovery: nothing goes.
+    f.world.recovery = {isProtected = function() return false end, isReservedContainer = function(_, container) return container == f.junk end}
+    equal(#f.world:matchingRecords("displayed"), 0)
+    equal(f.world:hasMatching("displayed"), false)
+    f.world.recovery = nil
+    -- No loot window, or a mode it does not know: nothing.
+    equal(f.world:hasMatching("everywhere"), false)
+    getPlayerLoot = function() return nil end
+    equal(f.world:hasMatching("nearby"), false)
+end)
+
+case("The quick matching question stops at the first thing that goes", function(f)
+    local maps, calls = matchingFixture(f)
+    local beans = f.item(f.inventory, "Beans")
+    maps[f.inventory]["Fixture.Beans"] = {beans}
+    local bag = f.item(f.inventory, "Bag", "Container")
+    bag.inventory = f.container("bag"); bag.inventory.bag = bag
+    maps[bag.inventory] = {["Fixture.Beans"] = {f.item(bag.inventory, "Beans")}}
+    equal(f.world:hasMatching("nearby"), true)
+    equal(calls[bag.inventory], nil, "The bag was never read")
+    equal(f.world:hasMatching("displayed"), true)
+end)
+
 case("Recovery-reserved targets do not enter matching routes", function(f)
     local maps = matchingFixture(f)
     local beans = f.item(f.inventory, "Beans")

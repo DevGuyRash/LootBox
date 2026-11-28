@@ -66,7 +66,11 @@ local function fixture()
         setItemsToHighlight = f.inventoryPane.setItemsToHighlight}}
     f.player = {getInventory = function() return inventory end,
         getCurrentSquare = function() return not f.noSquare and {} or nil end}
-    f.app = {world = {matchingSources = function() f.reads = (f.reads or 0) + 1; return f.records end, matchingRecords = function(_, mode, ordered)
+    f.app = {world = {hasMatching = function(_, mode)
+        f.quick_checks, f.quickMode = (f.quick_checks or 0) + 1, mode
+        if f.quickError then error(f.quickError) end
+        return #f.records > 0
+    end, matchingRecords = function(_, mode, ordered)
         f.calls, f.lastMode, f.lastOrdered = f.calls + 1, mode, ordered
         if f.matchingError then return nil, nil, f.matchingError end
         return f.records, f.targets or {}
@@ -517,34 +521,52 @@ test("Smart Take default is all-visible and active-only preference is honored", 
     assert(not f.smartAll and f.quick[2].request.scope == "container")
 end)
 
-test("matching buttons appear only while something matches, without rescanning every frame", function(f)
+test("matching buttons ask the quick question, and look again twice a second walking or not, job or not", function(f)
     local handler = f:handler("displayed")
-    assert(handler:shouldBeVisible() and f.calls == 1)
-    for _ = 1, 20 do f.now = f.now + 1000; handler:shouldBeVisible() end
-    assert(f.calls == 1, "Nothing changed, so nothing is rescanned")
-    f.records = {}; changed(f)
-    assert(not handler:shouldBeVisible() and f.calls == 2)
-    f.app.active = function() return true end
-    changed(f); handler:shouldBeVisible()
-    assert(f.calls == 2, "Not while a job keeps changing containers")
-    f.app.active, f.loot.isCollapsed, f.inventoryWindow.isCollapsed = nil, true, true
-    changed(f)
-    assert(not handler:shouldBeVisible() and f.calls == 2)
-    f.inventoryWindow.isCollapsed = nil
+    assert(handler:shouldBeVisible() and f.quick_checks == 1 and f.quickMode == "displayed" and f.calls == 0)
+    for _ = 1, 20 do handler:shouldBeVisible() end
+    assert(f.quick_checks == 1, "Every frame asks; one answer serves them")
+    f.now = f.now + 499; handler:shouldBeVisible()
+    assert(f.quick_checks == 1)
+    f.now = f.now + 1; f.records = {}
+    assert(not handler:shouldBeVisible() and f.quick_checks == 2, "Half a second on, with nothing changed in the windows")
+    f.player.moving, f.app.active = true, function() return true end
+    f.records = {{item = item("Base.Hinge")}}; f.now = f.now + 500
+    assert(handler:shouldBeVisible() and f.quick_checks == 3, "Walking or a running job do not hold it back")
+    f.inventoryWindow.isCollapsed = true; f.now = f.now + 500
+    assert(not handler:shouldBeVisible() and f.quick_checks == 3, "A folded window shows no buttons, so it asks nothing")
 end)
 
-test("the buttons share one reading of what is carried, and none while walking", function(f)
-    local one, two = f:handler("displayed"), f:handler("nearby")
-    assert(one:shouldBeVisible() and two:shouldBeVisible())
-    assert(f.reads == 1 and f.calls == 2 and f.lastOrdered == f.records)
-    f.player.moving = true
-    changed(f); one:shouldBeVisible(); two:shouldBeVisible()
-    assert(f.reads == 1 and f.calls == 2)
-    f.player.moving = false
-    one:shouldBeVisible(); two:shouldBeVisible()
-    assert(f.reads == 2 and f.calls == 4)
-    one:perform()
-    assert(f.reads == 2 and f.calls == 5 and f.lastOrdered == nil, "A click reads afresh")
+test("a change in the windows is answered within a tenth of a second, and not more often", function(f)
+    local handler = f:handler("nearby")
+    assert(handler:shouldBeVisible() and f.quick_checks == 1)
+    f.records = {}
+    f.loot.inventoryPane.refreshContainerCount = f.loot.inventoryPane.refreshContainerCount + 1
+    f.now = f.now + 50
+    assert(handler:shouldBeVisible() and f.quick_checks == 1, "Not yet: the windows can change every frame while walking")
+    f.now = f.now + 50
+    assert(not handler:shouldBeVisible() and f.quick_checks == 2)
+    f.loot.inventoryPane.inventory = {isEmpty = function() return false end}
+    f.now = f.now + 100
+    f.records = {{item = item("Base.Hinge")}}
+    assert(handler:shouldBeVisible() and f.quick_checks == 3, "Another loot container shown is a change too")
+end)
+
+test("a failing quick question hides the button until the next look", function(f)
+    local handler = f:handler("displayed")
+    f.quickError = "native failure"
+    assert(not handler:shouldBeVisible())
+    f.quickError = nil; f.now = f.now + 500
+    assert(handler:shouldBeVisible())
+end)
+
+test("hovering and clicking read the full matching list", function(f)
+    local handler = f:handler("nearby")
+    assert(handler:shouldBeVisible() and f.calls == 0)
+    handler:onMouseOverButton()
+    assert(f.calls == 1 and f.lastMode == "nearby" and f.lastOrdered == nil and f.inventoryPane.owner == handler.control)
+    handler:perform()
+    assert(f.calls == 2 and #f.quick == 1)
 end)
 
 test("a click with nothing to do says so and starts nothing", function(f)

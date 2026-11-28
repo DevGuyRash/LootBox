@@ -34,20 +34,8 @@ local function peerPresent(mode)
     return false
 end
 
--- What is carried, read once for all the buttons that ask about the same moment.
-local carried = {}
-local function carriedNow(playerNum, app, seen)
-    local known = carried[playerNum]
-    if not known or known.seen ~= seen or known.app ~= app then
-        known = {seen = seen, app = app}
-        known.records, known.error = app.world:matchingSources()
-        carried[playerNum] = known
-    end
-    return known.records, known.error
-end
-
--- Buttons appear only while they have something to do. The answer is kept for
--- a moment because the windows ask every frame.
+-- Put Away and Smart Take appear only while they have something to do. Their question costs more,
+-- so the answer is kept for a moment because the windows ask every frame.
 local function worthwhile(self, count)
     local page = self.lootWindow or self.inventoryWindow
     if page and page.isCollapsed then return false end
@@ -61,7 +49,7 @@ local function worthwhile(self, count)
     if first or (self.checkedSeen ~= seen and stamp - self.checkedAt >= 700 and not Act.moving(self.playerObj)
         and not (app.active and app:active())) then
         self.checkedAt, self.checkedFor, self.checkedSeen = stamp, self.container, seen
-        self.worthwhile = Log.guard(self.Type, count, self, seen) == true
+        self.worthwhile = Log.guard(self.Type, count, self) == true
     end
     return self.worthwhile
 end
@@ -71,15 +59,35 @@ local function hidden(self)
     return false
 end
 
+-- What the Match buttons' answer depends on, as far as the windows show it.
+local function shown(inventory, loot)
+    local mine, theirs = inventory and inventory.inventoryPane, loot and loot.inventoryPane
+    return tostring(mine and mine.refreshContainerCount) .. ":" .. tostring(theirs and theirs.refreshContainerCount) .. ":"
+        .. tostring(theirs and theirs.inventory) .. ":" .. tostring(loot and loot.backpacks and #loot.backpacks)
+end
+
+-- The Match buttons ask a quick question, so they answer at once when the windows change and
+-- look again twice a second, walking or not, job or not: something can change without the
+-- windows saying so, such as a container's contents arriving from the server.
+local AGAIN_MS, SOON_MS = 500, 100
+
 function Handler:shouldBeVisible()
     if getCore():isTutorial() or not peerPresent(self.mode) then return hidden(self) end
     if App.preference("matchingTransferButtons") == false then return hidden(self) end
     local player = self.playerObj
     local loot = getPlayerLoot(self.playerNum)
     if not player or not player:getCurrentSquare() or not loot or not loot.inventoryPane or not loot.inventoryPane.inventory then return hidden(self) end
-    if player:getInventory():isEmpty() then return hidden(self) end
+    if player:getInventory():isEmpty() or self.inventoryWindow.isCollapsed then return hidden(self) end
     if self.mode == "displayed" and loot.inventoryPane.inventory:isEmpty() then return hidden(self) end
-    if not worthwhile(self, function(handler, seen) return #(handler:getItemsToTransfer(seen)) > 0 end) then return hidden(self) end
+    local app = App.get(self.playerNum)
+    if not app then return hidden(self) end
+    local stamp, key = getTimestampMs(), shown(self.inventoryWindow, loot)
+    local since = self.answeredAt and stamp - self.answeredAt
+    if not since or since < 0 or since >= AGAIN_MS or (key ~= self.answeredFor and since >= SOON_MS) then
+        self.answeredAt, self.answeredFor = stamp, key
+        self.answer = Log.guard(self.Type, function() return app.world:hasMatching(self.mode) end) == true
+    end
+    if not self.answer then return hidden(self) end
     return true
 end
 
@@ -95,13 +103,11 @@ function Handler:getControl()
     return button
 end
 
--- seen lets the buttons share one reading of what is carried; a click always reads afresh.
-function Handler:getItemsToTransfer(seen)
+-- What a click would move, for the highlight while hovering.
+function Handler:getItemsToTransfer()
     local app = App.get(self.playerNum)
     if not app then return {}, {} end
-    local records, ordered, err, _
-    if seen then ordered, err = carriedNow(self.playerNum, app, seen) end
-    if ordered or not seen then records, _, err = app.world:matchingRecords(self.mode, ordered) end
+    local records, _, err = app.world:matchingRecords(self.mode)
     self.matchingError = err
     local items, selected = {}, {}
     for _, record in ipairs(records or {}) do

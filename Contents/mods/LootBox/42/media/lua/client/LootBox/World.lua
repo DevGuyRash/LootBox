@@ -1540,6 +1540,44 @@ function World:matchingTargets(mode, records)
     return result
 end
 
+-- Whether anything carried would go: matchingRecords(mode) is not empty. Asked many times a second
+-- to show the buttons, so it reads only item types and stops at the first carried item that goes.
+function World:hasMatching(mode)
+    if mode ~= "displayed" and mode ~= "nearby" then return false end
+    local loot = getPlayerLoot and getPlayerLoot(call(self.player, "getPlayerNum"))
+    if not loot or not loot.inventoryPane then return false end
+    local wanted, any = {}, false
+    local function target(container)
+        if not container or self:owns(container) or not self:canAccess(container) then return end
+        if self.recovery and self.recovery:isReservedContainer(container) then return end
+        if call(container, "getType") ~= "floor" and not self:sourceAnchor(container) then return end
+        for fullType in pairs(itemTypes(container) or {}) do wanted[fullType], any = true, true end
+    end
+    if mode == "displayed" then target(loot.inventoryPane.inventory)
+    else for _, button in ipairs(loot.backpacks or {}) do target(button.inventory) end end
+    if not any then return false end
+    local pending, visited, cursor = {call(self.player, "getInventory")}, {}, 1
+    while pending[cursor] do
+        local container = pending[cursor]
+        cursor = cursor + 1
+        if not visited[container] then
+            visited[container] = true
+            local map = self:canAccess(container) and itemTypes(container) or {}
+            for fullType, items in pairs(map) do
+                if wanted[fullType] then
+                    for _, item in ipairs(items) do if not self:protected(item) then return true end end
+                end
+            end
+            local items = call(container, "getItems")
+            for index = 0, size(items) - 1 do
+                local item = at(items, index)
+                if isBag(item) then pending[#pending + 1] = call(item, "getInventory") end
+            end
+        end
+    end
+    return false
+end
+
 -- Everything carried, in the order the game's own matching buttons use.
 function World:matchingSources()
     local scan, err = self:scan({scope = "inventory", includeBags = true})
