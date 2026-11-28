@@ -1,4 +1,17 @@
-LootBox 0.10.1
+LootBox 0.10.2
 
-Job messages now say "Choose Resume", matching the button. Help explains again how to put a single copy in a category. If ticking "Don't ask" in a review cannot be saved, you are told; the job still runs. The mod list describes storage and Put Away.
+Around here now knows the room, floor and building you are in from the game's own map: a giant hospital, a hotel, a 28-floor tower, a research facility 17 basements deep, a house with its basement, and two shops the game keeps in one building record.
 
+### What's changed
+
+- **This room**, **This floor (Floor N)** and **This building** are what you can walk through from where you stand. Two shops divided by a wall are two buildings, a basement its stairs lead into belongs to the house, and a motel's units reached from outside are one motel. Each row's tooltip says how many floors and rooms it has.
+- Buildings are named as the game names their keys: Gun Store, Garden Store, Hospital, Motel, Office, Residence.
+- On a terrace or balcony the row is **The building here**, on a roof **The building below**.
+- Searching a building heads for the unseen parts through its own rooms, so a corridor that first leads away still gets there, and stops trying a room the game cannot walk into instead of trying each of its parts.
+- The building is read in the background a few milliseconds a frame, so walking room to room costs nothing and the menu has its answer ready.
+
+### Verification
+
+72 of 72 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, including the new place suite. Played with the game sped up in the hospital, tower, motel, hotel, research facility, a house and basement and the Fallas Lake gun and garden stores. The release ZIP holds exactly the tested build's files.
+
+**Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
