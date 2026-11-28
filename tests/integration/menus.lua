@@ -50,6 +50,15 @@ package.loaded["LootBox/ConsumeMenu"] = {add = function() end}
 package.loaded["LootBox/PourMenu"] = {add = function() end}
 package.loaded["LootBox/DispenserMenu"] = {add = function() end}
 package.loaded["LootBox/StorageView"] = {refresh = function() f.refreshed = true end, where = function(s) return s.name end, show = function(_, s) f.shownStorage = s; return true, s.name end}
+-- Places reads the world map; here the room of f.room is one room of a two-room, one-floor building (tests/integration/places.lua covers Places).
+local Places = require "LootBox/Places"
+function Places.around()
+    if not f.room then return nil, "Not in or by a building" end
+    local function place(count) return {rooms = {}, buildings = {}, floors = {0}, count = count} end
+    return {where = "inside", z = 0, room = place(1), floor = place(2), building = place(2)}
+end
+function Places.warm() end
+
 local Menus = require "LootBox/Menus"
 Menus.install({act = function(_, request, options) f.acted, f.options = request, options end, say = function(_, text) f.said = text end,
     putAway = function() f.putAway = true end, open = function(_, page, context) f.opened, f.openContext = page, context end, showJob = function() f.shown = true end})
@@ -99,7 +108,7 @@ local function setup()
     function world:countCarriedCategory(id) return f.carriedCategory[id] or 0 end
     function world:countCarriedFilter() return f.matching end
     function world:countMatching() return f.matching end
-    function world:roomFacts() return f.roomFacts end
+    function world:placeFacts() return f.roomFacts end
     function world:key(c) return c.kind ~= "corpse" and c or nil end
     function world:describe(i) return {fullType = i:getFullType(), categoryId = "native:" .. i.category, labels = {}} end
     function world:isTrash(c) return c.kind == "bin" end

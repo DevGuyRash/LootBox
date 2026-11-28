@@ -1,4 +1,5 @@
 local Catalog = require "LootBox/Catalog"
+local Places = require "LootBox/Places"
 local Survey = require "LootBox/Survey"
 local Facts = require "LootBox/Facts"
 local Items = require "LootBox/Items"
@@ -816,12 +817,6 @@ function World:_scope(request)
             local square = cell:getGridSquare(x + dx, y + dy, z)
             if square and (square == current or call(current, "canReachTo", square)) then add(square) end
         end end
-    elseif scope == "room" then
-        local room = call(current, "getRoom")
-        if not room then return nil, "You are not inside a room" end
-        local list = call(room, "getSquares")
-        if size(list) > MAX_SQUARES then return nil, "Room exceeds the loaded-scope limit" end
-        for index = 0, size(list) - 1 do add(at(list, index)) end
     else return nil, "Unknown source scope" end
     return Sort(squares, distanceFrom(self.player))
 end
@@ -865,14 +860,16 @@ function World:scan(request)
     return self:pass(function() return self:_request(request or {}) end)
 end
 
+local walked = {room = true, floor = true, building = true}
+
 function World:_request(request)
-    if request.scope == "building" or request.scope == "area" then
+    if walked[request.scope] or request.scope == "area" then
         local survey, err
         if request.scope == "area" then survey, err = Survey.ofArea(request.area, MAX_SQUARES)
         else
-            local definition = call(call(call(self.player, "getCurrentSquare"), "getBuilding"), "getDef")
-            if not definition then return nil, "Stand inside the building to survey all its rooms and floors" end
-            survey, err = Survey.ofBuilding(definition)
+            local here, why = Places.around(self.player)
+            if not here then return nil, why end
+            survey, err = Survey.ofPlace(here[request.scope])
         end
         if not survey then return nil, err end
         return self:_seen(request, survey)
@@ -1119,36 +1116,61 @@ function World:sectionTarget(section)
     return best or {x = math.floor(cx), y = math.floor(cy), z = section.z}
 end
 
-function World:walkTargets(point, visited, building)
+-- Where to walk next on the way to a point. place: the place a survey searches, {rooms, buildings},
+-- or nil for anywhere. Returns {point}, true when the point itself is loaded; otherwise up to 16
+-- loaded tiles nearer to it, false. Inside a place those are tiles of its own rooms anywhere in the
+-- loaded world, so a corridor that first leads away still gets there; elsewhere, tiles near the player.
+function World:walkTargets(point, visited, place)
     local current = self:point()
     if not current then return nil, "Player has no loaded location" end
+    local buildings = place and place.buildings
     local cell = getCell()
     local direct = cell:getGridSquare(point.x, point.y, point.z)
     if direct then
         if not permitted(self.player, direct) then return nil, "Permission does not allow this destination" end
         local owner = call(call(call(direct, "getRoom"), "getRoomDef"), "getBuilding")
-        if building and owner ~= building then return nil, "The survey waypoint is outside the original building" end
+        if buildings and not (owner and buildings[owner]) then return nil, "The survey waypoint is outside the place being searched" end
         return {point}, true
     end
     local z = point.z
     if math.abs(z - current.z) > 1 then z = current.z + (z > current.z and 1 or -1) end
     local candidates = {}
     local before = (point.x - current.x) ^ 2 + (point.y - current.y) ^ 2
+    local function consider(x, y, level, owned)
+        local id = x .. ":" .. y .. ":" .. level
+        local remaining = (point.x - x) ^ 2 + (point.y - y) ^ 2
+        if visited[id] or level == current.z and remaining + 9 >= before then return end
+        local square = cell:getGridSquare(x, y, level)
+        if not square then return end
+        local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
+        if (owned or not buildings or owner and buildings[owner] or (level == 0 and owner == nil)) and permitted(self.player, square)
+            and call(square, "getFloor") and call(square, "isFree", false) then
+            local dx, dy = x - current.x, y - current.y
+            candidates[#candidates + 1] = {x = x, y = y, z = level, score = remaining + (dx * dx + dy * dy) * 0.05}
+        end
+    end
     local levels = z == current.z and {z} or {z, current.z}
     for _, level in ipairs(levels) do
-        for dy = -24, 24, 3 do for dx = -24, 24, 3 do
-            local x, y = current.x + dx, current.y + dy
-            local id = x .. ":" .. y .. ":" .. level
-            local remaining = (point.x - x) ^ 2 + (point.y - y) ^ 2
-            if not visited[id] and (level ~= current.z or remaining + 9 < before) then
-                local square = cell:getGridSquare(x, y, level)
-                local owner = square and call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
-                if square and (not building or owner == building or (level == 0 and owner == nil)) and permitted(self.player, square)
-                    and call(square, "getFloor") and call(square, "isFree", false) then
-                    candidates[#candidates + 1] = {x = x, y = y, z = level, score = remaining + (dx * dx + dy * dy) * 0.05}
+        -- Every third tile of the place's rooms on this level, as far as the world is loaded.
+        local budget = 6000
+        for _, room in ipairs(place and place.rooms or {}) do
+            if budget <= 0 then break end
+            local rects = call(room, "getZ") == level and call(room, "getRects")
+            local owned = buildings ~= nil and buildings[call(room, "getBuilding")] == true
+            for index = 0, (rects and size(rects) or 0) - 1 do
+                local rect = at(rects, index)
+                local x1, y1, x2, y2 = call(rect, "getX"), call(rect, "getY"), call(rect, "getX2"), call(rect, "getY2")
+                if nativeInteger(x1) and nativeInteger(y1) and nativeInteger(x2) and nativeInteger(y2) then
+                    for y = y1 + math.min(1, y2 - y1 - 1), y2 - 1, 3 do for x = x1 + math.min(1, x2 - x1 - 1), x2 - 1, 3 do
+                        budget = budget - 1
+                        if budget > 0 then consider(x, y, level, owned) end
+                    end end
                 end
             end
-        end end
+        end
+        if #candidates == 0 then
+            for dy = -24, 24, 3 do for dx = -24, 24, 3 do consider(current.x + dx, current.y + dy, level, false) end end
+        end
         if #candidates > 0 then break end
     end
     Sort(candidates, function(value) return value.score, value.y, value.x end)

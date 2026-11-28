@@ -39,9 +39,10 @@ end
 function Survey:addRoom(native, index)
     local id, name, z, rects = call(native, "getIDString"), call(native, "getName"), call(native, "getZ"), call(native, "getRects")
     local known, count = type(id) == "string" and id ~= "", call(rects, "size")
-    local room = {building = self.building, room = native, roomId = known and id or "room:" .. index,
+    local building = call(native, "getBuilding")
+    local room = {building = building, room = native, roomId = known and id or "room:" .. index,
         roomName = type(name) == "string" and name or "Room " .. (index + 1), z = integer(z) and z or nil}
-    if not known or not integer(z) or not integer(count) or count < 0 or call(native, "getBuilding") ~= self.building then
+    if not known or not integer(z) or not integer(count) or count < 0 or not building or not self.buildings[building] then
         self:failure(room, "Room metadata is missing or no longer belongs to this building")
     elseif count == 0 then self:failure(room, "Room metadata has no searchable geometry")
     else
@@ -55,14 +56,13 @@ function Survey:addRoom(native, index)
     if not self.left[room.roomId] then self.roomsDone = self.roomsDone + 1 end
 end
 
-function Survey.ofBuilding(building)
-    local rooms, id = call(building, "getRooms"), call(building, "getIDString")
-    local count = call(rooms, "size")
-    if not integer(count) or count < 0 or type(id) ~= "string" or id == "" then
-        return nil, "The building has no usable room metadata"
+-- place: a room, floor or building from Places, made of rooms of one or more building records.
+function Survey.ofPlace(place)
+    if type(place) ~= "table" or type(place.rooms) ~= "table" or #place.rooms == 0 then
+        return nil, "This place has no usable room metadata"
     end
-    local self = new({building = building, roomsTotal = count})
-    for index = 0, count - 1 do self:addRoom(call(rooms, "get", index), index) end
+    local self = new({buildings = place.buildings, place = place, roomsTotal = #place.rooms})
+    for index, native in ipairs(place.rooms) do self:addRoom(native, index - 1) end
     self.complete = #self.sections == 0
     return self
 end

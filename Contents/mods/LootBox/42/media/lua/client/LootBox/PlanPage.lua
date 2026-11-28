@@ -3,13 +3,14 @@ require "ISUI/ISTextBox"
 local K = require "LootBox/UIKit"
 local App = require "LootBox/App"
 local Describe = require "LootBox/Describe"
+local Places = require "LootBox/Places"
 local PlanList = require "LootBox/PlanList"
 local AreaPicker = require "LootBox/AreaPicker"
 local Log = require "LootBox/Log"
 
 local Page = { id = "plan", title = "Plan a job" }
 
-local slow = { building = true, area = true }
+local slow = { floor = true, building = true, area = true }
 
 local function blank()
     return { scope = "inventory", includeInventory = false, includeBags = true, filter = { ids = {}, types = {}, all = false },
@@ -367,9 +368,10 @@ function Page.fromMenu(page)
         end
     end
     checked(menu, K.option(menu, "Within reach", scope("reach")), request.scope == "reach")
-    local square = player:getCurrentSquare()
-    if square and square:getRoom() then checked(menu, K.option(menu, "This room", scope("room")), request.scope == "room") end
-    if square and square:getBuilding() then checked(menu, K.option(menu, "This building", scope("building")), request.scope == "building") end
+    local here = Places.around(player)
+    for _, row in ipairs(here and Places.rows(here) or {}) do
+        checked(menu, K.option(menu, row.title, scope(row.scope), nil, row.tip), request.scope == row.scope)
+    end
     K.option(menu, request.area and "Mark a different area..." or "Mark an area...", function()
         page.win:setVisible(false)
         local picker, err = AreaPicker.start(page.win.playerIndex, function(area)

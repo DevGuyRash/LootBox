@@ -86,7 +86,7 @@ function Describe.what(filter, category)
     return names[1] .. ", " .. names[2] .. " +" .. tostring(#names - 2)
 end
 
-local scopes = { inventory = "what I carry", reach = "within reach", room = "this room", building = "this building",
+local scopes = { inventory = "what I carry", reach = "within reach", room = "this room", floor = "this floor", building = "this building",
     area = "the marked area", labeled = "labelled containers", lootPane = "the open containers" }
 
 function Describe.from(request)

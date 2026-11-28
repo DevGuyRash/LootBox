@@ -11,6 +11,7 @@ local AutoNeeds = require "LootBox/AutoNeeds"
 local Describe = require "LootBox/Describe"
 local Items = require "LootBox/Items"
 local Labels = require "LootBox/Labels"
+local Places = require "LootBox/Places"
 local Log = require "LootBox/Log"
 require "LootBox/CompletionHUD"
 
@@ -1033,6 +1034,8 @@ function App.tick()
             unmarkCarried(instance)
             if instance.seenAt and stamp - instance.seenAt >= SIGHTINGS_MS then instance:persist() end
         end
+        -- A room just walked into is read in the background, ready for a menu opened there.
+        if not instance.needsOnly then Places.warm(instance.player) end
     end
 end
 

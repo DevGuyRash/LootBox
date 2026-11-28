@@ -446,7 +446,7 @@ function Jobs:buildPlan(request)
     if scan.survey then
         local status = scan.survey:status()
         local left = status.roomsTotal - status.roomsDone
-        if scan.survey.building then plan.building = {roomsTotal = left} end
+        if scan.survey.place then plan.building = {roomsTotal = left} end
         plan.pending = plan.pending + left
     end
     table.insert(plan.warnings, "Live capacity, access, and item changes are checked again before each native action.")
@@ -912,11 +912,12 @@ function Jobs:action(op, callback, anchor, run)
     self:continueOperation()
 end
 
-function Jobs:walkLocation(point, callback, building, loadedOnly)
+-- place: the place a survey searches, whose rooms the way may lead through, or nil.
+function Jobs:walkLocation(point, callback, place, loadedOnly)
     local origin = self.world:point()
     if not origin then callback(false, "Player has no loaded location", "unreachable"); return end
     local distance = math.abs(point.x - origin.x) + math.abs(point.y - origin.y)
-    self.execution.walk = {point = point, after = callback, building = building, loadedOnly = loadedOnly,
+    self.execution.walk = {point = point, after = callback, place = place, loadedOnly = loadedOnly,
         visited = {}, hops = 0, limit = math.min(2048, math.max(8, math.ceil(distance / 8) + math.abs(point.z - origin.z) * 8))}
     self.execution.phase = "walk"
 end
@@ -929,7 +930,7 @@ function Jobs:walkStep()
     end
     if walk.loadedOnly and self.world:locationLoaded(walk.point) then finish(true); return end
     if walk.hops >= walk.limit then finish(false, "Walking frontier exhausted before reaching the location"); return end
-    local targets, direct = self.world:walkTargets(walk.point, walk.visited, walk.building)
+    local targets, direct = self.world:walkTargets(walk.point, walk.visited, walk.place)
     if not targets then finish(false, direct); return end
     walk.hops = walk.hops + 1
     for _, point in ipairs(targets) do walk.visited[point.x .. ":" .. point.y .. ":" .. point.z] = true end
@@ -1319,7 +1320,7 @@ function Jobs:surveyStep()
         end
         execution.section = {section = section, deadline = now() + 5000, nextScan = 0}
         execution.phase = "surveyScan"
-    end, survey.building)
+    end, survey.place)
 end
 
 function Jobs:surveyScan()
@@ -2310,7 +2311,7 @@ function Jobs:resume()
                 pending.deadline, pending.nextScan = now() + 5000, 0
                 execution.phase = "surveyScan"
             end
-        end, self.plan.survey.building)
+        end, self.plan.survey.place)
     end
     return true
 end

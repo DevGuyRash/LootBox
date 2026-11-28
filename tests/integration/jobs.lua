@@ -493,7 +493,7 @@ end
 local function building(f, sections)
     local index, pending, processed, searched, unsearched, failures = 0, nil, 0, 0, 0, {}
     for _, section in ipairs(sections) do f:addSquare(section.target) end
-    local survey = {building = {}, complete = false}
+    local survey = {place = {}, buildings = {}, complete = false}
     function survey:next()
         assert(not pending, "A section cannot be skipped while its result is pending")
         index = index + 1
