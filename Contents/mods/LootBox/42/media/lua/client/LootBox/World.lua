@@ -1540,32 +1540,55 @@ function World:matchingTargets(mode, records)
     return result
 end
 
--- Whether anything carried would go: matchingRecords(mode) is not empty. Asked many times a second
--- to show the buttons, so it reads only item types and stops at the first carried item that goes.
-function World:hasMatching(mode)
-    if mode ~= "displayed" and mode ~= "nearby" then return false end
+-- Whether anything carried would go, for both buttons at once: {displayed = bool, nearby = bool},
+-- each true when matchingRecords(mode) is not empty. Asked several times a second to show the
+-- buttons, so it reads each container's item types once and stops when both answers are known.
+-- Where the game cannot read a container, that mode's answer is the full one, error rules and all.
+function World:matchingPresence()
+    local answer = {displayed = false, nearby = false}
     local loot = getPlayerLoot and getPlayerLoot(call(self.player, "getPlayerNum"))
-    if not loot or not loot.inventoryPane then return false end
-    local wanted, any = {}, false
-    local function target(container)
+    if not loot or not loot.inventoryPane then return answer end
+    local maps, wanted, unreadable = {}, {displayed = {}, nearby = {}}, {}
+    local function target(mode, container)
         if not container or self:owns(container) or not self:canAccess(container) then return end
         if self.recovery and self.recovery:isReservedContainer(container) then return end
+        if maps[container] == nil then maps[container] = itemTypes(container) or false end
+        if not maps[container] then unreadable[mode] = true; return end
         if call(container, "getType") ~= "floor" and not self:sourceAnchor(container) then return end
-        for fullType in pairs(itemTypes(container) or {}) do wanted[fullType], any = true, true end
+        for fullType in pairs(maps[container]) do wanted[mode][fullType] = true end
     end
-    if mode == "displayed" then target(loot.inventoryPane.inventory)
-    else for _, button in ipairs(loot.backpacks or {}) do target(button.inventory) end end
-    if not any then return false end
+    target("displayed", loot.inventoryPane.inventory)
+    for _, button in ipairs(loot.backpacks or {}) do target("nearby", button.inventory) end
+    local open = {}
+    for mode, types in pairs(wanted) do
+        if unreadable[mode] then answer[mode] = #(self:matchingRecords(mode) or {}) > 0
+        else for _ in pairs(types) do open[mode] = true; break end end
+    end
     local pending, visited, cursor = {call(self.player, "getInventory")}, {}, 1
-    while pending[cursor] do
+    while (open.displayed or open.nearby) and pending[cursor] do
         local container = pending[cursor]
         cursor = cursor + 1
         if not visited[container] then
             visited[container] = true
-            local map = self:canAccess(container) and itemTypes(container) or {}
+            local map = {}
+            if self:canAccess(container) then
+                map = itemTypes(container)
+                -- An unreadable bag of one's own: the full answers say what that means.
+                if not map then
+                    for mode in pairs(open) do answer[mode] = #(self:matchingRecords(mode) or {}) > 0 end
+                    return answer
+                end
+            end
             for fullType, items in pairs(map) do
-                if wanted[fullType] then
-                    for _, item in ipairs(items) do if not self:protected(item) then return true end end
+                local displayed, nearby = open.displayed and wanted.displayed[fullType], open.nearby and wanted.nearby[fullType]
+                if displayed or nearby then
+                    for _, item in ipairs(items) do
+                        if not self:protected(item) then
+                            if displayed then answer.displayed, open.displayed = true, nil end
+                            if nearby then answer.nearby, open.nearby = true, nil end
+                            break
+                        end
+                    end
                 end
             end
             local items = call(container, "getItems")
@@ -1575,8 +1598,10 @@ function World:hasMatching(mode)
             end
         end
     end
-    return false
+    return answer
 end
+
+function World:hasMatching(mode) return self:matchingPresence()[mode] == true end
 
 -- Everything carried, in the order the game's own matching buttons use.
 function World:matchingSources()

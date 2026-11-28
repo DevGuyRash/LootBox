@@ -66,10 +66,19 @@ local function shown(inventory, loot)
         .. tostring(theirs and theirs.inventory) .. ":" .. tostring(loot and loot.backpacks and #loot.backpacks)
 end
 
--- The Match buttons ask a quick question, so they answer at once when the windows change and
--- look again twice a second, walking or not, job or not: something can change without the
--- windows saying so, such as a container's contents arriving from the server.
+-- The Match buttons ask a quick question, so they answer within a tenth of a second when the
+-- windows change and look again twice a second, walking or not, job or not: something can change
+-- without the windows saying so, such as a container's contents arriving from the server. Both
+-- buttons share one reading of a moment.
 local AGAIN_MS, SOON_MS = 500, 100
+local presence = {}
+local function present(app, playerNum, key, stamp)
+    local known = presence[playerNum]
+    if known and known.app == app and known.key == key and stamp >= known.at and stamp - known.at < SOON_MS then return known.value end
+    local value = Log.guard("Matching.presence", function() return app.world:matchingPresence() end) or {}
+    presence[playerNum] = {app = app, key = key, at = stamp, value = value}
+    return value
+end
 
 function Handler:shouldBeVisible()
     if getCore():isTutorial() or not peerPresent(self.mode) then return hidden(self) end
@@ -81,11 +90,15 @@ function Handler:shouldBeVisible()
     if self.mode == "displayed" and loot.inventoryPane.inventory:isEmpty() then return hidden(self) end
     local app = App.get(self.playerNum)
     if not app then return hidden(self) end
-    local stamp, key = getTimestampMs(), shown(self.inventoryWindow, loot)
+    local stamp = getTimestampMs()
     local since = self.answeredAt and stamp - self.answeredAt
-    if not since or since < 0 or since >= AGAIN_MS or (key ~= self.answeredFor and since >= SOON_MS) then
-        self.answeredAt, self.answeredFor = stamp, key
-        self.answer = Log.guard(self.Type, function() return app.world:hasMatching(self.mode) end) == true
+    -- Within a tenth of a second nothing is asked, so nothing is worked out either.
+    if not since or since < 0 or since >= SOON_MS then
+        local key = shown(self.inventoryWindow, loot)
+        if not since or since < 0 or since >= AGAIN_MS or key ~= self.answeredFor then
+            self.answeredAt, self.answeredFor = stamp, key
+            self.answer = present(app, self.playerNum, key, stamp)[self.mode] == true
+        end
     end
     if not self.answer then return hidden(self) end
     return true

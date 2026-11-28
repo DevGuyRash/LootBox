@@ -66,10 +66,10 @@ local function fixture()
         setItemsToHighlight = f.inventoryPane.setItemsToHighlight}}
     f.player = {getInventory = function() return inventory end,
         getCurrentSquare = function() return not f.noSquare and {} or nil end}
-    f.app = {world = {hasMatching = function(_, mode)
-        f.quick_checks, f.quickMode = (f.quick_checks or 0) + 1, mode
+    f.app = {world = {matchingPresence = function()
+        f.quick_checks = (f.quick_checks or 0) + 1
         if f.quickError then error(f.quickError) end
-        return #f.records > 0
+        return {displayed = #f.records > 0 and not f.emptyTarget, nearby = #f.records > 0}
     end, matchingRecords = function(_, mode, ordered)
         f.calls, f.lastMode, f.lastOrdered = f.calls + 1, mode, ordered
         if f.matchingError then return nil, nil, f.matchingError end
@@ -523,7 +523,7 @@ end)
 
 test("matching buttons ask the quick question, and look again twice a second walking or not, job or not", function(f)
     local handler = f:handler("displayed")
-    assert(handler:shouldBeVisible() and f.quick_checks == 1 and f.quickMode == "displayed" and f.calls == 0)
+    assert(handler:shouldBeVisible() and f.quick_checks == 1 and f.calls == 0)
     for _ = 1, 20 do handler:shouldBeVisible() end
     assert(f.quick_checks == 1, "Every frame asks; one answer serves them")
     f.now = f.now + 499; handler:shouldBeVisible()
@@ -535,6 +535,22 @@ test("matching buttons ask the quick question, and look again twice a second wal
     assert(handler:shouldBeVisible() and f.quick_checks == 3, "Walking or a running job do not hold it back")
     f.inventoryWindow.isCollapsed = true; f.now = f.now + 500
     assert(not handler:shouldBeVisible() and f.quick_checks == 3, "A folded window shows no buttons, so it asks nothing")
+end)
+
+test("both buttons share one reading of a moment", function(f)
+    local displayed, nearby = f:handler("displayed"), f:handler("nearby")
+    assert(displayed:shouldBeVisible() and nearby:shouldBeVisible() and f.quick_checks == 1)
+    f.now = f.now + 500
+    assert(nearby:shouldBeVisible() and displayed:shouldBeVisible() and f.quick_checks == 2)
+end)
+
+test("a clock that goes back, or another number of containers shown, asks again", function(f)
+    local handler = f:handler("nearby")
+    assert(handler:shouldBeVisible() and f.quick_checks == 1)
+    f.now = f.now - 5000; f.records = {}
+    assert(not handler:shouldBeVisible() and f.quick_checks == 2)
+    f.loot.backpacks = {{}, {}}; f.now = f.now + 100; f.records = {{item = item("Base.Hinge")}}
+    assert(handler:shouldBeVisible() and f.quick_checks == 3)
 end)
 
 test("a change in the windows is answered within a tenth of a second, and not more often", function(f)

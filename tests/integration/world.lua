@@ -1398,6 +1398,13 @@ case("The quick matching question agrees with the full answer: protected, nested
     equal(#f.world:matchingRecords("displayed"), 0)
     equal(f.world:hasMatching("displayed"), false)
     f.world.recovery = nil
+    -- A second target the game cannot read stops the match in both answers.
+    maps[f.tools] = nil
+    f.loot.backpacks = {{inventory = f.junk}, {inventory = f.tools}}
+    maps[f.inventory]["Fixture.Beans"] = {f.item(f.inventory, "Beans")}
+    local records, _, why = f.world:matchingRecords("nearby")
+    assert(records == nil and why, "The full answer refuses")
+    equal(f.world:hasMatching("nearby"), false)
     -- No loot window, or a mode it does not know: nothing.
     equal(f.world:hasMatching("everywhere"), false)
     getPlayerLoot = function() return nil end
@@ -1414,6 +1421,16 @@ case("The quick matching question stops at the first thing that goes", function(
     equal(f.world:hasMatching("nearby"), true)
     equal(calls[bag.inventory], nil, "The bag was never read")
     equal(f.world:hasMatching("displayed"), true)
+end)
+
+case("One reading answers both buttons apart: only a container nearby holds the kind", function(f)
+    local maps = matchingFixture(f)
+    maps[f.inventory]["Fixture.Soup"] = {f.item(f.inventory, "Soup")}
+    local both = f.world:matchingPresence()
+    equal(#f.world:matchingRecords("displayed"), 0)
+    equal(#f.world:matchingRecords("nearby"), 1)
+    equal(both.displayed, false)
+    equal(both.nearby, true)
 end)
 
 case("Recovery-reserved targets do not enter matching routes", function(f)
