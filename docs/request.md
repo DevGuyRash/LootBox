@@ -214,3 +214,7 @@ Asked of Claude after the result-finding sweep:
 Claude answered that it had not, listed what was missing and proposed six parts: showing what belongs on titles, icons and tooltips; one-click labelling by kind, category or contents, with copy and paste; one item menu for where it goes, picking up and keeping, for one or every one; manageable storage with names, order, overflow, a catch-all and "show me"; a Put Away button with a preview; and automatic put-away, off by default. The user answered:
 
 "Yes, all of it"
+
+## Places follow-up
+
+"Can we put extra work into the "Around here"? Specifically the ability to identify the current room, building, area, etc? Think like the sanitarium (the giant hospital), a hotel, small rooms, multi-floor buildings that can even be like 5+ like the military research facility, etc. Lets do the most extreme of cases with sped up time please. I want VERY good logic! Also consider when two buildings are right by eachother, even touching sometimes but are considered separate still by the game (fallas lake gun store / camping). There's a lot of nuance! We don't want edge cases hard-coded in either or hardly anything. Mostly dynamic c ode pulling where possible"

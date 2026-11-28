@@ -1312,8 +1312,14 @@ function Jobs:surveyStep()
     self.view.reason = "Searching " .. section.roomName .. " on floor " .. tostring(section.z)
     local initial, missing, denied = self.world:scanSection(section, self.plan.request)
     if missing == 0 then self:acceptSection(section, initial, missing, denied); return end
+    -- A room the way to one part of which failed is not walked to again for each of its other
+    -- unseen parts; a big cave is hundreds of them. What is loaded of it is still read.
+    execution.unreachable = execution.unreachable or {}
+    local failed = execution.unreachable[section.roomId]
+    if failed then self:acceptSection(section, initial, missing, denied, failed); return end
     self:walkLocation(self.world:sectionTarget(section), function(ok, err)
         if not ok then
+            execution.unreachable[section.roomId] = err
             local scan, unloaded, blocked = self.world:scanSection(section, self.plan.request)
             self:acceptSection(section, scan, unloaded, blocked, err)
             return
@@ -2305,6 +2311,8 @@ function Jobs:resume()
         local pending, execution = self.execution.section, self.execution
         self:walkLocation(self.world:sectionTarget(pending.section), function(ok, failure)
             if not ok then
+                execution.unreachable = execution.unreachable or {}
+                execution.unreachable[pending.section.roomId] = failure
                 local scan, missing, denied = self.world:scanSection(pending.section, self.plan.request)
                 self:acceptSection(pending.section, scan, missing, denied, failure)
             else

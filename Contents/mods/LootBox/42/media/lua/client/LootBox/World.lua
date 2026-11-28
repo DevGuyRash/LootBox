@@ -869,6 +869,10 @@ function World:_request(request)
         else
             local here, why = Places.around(self.player)
             if not here then return nil, why end
+            -- Out in the yard or up on a roof there is a building, but no room or floor of one's own.
+            if request.scope ~= "building" and here.where ~= "inside" then
+                return nil, request.scope == "room" and "You are not inside a room" or "Stand inside to search this floor"
+            end
             survey, err = Survey.ofPlace(here[request.scope])
         end
         if not survey then return nil, err end
@@ -1151,20 +1155,30 @@ function World:walkTargets(point, visited, place)
     end
     local levels = z == current.z and {z} or {z, current.z}
     for _, level in ipairs(levels) do
-        -- Every third tile of the place's rooms on this level, as far as the world is loaded.
-        local budget = 6000
+        -- Every third tile of the place's rooms on this level, those nearest the point first, as far
+        -- as the world is loaded and a frame allows.
+        local rects = {}
         for _, room in ipairs(place and place.rooms or {}) do
-            if budget <= 0 then break end
-            local rects = call(room, "getZ") == level and call(room, "getRects")
+            local list = call(room, "getZ") == level and call(room, "getRects")
             local owned = buildings ~= nil and buildings[call(room, "getBuilding")] == true
-            for index = 0, (rects and size(rects) or 0) - 1 do
-                local rect = at(rects, index)
+            for index = 0, (list and size(list) or 0) - 1 do
+                local rect = at(list, index)
                 local x1, y1, x2, y2 = call(rect, "getX"), call(rect, "getY"), call(rect, "getX2"), call(rect, "getY2")
                 if nativeInteger(x1) and nativeInteger(y1) and nativeInteger(x2) and nativeInteger(y2) then
-                    for y = y1 + math.min(1, y2 - y1 - 1), y2 - 1, 3 do for x = x1 + math.min(1, x2 - x1 - 1), x2 - 1, 3 do
-                        budget = budget - 1
-                        if budget > 0 then consider(x, y, level, owned) end
-                    end end
+                    local dx = math.max(x1 - point.x, 0, point.x - x2 + 1)
+                    local dy = math.max(y1 - point.y, 0, point.y - y2 + 1)
+                    rects[#rects + 1] = {x1 = x1, y1 = y1, x2 = x2, y2 = y2, owned = owned, away = dx * dx + dy * dy}
+                end
+            end
+        end
+        Sort(rects, function(value) return value.away, value.y1, value.x1 end)
+        local budget = 1500
+        for _, rect in ipairs(rects) do
+            if budget <= 0 or #candidates >= 16 then break end
+            for y = rect.y1 + math.min(1, rect.y2 - rect.y1 - 1), rect.y2 - 1, 3 do
+                for x = rect.x1 + math.min(1, rect.x2 - rect.x1 - 1), rect.x2 - 1, 3 do
+                    budget = budget - 1
+                    if budget > 0 then consider(x, y, level, rect.owned) end
                 end
             end
         end

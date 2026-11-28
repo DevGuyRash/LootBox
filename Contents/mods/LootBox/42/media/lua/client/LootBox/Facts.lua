@@ -188,6 +188,7 @@ local function readRoom(room, result)
         for slot = 0, corpses:size() - 1 do add(call(corpses:get(slot), "getContainer")) end
         result.groundItems = result.groundItems + tile:getWorldObjects():size()
     end
+    return count
 end
 
 -- What the loaded part of a place from Places holds; unloaded says some of it is out of sight.
@@ -196,8 +197,10 @@ function Facts:placeFacts(place)
     for _, def in ipairs(place.rooms) do
         local room = call(def, "getIsoRoom")
         if room then
-            local ok, err = pcall(readRoom, room, result)
-            if not ok then Log.fault(nil, "Facts.placeFacts", err) end
+            local ok, read = pcall(readRoom, room, result)
+            if not ok then Log.fault(nil, "Facts.placeFacts", read)
+            -- The game can make a room before its tiles have loaded.
+            elseif type(read) == "number" and read < (call(def, "getArea") or 0) then result.unloaded = true end
         else result.unloaded = true end
     end
     return result

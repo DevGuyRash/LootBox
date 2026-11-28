@@ -14,7 +14,7 @@ local call = require "LootBox/Safe"
 local Sort = require "LootBox/Sort"
 
 local Places = {}
-local MAX_BUILDINGS, MAX_ROOMS, CACHE_MS, PROVISIONAL_MS, LOOK_DOWN, CLOSE = 24, 4000, 10000, 1500, 32, 40
+local MAX_BUILDINGS, MAX_ROOMS, CACHE_MS, PROVISIONAL_MS, LOOK_DOWN, CLOSE = 24, 4000, 30000, 1500, 32, 40
 
 -- Work done in the background gives way once its share of a frame is used up.
 local deadline
@@ -149,34 +149,56 @@ local function contains(room, x, y)
     return false
 end
 
--- Stairs in a loaded room lead to the room beside their top on the floor above. Rooms are
--- matched by the rectangles already read: the game's own lookup can answer for the wrong
--- basement level. Returns the rooms reached, and whether some of the room could not be seen.
-local function stairsUp(cell, room, partners, above)
+-- Where a flight of stairs arrives on the floor above: the tile beyond its top. North stairs climb
+-- toward lower y and west stairs toward lower x. Nil when the game does not say which way they go.
+local function landing(cell, x, y, z, square)
+    local dx, dy = 0, 0
+    if square.HasStairsNorth and square:HasStairsNorth() then dy = -1
+    elseif square.HasStairsWest and square:HasStairsWest() then dx = -1
+    else return nil end
+    for _ = 1, 3 do
+        local step = cell:getGridSquare(x + dx, y + dy, z)
+        if not step or not (dy ~= 0 and step:HasStairsNorth() or dx ~= 0 and step:HasStairsWest()) then break end
+        x, y = x + dx, y + dy
+    end
+    return x + dx, y + dy
+end
+
+-- Stairs in a loaded room lead to the room above that holds their landing. Rooms are matched by the
+-- rectangles already read: the game's own lookup can answer for the wrong basement level. Only the
+-- ground within a flight's length of a room above is looked at. Returns the rooms reached, and
+-- whether some of that ground could not be seen.
+local function stairsUp(cell, room, nearby)
     local reached, unknown = {}, false
     for _, rect in ipairs(room.rects) do
-        -- Stairs arrive under a room of the floor above, so only that ground needs looking at.
         local x1, y1, x2, y2 = rect.x2, rect.y2, rect.x - 1, rect.y - 1
-        for _, other in ipairs(partners) do
+        for _, other in ipairs(nearby) do
             for _, top in ipairs(other.rects) do
-                x1, y1 = math.min(x1, math.max(rect.x, top.x - 1)), math.min(y1, math.max(rect.y, top.y - 1))
-                x2, y2 = math.max(x2, math.min(rect.x2 - 1, top.x2)), math.max(y2, math.min(rect.y2 - 1, top.y2))
+                x1, y1 = math.min(x1, math.max(rect.x, top.x - 4)), math.min(y1, math.max(rect.y, top.y - 4))
+                x2, y2 = math.max(x2, math.min(rect.x2 - 1, top.x2 + 3)), math.max(y2, math.min(rect.y2 - 1, top.y2 + 3))
             end
         end
-        -- A flight of stairs is three tiles in a row, so one tile in three finds every flight.
-        for x = x1, x2 do for y = y1 + (3 - (x + y1) % 3) % 3, y2, 3 do
-            local square = cell:getGridSquare(x, y, room.z)
-            if not square then unknown = true
-            elseif square:HasStairs() then
-                for _, other in ipairs(above) do
-                    if not reached[other] and other.x and other.x <= x + 2 and other.x2 >= x - 2 and other.y <= y + 2 and other.y2 >= y - 2 then
-                        for dx = -2, 2 do for dy = -2, 2 do
-                            if not reached[other] and contains(other, x + dx, y + dy) then reached[other] = true end
-                        end end
+        -- A flight is three tiles in a row, so one tile in three finds every flight.
+        for x = x1, x2 do
+            pause()
+            for y = y1 + (3 - (x + y1) % 3) % 3, y2, 3 do
+                local square = cell:getGridSquare(x, y, room.z)
+                if not square then unknown = true
+                elseif square:HasStairs() then
+                    local lx, ly = landing(cell, x, y, room.z, square)
+                    for _, other in ipairs(nearby) do
+                        if not reached[other] then
+                            if lx then reached[other] = contains(other, lx, ly) or nil
+                            else
+                                for dx = -1, 1 do for dy = -1, 1 do
+                                    if contains(other, x + dx, y + dy) then reached[other] = true end
+                                end end
+                            end
+                        end
                     end
                 end
             end
-        end end
+        end
     end
     return reached, unknown
 end
@@ -234,7 +256,8 @@ local function connect(rooms, cell, close)
                 local same = a.name == b.name
                 local length, walked, wide, unknown = between(cell, a, b, same, not same and find(a.index) == find(b.index))
                 if length == 0 then return end
-                neighbours[a][b], neighbours[b][a] = length, length
+                -- Only rooms of one record settle into each other across a floor.
+                if a.building == b.building then neighbours[a][b], neighbours[b][a] = length, length end
                 -- Out of sight, one record's rooms count as joined, as the game groups them.
                 if walked or unknown and a.building == b.building then join(a.index, b.index) end
                 if unknown and not walked and (close(a) or close(b)) then provisional = true end
@@ -245,19 +268,19 @@ local function connect(rooms, cell, close)
     -- Floors are joined by stairs, or, out of sight, by sharing ground.
     for _, room in ipairs(rooms) do
         pause()
-        local above = byZ[room.z + 1]
-        if above and room.x then
-            local partners, apart = {}, false
+        if byZ[room.z + 1] and room.x then
+            local nearby, partners, apart = {}, {}, false
             near[room.z + 1](room, function(other)
+                nearby[#nearby + 1] = other
+                apart = apart or find(room.index) ~= find(other.index)
                 if sharesGround(room, other) then
                     partners[#partners + 1] = other
-                    neighbours[room][other], neighbours[other][room] = 1, 1
-                    apart = apart or find(room.index) ~= find(other.index)
+                    if room.building == other.building then neighbours[room][other], neighbours[other][room] = 1, 1 end
                 end
             end)
             -- Stairs can only tell something new about rooms not yet known to be joined.
             if apart then
-                local reached, unknown = stairsUp(cell, room, partners, above)
+                local reached, unknown = stairsUp(cell, room, nearby)
                 for other in pairs(reached) do join(room.index, other.index) end
                 if unknown then
                     for _, other in ipairs(partners) do join(room.index, other.index) end
@@ -269,9 +292,9 @@ local function connect(rooms, cell, close)
     return find, join, open, neighbours, provisional
 end
 
--- A piece without a name of its own, such as a sealed shelf, a garage reached from
--- outside or a basement, belongs with the part it touches most. A piece with one,
--- such as the second shop in one record, stays apart.
+-- A piece of one record without a name of its own, such as a sealed shelf or a garage reached from
+-- outside, belongs with the part of that record it touches most. A piece with one, such as the
+-- second shop in one record, stays apart.
 local function settle(rooms, find, join, neighbours)
     for _ = 1, 4 do
         local groups, named = {}, {}
@@ -286,6 +309,7 @@ local function settle(rooms, find, join, neighbours)
             if not named[root] then
                 local weight = {}
                 for _, room in ipairs(members) do
+                    pause()
                     for other, length in pairs(neighbours[room]) do
                         local target = find(other.index)
                         if target ~= root then weight[target] = (weight[target] or 0) + length end
@@ -302,25 +326,85 @@ local function settle(rooms, find, join, neighbours)
     end
 end
 
+-- The named kind of room that covers most of a group.
+local function kindOf(rooms, find)
+    local area, kind = {}, {}
+    for _, room in ipairs(rooms) do
+        local name = Places.typeName(room.name)
+        if name then
+            local root = find(room.index)
+            area[root] = area[root] or {}
+            area[root][name] = (area[root][name] or 0) + room.area
+        end
+    end
+    for root, names in pairs(area) do
+        local most
+        for name, value in pairs(names) do
+            if not most or value > most or value == most and name < kind[root] then kind[root], most = name, value end
+        end
+    end
+    return kind
+end
+
+-- Groups of one record and one named kind are one place even when each is reached from outside,
+-- as a motel's units or a row of storage units are. Two kinds of shop in one record stay apart.
+local function kindred(rooms, find, join)
+    local kind, root = kindOf(rooms, find), {}
+    for _, room in ipairs(rooms) do root[room] = find(room.index) end
+    local first = {}
+    for _, room in ipairs(rooms) do
+        local name = kind[root[room]]
+        if name then
+            first[room.building] = first[room.building] or {}
+            local seen = first[room.building][name]
+            if seen then join(seen, room.index) else first[room.building][name] = room.index end
+        end
+    end
+end
+
+-- The game's own list of rooms that name a whole building when a key is found in it: a hospital
+-- room, a motel room, a warehouse.
+local big
+local function bigRooms()
+    if big then return big end
+    local list, found = KeyNamer and KeyNamer.bigBuildingRooms, {}
+    local count = list and call(list, "size") or 0
+    for index = 0, count - 1 do
+        local raw = call(list, "get", index)
+        if type(raw) == "string" then found[raw] = true end
+    end
+    if count > 0 then big = found end
+    return found
+end
+
+-- A place's name is the named kind most of its named rooms are, or the commonest when that kind
+-- names whole buildings: a hospital has many offices, but it is a hospital. Rooms are counted, not
+-- measured, so one big storeroom does not outweigh the shop in front of it.
 local function place(rooms)
     local result = {rooms = {}, buildings = {}, floors = {}, area = 0, count = #rooms}
-    local floors, byType = {}, {}
+    local floors, count, area, whole = {}, {}, {}, {}
+    local bigKinds = bigRooms()
     for _, room in ipairs(rooms) do
         result.rooms[#result.rooms + 1] = room.def
         result.buildings[room.building] = true
         result.area = result.area + room.area
         if not floors[room.z] then floors[room.z] = true; result.floors[#result.floors + 1] = room.z end
         local name = Places.typeName(room.name)
-        if name then byType[name] = (byType[name] or 0) + room.area end
+        if name then
+            count[name], area[name] = (count[name] or 0) + 1, (area[name] or 0) + room.area
+            if bigKinds[room.name] then whole[name] = true end
+        end
     end
     Sort(result.floors)
-    -- A name only when one kind of room makes up most of what has a name; a mall is no "Office".
-    local most, total = nil, 0
-    for name, area in pairs(byType) do
-        total = total + area
-        if not most or area > most or area == most and name < result.name then result.name, most = name, area end
+    local best, total = nil, 0
+    for name, n in pairs(count) do
+        total = total + n
+        if not best or n > count[best] or n == count[best] and (area[name] > area[best] or area[name] == area[best] and name < best) then
+            best = name
+        end
     end
-    if most and most * 2 <= total then result.name = nil end
+    result.named = total > 0
+    if best and (count[best] * 2 > total or whole[best]) then result.name = best end
     return result
 end
 
@@ -337,8 +421,11 @@ local function nearest(rooms, x, y, z)
     return best
 end
 
--- The room the player is in, or the building whose yard or roof they are on.
-local function seed(grid, x, y, z)
+-- The room the player is in, or the building whose yard or roof they are on. The player's own tile
+-- knows its room; the map's lookup can answer for another level of a deep basement.
+local function seed(grid, square, x, y, z)
+    local own = call(call(square, "getRoom"), "getRoomDef")
+    if own and call(own, "getZ") == z then return own, "inside" end
     local room = call(grid, "getRoomAt", x, y, z)
     if room then return room, "inside" end
     local yard = call(grid, "getEmptyOutsideAt", x, y, z)
@@ -349,9 +436,8 @@ local function seed(grid, x, y, z)
     end
 end
 
--- What the game calls the building on this tile when it names a key found there: a zone such as a
--- police station, a big building by a room in it such as a hospital, or the kind of shop. The raw
--- name and its text, or nil.
+-- What the game calls the building on this tile when it names a key found there, as raw name and
+-- text: a zone such as a police station, a home, or the kind of shop. Nil when it says nothing.
 local function gameName(square)
     local namer = square and KeyNamer and KeyNamer.getName
     if not namer then return nil end
@@ -370,31 +456,49 @@ local function tileOf(cell, room)
     end
 end
 
-local function build(player)
-    -- Everything below reads the game directly; one guard around it is far cheaper than one per tile.
+-- Where the player stands: {square, x, y, z, start, where, record, key}, or nil and why. Cheap, so it
+-- is asked every frame. The key tells one room, or one tile outside, from another; a room's number
+-- is a long a Lua number cannot hold exactly, and its text can.
+local function locate(player)
     local square = call(player, "getCurrentSquare")
+    local x, y, z = call(square, "getX"), call(square, "getY"), call(square, "getZ")
     local grid = getWorld and call(getWorld(), "getMetaGrid")
-    if not square or not grid then return nil, "You are not in the world" end
-    local x, y, z = square:getX(), square:getY(), square:getZ()
-    local start, where = seed(grid, x, y, z)
-    local building = start and call(start, "getBuilding")
-    if not building then return nil, "Not in or by a building" end
-    local rooms = collect(stacked(grid, building))
-    local byDef = {}
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or not grid then return nil, "You are not in the world" end
+    local start, where = seed(grid, square, x, y, z)
+    local record = start and call(start, "getBuilding")
+    if not record then return nil, "Not in or by a building" end
+    local id = where == "inside" and (call(start, "getIDString") or call(start, "getID"))
+    return {grid = grid, square = square, x = x, y = y, z = z, start = start, where = where, record = record,
+        key = id and "room:" .. tostring(id) or where .. ":" .. x .. ":" .. y .. ":" .. z}
+end
+
+-- How the rooms of the records stacked with this one connect. This is the costly part, the same
+-- wherever in those records the player stands, so it is kept for all of them.
+local function graphOf(grid, record, x, y)
+    local defs = stacked(grid, record)
+    local rooms = collect(defs)
+    local byDef, records = {}, {}
     for _, room in ipairs(rooms) do byDef[room.def] = room end
-    local mine = where == "inside" and byDef[start] or nil
-    if not mine then
-        local own = {}
-        for _, room in ipairs(rooms) do if room.building == building then own[#own + 1] = room end end
-        mine = nearest(own, x, y, where == "above" and z - 1 or z)
-    end
-    if not mine then return nil, "This building has no rooms" end
-    local cell = getCell()
+    for _, def in ipairs(defs) do records[def] = true end
     local function close(room)
         return room.x and room.x - CLOSE <= x and x <= room.x2 + CLOSE and room.y - CLOSE <= y and y <= room.y2 + CLOSE
     end
-    local find, join, open, neighbours, provisional = connect(rooms, cell, close)
+    local find, join, open, neighbours, provisional = connect(rooms, getCell(), close)
     settle(rooms, find, join, neighbours)
+    kindred(rooms, find, join)
+    return {rooms = rooms, byDef = byDef, records = records, find = find, open = open, provisional = provisional}
+end
+
+-- The room, floor and building of one spot, from the graph of its records.
+local function answer(graph, here)
+    local rooms, find = graph.rooms, graph.find
+    local mine = here.where == "inside" and graph.byDef[here.start] or nil
+    if not mine then
+        local own = {}
+        for _, room in ipairs(rooms) do if room.building == here.record then own[#own + 1] = room end end
+        mine = nearest(own, here.x, here.y, here.where == "above" and here.z - 1 or here.z)
+    end
+    if not mine then return nil, "This building has no rooms" end
     local root, inside, floor = find(mine.index), {}, {}
     for _, room in ipairs(rooms) do
         if find(room.index) == root then
@@ -403,120 +507,112 @@ local function build(player)
         end
     end
     -- One room as the player sees it: the same kind of room with nothing between.
-    local here, queue, cursor = {[mine] = true}, {mine}, 1
+    local seen, queue, cursor = {[mine] = true}, {mine}, 1
     while queue[cursor] do
-        for other in pairs(open[queue[cursor]]) do
-            if not here[other] and other.name == mine.name and other.z == mine.z then here[other] = true; queue[#queue + 1] = other end
+        for other in pairs(graph.open[queue[cursor]]) do
+            if not seen[other] and other.name == mine.name and other.z == mine.z then seen[other] = true; queue[#queue + 1] = other end
         end
         cursor = cursor + 1
     end
-    local result = {where = where, building = place(inside), floor = place(floor), room = place(queue), z = mine.z,
-        provisional = provisional}
-    -- The room is named for its own kind. The building takes the name the game gives its keys, where
-    -- that name is about this place and not about another shop sharing the game's record.
+    local result = {where = here.where, building = place(inside), floor = place(floor), room = place(queue), z = mine.z,
+        provisional = graph.provisional}
     result.room.name = Places.typeName(mine.name)
-    local raw, text = gameName(where == "inside" and square or tileOf(cell, mine))
-    -- A basement's own record has no name of its own; the house above it does. The largest record asked first.
+    if result.building.named then return result end
+    -- A place with no named kind of room, such as a home, takes the name the game gives a key found
+    -- there. A basement's own record says nothing; the house above it does, the largest record first.
+    local cell = getCell()
+    local raw, text = gameName(here.where == "inside" and here.square or tileOf(cell, mine))
     if not text then
-        local area, first = {}, {}
+        local area, first, order = {}, {}, {}
         for _, room in ipairs(inside) do
             if room.building ~= mine.building then
+                if not area[room.building] then order[#order + 1] = room.building end
                 area[room.building] = (area[room.building] or 0) + room.area
                 if not first[room.building] or room.area > first[room.building].area then first[room.building] = room end
             end
         end
-        local order = {}
-        for record in pairs(area) do order[#order + 1] = record end
-        table.sort(order, function(p, q) return area[p] > area[q] end)
+        Sort(order, function(record) return -area[record] end)
         for _, record in ipairs(order) do
             raw, text = gameName(tileOf(cell, first[record]))
             if text then break end
         end
     end
-    if text then
-        local ours, theirs = false, false
-        for _, room in ipairs(rooms) do
-            if room.name == raw then
-                if find(room.index) == root then ours = true else theirs = true end
-            end
-        end
-        if ours or not theirs then result.building.name = text end
+    -- The game names a key by any room of its record; a shop next door is not this place.
+    for _, room in ipairs(rooms) do
+        if text and room.name == raw and find(room.index) ~= root then text = nil end
     end
+    result.building.name = text
     return result
 end
 
-local function guarded(player)
-    local ok, value, why = pcall(build, player)
-    if ok then return value, why end
-    Log.fault(nil, "Places.around", value)
-    return nil, "This place could not be read"
+local graphs, answers, warming = {}, {}, {}
+
+local function fresh(record, stamp)
+    local known = graphs[record]
+    local life = known and (known.graph.provisional and PROVISIONAL_MS or CACHE_MS)
+    return known and stamp >= known.stamp and stamp - known.stamp < life and known.graph or nil
 end
 
-local cache, warming = {}, {}
-
--- Where the player is, as the key an answer is kept under: the room, or the tile outside.
-local function keyOf(player)
-    local square = call(player, "getCurrentSquare")
-    local x, y, z = call(square, "getX"), call(square, "getY"), call(square, "getZ")
-    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return nil end
-    local grid = getWorld and call(getWorld(), "getMetaGrid")
-    local room = grid and call(grid, "getRoomAt", x, y, z)
-    return room and "room:" .. tostring(call(room, "getID")) or x .. ":" .. y .. ":" .. z
+local function keep(graph)
+    local stamp = getTimestampMs()
+    for record, known in pairs(graphs) do
+        if stamp - known.stamp >= CACHE_MS or stamp < known.stamp then graphs[record] = nil end
+    end
+    for record in pairs(graph.records) do graphs[record] = {stamp = stamp, graph = graph} end
 end
 
--- An answer that assumed what lies near the player is read again once the world there has loaded.
-local function fresh(player, key, stamp)
-    local known = cache[player]
-    local life = known and known.value and known.value.provisional and PROVISIONAL_MS or CACHE_MS
-    return known and known.key == key and stamp >= known.stamp and stamp - known.stamp < life and known or nil
-end
-
--- Runs the background reading until it is done, or for a share of this frame. Returns whether it is done.
+-- Runs the background reading until it is done, or for a share of this frame.
 local function step(player, budget)
     local job = warming[player]
-    if not job then return true end
+    if not job then return end
     deadline = budget and getTimestampMs() + budget or nil
-    local ok, value, why = coroutine.resume(job.thread, player)
+    local ok, graph = coroutine.resume(job.thread)
     deadline = nil
-    if ok and coroutine.status(job.thread) ~= "dead" then return false end
+    if ok and coroutine.status(job.thread) ~= "dead" then return end
     warming[player] = nil
-    if not ok then
-        Log.fault(nil, "Places.around", value)
-        value, why = nil, "This place could not be read"
-    end
-    cache[player] = {key = job.key, stamp = getTimestampMs(), value = value, why = why}
-    return true
+    if ok and graph then keep(graph) else Log.fault(nil, "Places.graph", graph) end
 end
 
--- Walking about one room changes nothing, so the answer is kept per room for a while.
+-- Where the player is. Walking about the same records changes nothing costly, so each room's answer
+-- is ready at once while their graph lasts: ten seconds, or a moment where it assumed what lay
+-- unseen near the player.
 function Places.around(player)
-    local key = keyOf(player)
-    if not key then return nil, "You are not in the world" end
-    local job = warming[player]
-    if job and job.key == key then step(player) end
-    local known = fresh(player, key, getTimestampMs())
-    if known then return known.value, known.why end
-    warming[player] = nil
-    local value, why = guarded(player)
-    cache[player] = {key = key, stamp = getTimestampMs(), value = value, why = why}
-    return value, why
+    local here, why = locate(player)
+    if not here then return nil, why end
+    local graph = fresh(here.record, getTimestampMs())
+    if not graph and warming[player] and warming[player].record == here.record then
+        step(player)
+        graph = fresh(here.record, getTimestampMs())
+    end
+    if not graph then
+        warming[player] = nil
+        local ok, value = pcall(graphOf, here.grid, here.record, here.x, here.y)
+        if not ok then Log.fault(nil, "Places.graph", value); return nil, "This place could not be read" end
+        keep(value)
+        graph = value
+    end
+    local known = answers[player]
+    if known and known.graph == graph and known.key == here.key then return known.value, known.why end
+    local ok, value, reason = pcall(answer, graph, here)
+    if not ok then Log.fault(nil, "Places.around", value); value, reason = nil, "This place could not be read" end
+    answers[player] = {graph = graph, key = here.key, value = value, why = reason}
+    return value, reason
 end
 
--- Called every tick: a new room is read in the background, a few milliseconds a frame,
--- so that a menu opened there has its answer ready.
+-- Called every tick: the records around the player are read in the background, a few milliseconds
+-- a frame, so that a menu opened there has its answer ready.
 function Places.warm(player, budget)
-    local key = keyOf(player)
-    if not key then return end
+    local here = locate(player)
+    if not here or fresh(here.record, getTimestampMs()) then return end
     local job = warming[player]
-    if job and job.key ~= key then warming[player], job = nil, nil end
-    if not job then
-        if fresh(player, key, getTimestampMs()) then return end
-        warming[player] = {key = key, thread = coroutine.create(build)}
+    if not job or job.record ~= here.record then
+        job = {record = here.record, thread = coroutine.create(function() return graphOf(here.grid, here.record, here.x, here.y) end)}
+        warming[player] = job
     end
     step(player, budget or 4)
 end
 
-function Places.forget() cache, warming = {}, {} end
+function Places.forget() graphs, answers, warming, big = {}, {}, {}, nil end
 
 
 -- The rows "Around here" offers, smallest first, each only when it covers more than the one before:
@@ -526,7 +622,9 @@ function Places.rows(here)
     local function add(scope, title, value)
         if not value or value.count <= last then return end
         last = value.count
-        rows[#rows + 1] = {scope = scope, title = value.name and title .. " (" .. value.name .. ")" or title, tip = Places.size(value), place = value}
+        -- A room of several of the game's rooms is one space; its size in floors says nothing.
+        local tip = scope ~= "room" and Places.size(value) or value.count > 1 and value.count .. " rooms open to each other" or nil
+        rows[#rows + 1] = {scope = scope, title = value.name and title .. " (" .. value.name .. ")" or title, tip = tip, place = value}
     end
     if here.where == "inside" then
         add("room", "This room", here.room)

@@ -498,6 +498,28 @@ case("A survey walks toward an unloaded room through the loaded tiles of its own
     assert(why:find("frontier", 1, true))
 end)
 
+case("From a yard or a roof the building can be searched, but no room or floor", function(f)
+    local Places = package.loaded["LootBox/Places"]
+    local saved = Places.around
+    local _, _, room = building()
+    local living = room("living room", 0, 0, 0, 2, 1)
+    local place = {rooms = {living}, buildings = {[living:getBuilding()] = true}}
+    Places.around = function() return {where = "outside", z = 0, room = place, floor = place, building = place} end
+    local ok, scope, inRoom, onFloor, whyRoom, whyFloor = pcall(function()
+        local scan = f.world:scan({scope = "building"})
+        local a, b = f.world:scan({scope = "room"})
+        local c, d = f.world:scan({scope = "floor"})
+        return scan, a, c, b, d
+    end)
+    Places.around = saved
+    assert(ok, tostring(scope))
+    assert(scope and scope.survey, "The building is searched")
+    equal(inRoom, nil)
+    equal(whyRoom, "You are not inside a room")
+    equal(onFloor, nil)
+    equal(whyFloor, "Stand inside to search this floor")
+end)
+
 case("Current-floor frontiers can lead toward stairs in an unloaded upper wing", function(f)
     for x = 3, 24, 3 do f.square(x, 0, 0) end
     local targets, direct = f.world:walkTargets({x = 200, y = 0, z = 1}, {})

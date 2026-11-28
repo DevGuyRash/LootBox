@@ -1738,6 +1738,9 @@ case("menu questions describe containers, the place and what is carried without 
     local away = {getIsoRoom = function() return nil end}
     local split = f.world:placeFacts({rooms = {f.roomDef, away}})
     assert(split.containers == 2 and split.groundItems == 1 and split.unloaded, "What is loaded still counts")
+    f.roomDef.getArea = function() return #f.roomSquares + 5 end
+    assert(f.world:placeFacts(here).unloaded, "A room with tiles still to load is not known to be empty")
+    f.roomDef.getArea = nil
 end)
 
 case("menu questions about labels, bins and the vehicle come from saved state", function(f)

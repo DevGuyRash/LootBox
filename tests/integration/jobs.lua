@@ -996,6 +996,27 @@ test("a blocked building section remains unsearched while reachable rooms contin
     assert(status.survey.unsearchedRooms[1].roomName == "Blocked attic" and status.survey.unsearchedRooms[1].z == 1)
 end)
 
+test("once the way into a room fails, its other unseen parts are not walked to again", function()
+    local f = fixture(2)
+    local first = {roomId = "cave", roomName = "Cave", z = 0, target = square("cave mouth", 40, 0), sources = {}}
+    local deeper = {roomId = "cave", roomName = "Cave", z = 0, target = square("cave end", 48, 0), sources = {}}
+    local remote = container("remote", 100); f:addSquare(square(remote.position, 20, 4)); item(remote)
+    local hall = {roomId = "hall", roomName = "Hall", z = 0, target = square("hall section", 21, 4), sources = {remote}}
+    local input = building(f, {first, deeper, hall})
+    f.unloaded[first.target.name], f.unloaded[deeper.target.name], f.unloaded[hall.target.name] = true, true, true
+    -- The fixture blocks a walk by the tile's name and by its coordinates.
+    f.blockedPositions[first.target.name], f.blockedPositions["40:0:0"] = true, true
+    start(f, input)
+    local status = finish(f)
+    assert(f.approaches["40:0:0"] == 1)
+    assert(f.approaches[deeper.target.name] == nil and f.approaches["48:0:0"] == nil, "The rest of the cave is not walked to")
+    assert(f.approaches[hall.target.name] == 1, "Another room is")
+    assert(status.done == 1 and status.survey.sectionsSearched == 1 and status.survey.sectionsUnsearched == 2)
+    for _, room in ipairs(status.survey.unsearchedRooms) do
+        assert(room.roomName == "Cave" and room.reason == "No path to the destination")
+    end
+end)
+
 test("permission-denied room portions are not counted as fully searched", function()
     local f = fixture(2)
     local selected = item(f.source)
