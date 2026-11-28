@@ -1,17 +1,15 @@
-LootBox 0.10.2
+LootBox 0.10.3
 
-Around here now knows the room, floor and building you are in from the game's own map: a giant hospital, a hotel, a 28-floor tower, a research facility 17 basements deep, a house with its basement, and two shops the game keeps in one building record.
+Match Displayed and Match Nearby show up as soon as there is something for them to do, walking or not, and Match Displayed shows again.
 
 ### What's changed
 
-- **This room**, **This floor (Floor N)** and **This building** are what you can walk through from where you stand. Two shops divided by a wall are two buildings, a basement its stairs lead into belongs to the house, and a motel's units reached from outside are one motel. Each row's tooltip says how many floors and rooms it has.
-- Buildings are named as the game names their keys: Gun Store, Garden Store, Hospital, Motel, Office, Residence.
-- On a terrace or balcony the row is **The building here**, on a roof **The building below**.
-- Searching a building heads for the unseen parts through its own rooms, so a corridor that first leads away still gets there, and stops trying a room the game cannot walk into instead of trying each of its parts.
-- The building is read in the background a few milliseconds a frame, so walking room to room costs nothing and the menu has its answer ready.
+- **Match Displayed** and **Match Nearby** appear or hide within a tenth of a second of the windows changing, and check again twice a second, while you walk and while a job runs. Before, they waited until you stood still and no job was set aside, and could stay wrong for seconds or never show.
+- Both buttons share one quick check that reads only item types and stops as soon as it knows: well under a millisecond when something matches, 7 ms at worst beside a full storage room.
+- Hovering and clicking still read the full list, so what you see highlighted and what moves is unchanged.
 
 ### Verification
 
-72 of 72 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, including the new place suite. Played with the game sped up in the hospital, tower, motel, hotel, research facility, a house and basement and the Fallas Lake gun and garden stores. The release ZIP holds exactly the tested build's files.
+72 of 72 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world: the buttons came back while walking up to a matching container, before arriving, and hid within 0.4 seconds of the container being emptied. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
