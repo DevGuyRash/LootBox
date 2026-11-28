@@ -7,7 +7,8 @@ local clock = 0
 getTimestampMs = function() return clock end
 local texts = {IGUI_gunstoreKey = "Gun Store", IGUI_gardenstoreKey = "Garden Store", IGUI_groceryKey = "Grocery",
     IGUI_officeKey = "Office", IGUI_hospitalroomKey = "Hospital", IGUI_cafeteriaKey = "Cafeteria",
-    IGUI_ResidentialKey = "Residence", IGUI_SecretBaseKey = "?", IGUI_ArmyKey = "Army", IGUI_motelroomKey = "Motel"}
+    IGUI_ResidentialKey = "Residence", IGUI_SecretBaseKey = "?", IGUI_ArmyKey = "Army", IGUI_motelroomKey = "Motel",
+    IGUI_PoliceKey = "Police Station"}
 getTextOrNull = function(key) return texts[key] end
 ArrayList = {new = function()
     local values = {}
@@ -29,11 +30,8 @@ local function map()
         return a .. "|" .. b .. "|" .. z
     end
     local function inside(rect, x, y) return x >= rect[1] and x < rect[1] + rect[3] and y >= rect[2] and y < rect[2] + rect[4] end
-    function m.roomAt(x, y, z)
-        for _, room in ipairs(m.rooms) do
-            if room.z == z then for _, rect in ipairs(room.rects) do if inside(rect, x, y) then return room end end end
-        end
-    end
+    m.tiles = {}
+    function m.roomAt(x, y, z) return m.tiles[x .. ":" .. y .. ":" .. z] end
     function m.record()
         local record = {rooms = {}}
         function record:getRooms() m.reads = m.reads + 1; return list(self.rooms) end
@@ -73,6 +71,12 @@ local function map()
         function room:getIsoRoom() return {getRoomDef = function() return room end} end
         record.rooms[#record.rooms + 1] = room
         m.rooms[#m.rooms + 1] = room
+        for _, rect in ipairs(room.rects) do
+            for y = rect[2], rect[2] + rect[4] - 1 do for x = rect[1], rect[1] + rect[3] - 1 do
+                local key = x .. ":" .. y .. ":" .. z
+                m.tiles[key] = m.tiles[key] or room
+            end end
+        end
         return room
     end
     function m.door(x1, y1, x2, y2, z) m.doors[edge(x1, y1, x2, y2, z or 0)] = true end
@@ -262,6 +266,35 @@ test("a shop with one big storeroom of a kind that names whole buildings is stil
     equal(assert(Places.around(m.player(1, 1, 0))).building.name, "Garden Store", "Three of its four named rooms; the 81-tile room is one")
 end)
 
+test("two shops in one record, each with an office behind it, are still two buildings", function()
+    local m = map()
+    local record = m.record()
+    m.room(record, "gunstore", 0, {0, 0, 4, 4}); m.room(record, "office", 0, {0, 4, 4, 8}); m.door(1, 3, 1, 4)
+    m.room(record, "gardenstore", 0, {4, 0, 4, 4}); m.room(record, "office", 0, {4, 4, 4, 8}); m.door(5, 3, 5, 4)
+    equal(names(assert(Places.around(m.player(1, 1, 0))).building), "gunstore,office")
+end)
+
+test("what was assumed far away is read again once the player comes near it", function()
+    local m = map()
+    local record = m.record()
+    m.room(record, "office", 0, {0, 0, 4, 4})
+    m.room(record, "hall", 0, {4, 0, 96, 4}); m.door(3, 1, 4, 1)
+    m.room(record, "gunstore", 0, {100, 0, 4, 4}); m.door(99, 1, 100, 1)
+    m.room(record, "gardenstore", 0, {104, 0, 4, 4})
+    m.loaded = function(x) return x < 104 end
+    local spot = {x = 1, y = 1}
+    local player = {getCurrentSquare = function() return m.square(spot.x, spot.y, 0) end}
+    local far = assert(Places.around(player))
+    equal(count(far.building), 4, "The shop next door is out of sight, so the record joins it")
+    equal(far.provisional, false, "Nothing near the player was assumed")
+    spot.x = 101
+    local near = assert(Places.around(player))
+    equal(near.provisional, true, "Now the assumption is near")
+    m.loaded = nil
+    clock = clock + 1600
+    equal(names(assert(Places.around(player)).building), "gunstore,hall,office")
+end)
+
 test("a gun store in a military zone is a gun store, and a home is named as the game names it", function()
     local m = twoShops()
     m.keyName = function() return "Army" end
@@ -274,6 +307,32 @@ test("a gun store in a military zone is a gun store, and a home is named as the 
     h.keyName = function() return "SecretBase" end
     Places.forget()
     equal(assert(Places.around(h.player(1, 1, 0))).building.name, nil, "A key that says only \"?\" names nothing")
+end)
+
+test("a police station with one office among its rooms is named for its zone", function()
+    local m = map()
+    local record = m.record()
+    m.room(record, "office", 0, {0, 0, 4, 4})
+    for index = 1, 9 do
+        m.room(record, "policestorage", 0, {index * 4, 0, 4, 4})
+        m.door(index * 4 - 1, 1, index * 4, 1)
+    end
+    m.keyName = function() return "Police" end
+    equal(assert(Places.around(m.player(1, 1, 0))).building.name, "Police Station", "One named room in ten says little")
+end)
+
+test("a huge record read to the limit leaves its small neighbour its own answer", function()
+    local m = map()
+    local huge, small = m.record(), m.record()
+    for index = 0, 3999 do m.room(huge, "storage", 0, {index, 0, 1, 1}) end
+    m.room(small, "kitchen", -1, {0, 0, 3, 3})
+    local spot = {x = 1, y = 0, z = 0}
+    local player = {getCurrentSquare = function() return m.square(spot.x, spot.y, spot.z) end}
+    assert(Places.around(player))
+    spot.x, spot.y, spot.z = 1, 1, -1
+    local below, why = Places.around(player)
+    assert(below, why)
+    equal(names(below.room), "kitchen")
 end)
 
 test("named floors are one building only where stairs lead between them", function()
@@ -290,11 +349,11 @@ test("named floors are one building only where stairs lead between them", functi
     local joined = assert(Places.around(m.player(1, 1, 0)))
     equal(names(joined.building), "grocery,office")
     equal(names(joined.floor), "grocery")
-    equal(joined.building.name, nil, "36 tiles of grocery and 36 of office: neither is most of it")
+    equal(joined.building.name, "Grocery", "One grocery and one office: neither is most of it, so the game's name for a key found here")
     local rows = Places.rows(joined)
     equal(#rows, 2)
     equal(rows[1].title, "This room (Grocery)")
-    equal(rows[2].title, "This building")
+    equal(rows[2].title, "This building (Grocery)")
     equal(rows[2].tip, "2 floors, 2 rooms")
 end)
 
@@ -386,6 +445,10 @@ test("in the yard or on the roof the building is offered, but no room or floor",
     local nowhere, why = Places.around(m.player(40, 40, 0))
     equal(nowhere, nil)
     equal(why, "Not in or by a building")
+    local cellar = m.record()
+    m.room(cellar, "storage", -1, {40, 40, 3, 3})
+    Places.forget()
+    equal(Places.around(m.player(41, 41, 0)), nil, "Ground over a basement is not its roof")
 end)
 
 test("a hospital's cafeteria is in the hospital, though most of it is not wards", function()

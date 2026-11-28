@@ -384,3 +384,22 @@ Played in isolated 42.22.2 clients, stock and NeatUI Inventory, single player an
 | Automatic put-away | Walking 30 tiles away and back with new loot: after three still seconds only the new things went (canned beans, a saw, eight sheets to the catch-all filled last); moving stopped it |
 
 Not exercised live: controller, split screen, a vehicle trip, crafting windows open during an automatic start, other tooltip mods.
+
+## Places: which room, floor and building (November 28, 2026)
+
+`python3 tools/verify.py --game ...` passes all 36 suites in Lua 5.1 and in the installed 42.22.2 Kahlua (72 checks). New: `places`, with 23 cases on explicit room-record, tile, stair and key-name doubles: two shops in one record, a wall not yet loaded, a basement record joined by its stairs, a flat over a shop with no way between, stair landings beside a sealed shop, a flight whose top is not sampled, two records divided by a wall, room numbers too long for Lua, a motel's outside units, shops with offices, naming by rooms, a whole-building kind and a zone, terraces and roofs, ground over a basement, a 20-floor 500-room tower read once, a record cut off at the room limit, and background reading that gives way each frame. `world`, `jobs`, `job-engine`, `survey` and `menus` cover the place-wide walking frontier, room and floor scopes refused outdoors, a room whose way in failed, a marked area with one blocked corner, and partly loaded room facts.
+
+Played in an isolated 42.22.2 single-player debug world with the game sped up:
+
+| Place | Observed |
+| --- | --- |
+| Fallas Lake gun store and garden store, one record | Gun Store: 1 floor, 4 rooms. Garden Store: 2 floors, 15 rooms. Take everything from the gun store moved what it could reach; the 291 items next door stayed. Its last 91 items are behind see-through cage walls (`WallNTrans`) the game's pathfinder cannot pass, reported per item |
+| Hospital, 5 floors, 298 rooms | Take everything from the ground floor: 1,894 of 1,906 items from 425 containers, every one inside that floor's rooms; the rest are freezers the game wants opened first and three unreachable tiles |
+| House and basement, two records | From the basement: Residence, 1 floor and a basement, 9 rooms; once its key-locked doors were opened, everything in both records was taken, 0 left |
+| Military research facility, 2 floors and 17 basements, 276 rooms | Basement 17 is 27 rooms; its reachable part was taken. The cave and south halls cannot be walked to from the office wing even by the game's own pathfinder; the job now says so in 82 seconds instead of walking at the cave's 250 parts for over half an hour |
+| Office tower, 28 floors, 563 rooms | Office, the same from the lobby; read once for the whole stack |
+| Motel, 2 floors, 54 rooms, units reached from outside | Motel. Take everything walked outside between units and upstairs: 113 items from 34 containers, all in the motel; 39 behind upstairs doors still locked |
+| Hotel, 5 floors, 304 rooms; shop block of a diner, pharmacy and grocery | Motel; the block is one building with no name of its own |
+| A 999-tile roof terrace | The building here (Office): its 3-room booth |
+
+Not exercised live: multiplayer (whether a client has the game's key-name lists), split screen, modded maps.

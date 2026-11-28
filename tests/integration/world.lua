@@ -520,6 +520,18 @@ case("From a yard or a roof the building can be searched, but no room or floor",
     equal(whyFloor, "Stand inside to search this floor")
 end)
 
+case("In a huge room the frontier is looked for near the side facing the target", function(f)
+    local definition = {}
+    local rectangle = {getX = function() return 0 end, getY = function() return 0 end,
+        getX2 = function() return 240 end, getY2 = function() return 240 end}
+    local room = {getZ = function() return 0 end, getBuilding = function() return definition end,
+        getRects = function() return list({rectangle}) end}
+    f.square(231, 228)
+    local targets = f.world:walkTargets({x = 300, y = 230, z = 0}, {}, {rooms = {room}, buildings = {[definition] = true}})
+    equal(targets and #targets, 1)
+    equal(targets[1].x .. "," .. targets[1].y, "231,228", "A tile 231 tiles away, beyond a scan from the far corner")
+end)
+
 case("Current-floor frontiers can lead toward stairs in an unloaded upper wing", function(f)
     for x = 3, 24, 3 do f.square(x, 0, 0) end
     local targets, direct = f.world:walkTargets({x = 200, y = 0, z = 1}, {})

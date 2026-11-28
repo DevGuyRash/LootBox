@@ -1017,6 +1017,21 @@ test("once the way into a room fails, its other unseen parts are not walked to a
     end
 end)
 
+test("a blocked corner of a marked area does not stop the rest of it being walked to", function()
+    local f = fixture(2)
+    local corner = {roomId = "area", roomName = "Marked area", z = 0, target = square("blocked corner", 40, 0), sources = {}}
+    local remote = container("remote", 100); f:addSquare(square(remote.position, 20, 4)); item(remote)
+    local rest = {roomId = "area", roomName = "Marked area", z = 0, target = square("open part", 21, 4), sources = {remote}}
+    local input = building(f, {corner, rest})
+    f.survey.place = nil
+    f.unloaded[corner.target.name], f.unloaded[rest.target.name] = true, true
+    f.blockedPositions[corner.target.name], f.blockedPositions["40:0:0"] = true, true
+    start(f, input)
+    local status = finish(f)
+    assert(f.approaches[rest.target.name] == 1, "The open part is walked to")
+    assert(status.done == 1 and status.survey.sectionsSearched == 1 and status.survey.sectionsUnsearched == 1)
+end)
+
 test("permission-denied room portions are not counted as fully searched", function()
     local f = fixture(2)
     local selected = item(f.source)

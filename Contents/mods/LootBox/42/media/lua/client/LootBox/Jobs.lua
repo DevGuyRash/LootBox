@@ -1312,14 +1312,19 @@ function Jobs:surveyStep()
     self.view.reason = "Searching " .. section.roomName .. " on floor " .. tostring(section.z)
     local initial, missing, denied = self.world:scanSection(section, self.plan.request)
     if missing == 0 then self:acceptSection(section, initial, missing, denied); return end
-    -- A room the way to one part of which failed is not walked to again for each of its other
-    -- unseen parts; a big cave is hundreds of them. What is loaded of it is still read.
+    -- While the player stays where the way into a room failed, its other unseen parts are not walked
+    -- to again; a big cave is hundreds of them. What is loaded of it is still read. A marked area is
+    -- no room, and from somewhere else the way may open.
     execution.unreachable = execution.unreachable or {}
-    local failed = execution.unreachable[section.roomId]
-    if failed then self:acceptSection(section, initial, missing, denied, failed); return end
+    local failed = survey.place and execution.unreachable[section.roomId]
+    local at = self.world:point()
+    if failed and at and at.z == failed.z and math.abs(at.x - failed.x) <= 8 and math.abs(at.y - failed.y) <= 8 then
+        self:acceptSection(section, initial, missing, denied, failed.reason); return
+    end
     self:walkLocation(self.world:sectionTarget(section), function(ok, err)
         if not ok then
-            execution.unreachable[section.roomId] = err
+            local from = self.world:point()
+            if from then execution.unreachable[section.roomId] = {reason = err, x = from.x, y = from.y, z = from.z} end
             local scan, unloaded, blocked = self.world:scanSection(section, self.plan.request)
             self:acceptSection(section, scan, unloaded, blocked, err)
             return
@@ -2311,8 +2316,11 @@ function Jobs:resume()
         local pending, execution = self.execution.section, self.execution
         self:walkLocation(self.world:sectionTarget(pending.section), function(ok, failure)
             if not ok then
+                local from = self.world:point()
                 execution.unreachable = execution.unreachable or {}
-                execution.unreachable[pending.section.roomId] = failure
+                if from and self.plan.survey.place then
+                    execution.unreachable[pending.section.roomId] = {reason = failure, x = from.x, y = from.y, z = from.z}
+                end
                 local scan, missing, denied = self.world:scanSection(pending.section, self.plan.request)
                 self:acceptSection(pending.section, scan, missing, denied, failure)
             else

@@ -1140,18 +1140,20 @@ function World:walkTargets(point, visited, place)
     if math.abs(z - current.z) > 1 then z = current.z + (z > current.z and 1 or -1) end
     local candidates = {}
     local before = (point.x - current.x) ^ 2 + (point.y - current.y) ^ 2
+    -- Returns whether the tile was loaded and worth a closer look.
     local function consider(x, y, level, owned)
         local id = x .. ":" .. y .. ":" .. level
         local remaining = (point.x - x) ^ 2 + (point.y - y) ^ 2
-        if visited[id] or level == current.z and remaining + 9 >= before then return end
+        if visited[id] or level == current.z and remaining + 9 >= before then return false end
         local square = cell:getGridSquare(x, y, level)
-        if not square then return end
+        if not square then return false end
         local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
         if (owned or not buildings or owner and buildings[owner] or (level == 0 and owner == nil)) and permitted(self.player, square)
             and call(square, "getFloor") and call(square, "isFree", false) then
             local dx, dy = x - current.x, y - current.y
             candidates[#candidates + 1] = {x = x, y = y, z = level, score = remaining + (dx * dx + dy * dy) * 0.05}
         end
+        return true
     end
     local levels = z == current.z and {z} or {z, current.z}
     for _, level in ipairs(levels) do
@@ -1172,13 +1174,21 @@ function World:walkTargets(point, visited, place)
             end
         end
         Sort(rects, function(value) return value.away, value.y1, value.x1 end)
-        local budget = 1500
+        -- In each rectangle, the tiles within 30 of its point nearest the target: farther ones are worse.
+        -- Unloaded tiles cost little, so only loaded ones count against the budget; the reach is bounded too.
+        local budget, reach = 1500, 20000
         for _, rect in ipairs(rects) do
-            if budget <= 0 or #candidates >= 16 then break end
-            for y = rect.y1 + math.min(1, rect.y2 - rect.y1 - 1), rect.y2 - 1, 3 do
-                for x = rect.x1 + math.min(1, rect.x2 - rect.x1 - 1), rect.x2 - 1, 3 do
-                    budget = budget - 1
-                    if budget > 0 then consider(x, y, level, rect.owned) end
+            if budget <= 0 or reach <= 0 or #candidates >= 16 then break end
+            local cx = math.max(rect.x1, math.min(rect.x2 - 1, point.x))
+            local cy = math.max(rect.y1, math.min(rect.y2 - 1, point.y))
+            local x1, x2 = math.max(rect.x1, cx - 30), math.min(rect.x2 - 1, cx + 30)
+            local y1, y2 = math.max(rect.y1, cy - 30), math.min(rect.y2 - 1, cy + 30)
+            for y = y1 + math.min(1, y2 - y1), y2, 3 do
+                if budget <= 0 or reach <= 0 then break end
+                for x = x1 + math.min(1, x2 - x1), x2, 3 do
+                    reach = reach - 1
+                    if consider(x, y, level, rect.owned) then budget = budget - 1 end
+                    if budget <= 0 or reach <= 0 then break end
                 end
             end
         end

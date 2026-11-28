@@ -30,7 +30,7 @@ Right-click an item, a container, a container's icon or title, a vehicle, or the
 | The ground | **Around here**: within reach, this room, this floor, this building, or an area you mark. |
 | The ground, while a job runs | **Job: ...** with Pause, Resume, Stop and Show progress. |
 
-A room, floor or building is what you can walk through from where you stand, read from the game's own map: two shops that share one of the game's building records are two buildings, a house and its basement are one, and a hospital or a research facility is all its floors. Each row says how big the place is and is offered only when it is larger than the one before; out in the yard it is **The building here**, on a roof **The building below**. Buildings carry the name the game gives their keys, such as Hospital, Gun Store or Residence.
+A room, floor or building is what you can walk through from where you stand, read from the game's own map: two shops that share one of the game's building records are two buildings, a house and its basement are one, and a hospital or a research facility is all its floors. Each row says how big the place is and is offered only when it is larger than the one before; on a terrace or balcony it is **The building here**, on a roof **The building below**. Buildings are named by their rooms as the game names their keys, such as Hospital, Gun Store, Motel or Residence.
 
 Choosing an action starts it at once. A strip appears when a job takes a while or needs you. It can be dragged, hidden, and clicked open for notes. Press the job key (**F7**, rebindable) to bring it back, or to open the planner when nothing is running.
 
