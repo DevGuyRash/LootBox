@@ -58,16 +58,31 @@ end
 -- Escape is also the game's Cancel Action key. The press that closes a window
 -- never reaches it, but the presses right after it would stop whatever the player
 -- is doing. The key path calls CancelAction(playerNum) alone; a right-click menu
--- passes a second argument and is left alone.
+-- passes a second argument and is left alone. Only a press of Escape this very
+-- frame, while Escape is the Cancel Action key, counts: another Cancel Action key
+-- pressed while Escape is held still cancels.
 function GameWindows.keepsAction(playerNum, addPreviousToRetrigger)
-    return addPreviousToRetrigger == nil and isKeyDown(Keyboard.KEY_ESCAPE)
+    return addPreviousToRetrigger == nil and isKeyPressed(Keyboard.KEY_ESCAPE)
+        and getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE)
         and App.escapeRecentlySpent(playerNum or 0)
+end
+
+-- Walking and pathing actions ask the player itself whether Cancel Action is
+-- down, which reads the raw key, so even the press that closes a window would
+-- stop a walk to a station and the craft queued after it. While Escape is the
+-- Cancel Action key and is being spent closing something, the answer is no.
+function GameWindows.holdsCancel(player)
+    if not isKeyDown(Keyboard.KEY_ESCAPE) or not getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE) then return false end
+    if player and player.getJoypadBind and player:getJoypadBind() ~= -1 then return false end
+    local index = player and player.getPlayerNum and player:getPlayerNum() or 0
+    return App.escapeRecentlySpent(index) or GameWindows.takesEscape(index)
 end
 
 -- The game opens a world menu only when press and release land on the same
 -- object. While the player moves the view scrolls under a still cursor, so the
 -- release often lands on the next tile and the click is lost. Runs after the
--- game's own handler, and only for a click that handler left unanswered.
+-- game's own handler, only for a click that handler left unanswered, and opens
+-- the menu for what was under the cursor when the button went down.
 local pressedWhileMoving = false
 local function moving()
     local player = getSpecificPlayer and getSpecificPlayer(0)
@@ -84,7 +99,7 @@ function GameWindows.rightReleased(object, x, y)
     if getTimestampMs() - (clicks.lastRClickTime or 0) >= 500 then return false end
     if not (pressedWhileMoving or moving()) then return false end
     clicks.rdownObject = nil
-    clicks.doRClick(object, x, y)
+    clicks.doRClick(pressed, x, y)
     return true
 end
 
@@ -108,6 +123,17 @@ function GameWindows.install()
             CancelAction = function(playerNum, addPreviousToRetrigger, ...)
                 if Log.guard("GameWindows.keepsAction", GameWindows.keepsAction, playerNum, addPreviousToRetrigger) then return end
                 return cancel(playerNum, addPreviousToRetrigger, ...)
+            end
+        end
+        local players = __classmetatables and IsoPlayer and __classmetatables[IsoPlayer.class]
+        local methods = players and players.__index
+        if methods and methods.pressedCancelAction and not GameWindows.walkHooked then
+            GameWindows.walkHooked = true
+            local pressed = methods.pressedCancelAction
+            methods.pressedCancelAction = function(player, ...)
+                local result = pressed(player, ...)
+                if result and Log.guard("GameWindows.holdsCancel", GameWindows.holdsCancel, player) then return false end
+                return result
             end
         end
         if not GameWindows.clicksHooked then

@@ -16,7 +16,7 @@ Help.topics = {
             "Right-click an item, a container, its icon in the loot window, or the ground indoors. LootBox appears only when it has something useful to do there.",
             "Choose what you want. The job starts straight away and your character does the walking. Close any window; the job keeps going.",
             "A small strip shows progress when a job takes a while. Click it for notes. Press the job key (F7 unless you changed it) to bring it back, or to open the planner when nothing is running.",
-            "Aiming, fighting, running or Escape pauses the job. Eating, drinking and small movements don't cancel it. Press Resume when you are safe.",
+            "Aiming, fighting, running or Escape pauses the job. Escape that closes a window doesn't, and neither does pressing it again straight after. Eating, drinking and small movements don't cancel it. Press Resume when you are safe.",
         } },
     { id = "loot", title = "Loot a room or building", summary = "Collect only what you care about.",
         steps = {

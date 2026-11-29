@@ -991,8 +991,10 @@ end
 
 function App.onKeyStartPressed(key)
     if not Keyboard or key ~= Keyboard.KEY_ESCAPE then return end
+    -- Asked even with no session: the game's own Cancel Action relies on the answer.
+    local closes = App.escapeCloses(0)
     local instance = sessions[0]
-    if not instance or App.escapeCloses(0) then return end
+    if not instance or closes then return end
     if instance.consumption and instance.consumption:isBusy() then instance:cancel()
     else instance:pause("escape") end
 end

@@ -524,6 +524,32 @@ test("Escape that closes a game window, and the presses right after it, leave a 
     Keyboard, getCore, App.gameEscape = nil, nil, nil
 end)
 
+test("a closing Escape the window consumed is still seen by the tick and protects what follows", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    local held = true
+    isKeyDown = function(key) return held and key == 1 end
+    App.gameEscape = function() return true end
+    clock = 80000; App.escapeDown = false; App.tick()
+    held = false; App.tick()
+    App.gameEscape = function() return false end
+    assert(App.escapeRecentlySpent(0, 80600) and not App.escapeRecentlySpent(0, 81100))
+    Keyboard, getCore, App.gameEscape, isKeyDown = nil, nil, nil, nil
+end)
+
+test("a closing Escape is recorded before any LootBox session exists", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    App.gameEscape = function() return true end
+    clock = 70000; App.onKeyStartPressed(1)
+    App.gameEscape = function() return false end
+    assert(App.escapeRecentlySpent(0, 70400), "The game's Cancel Action is held back after it")
+    assert(not App.escapeRecentlySpent(0, 71000))
+    Keyboard, getCore, App.gameEscape = nil, nil, nil
+end)
+
 local function thing(id, fullType) return {id = id, getFullType = function() return fullType end, getID = function() return id end} end
 
 test("kinds, single items and anything else are labels, saved and read back, with or without the container", function()

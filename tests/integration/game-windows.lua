@@ -9,6 +9,9 @@ local f
 Keyboard = {KEY_ESCAPE = 1}
 function getTimestampMs() return f.now end
 function isKeyDown(key) return f.down[key] == true end
+function isKeyPressed(key) return f.pressed[key] == true end
+KeybindId = {CANCEL_ACTION = "CANCEL_ACTION"}
+function getCore() return {isKey = function(_, id, key) return id == KeybindId.CANCEL_ACTION and key == f.cancelKey end} end
 function getCell() return {getDrag = function(_, index) return f.drag[index] end} end
 function getSpecificPlayer() return {isPlayerMoving = function() return f.moving == true end} end
 UIManager = {getUI = function()
@@ -52,7 +55,7 @@ local function box(parent)
 end
 
 local function fixture()
-    f = {now = 100000, down = {}, drag = {}, ui = {}, spent = {}, recent = {}, moving = false}
+    f = {now = 100000, down = {}, pressed = {}, cancelKey = Keyboard.KEY_ESCAPE, drag = {}, ui = {}, spent = {}, recent = {}, moving = false}
     App.preferences = {}
     ISEntityUI = {players = {[0] = {windows = {}}}}
     return f
@@ -113,13 +116,33 @@ test("other keys, other windows, hidden windows and the option turned off leave 
 end)
 
 test("Cancel Action is kept back only for an Escape right after one that closed something", function()
-    f.down[Keyboard.KEY_ESCAPE] = true
+    f.down[Keyboard.KEY_ESCAPE], f.pressed[Keyboard.KEY_ESCAPE] = true, true
     assert(GameWindows.keepsAction(0, nil) == false, "A lone Escape cancels as the game intends")
     f.recent[0] = true
     assert(GameWindows.keepsAction(0, nil) == true, "Mashing Escape after closing a window")
     assert(GameWindows.keepsAction(0, true) == false, "A right-click menu's own cancel")
-    f.down[Keyboard.KEY_ESCAPE] = false
+    f.pressed[Keyboard.KEY_ESCAPE] = false
+    assert(GameWindows.keepsAction(0, nil) == false, "Escape still held while another Cancel Action key is pressed")
+    f.pressed[Keyboard.KEY_ESCAPE], f.cancelKey = true, 45
     assert(GameWindows.keepsAction(0, nil) == false, "Cancel Action bound to another key")
+end)
+
+test("a walk keeps going while Escape is spent closing something, and stops otherwise", function()
+    local keyboard = {getJoypadBind = function() return -1 end, getPlayerNum = function() return 0 end}
+    f.down[Keyboard.KEY_ESCAPE] = true
+    assert(GameWindows.holdsCancel(keyboard) == false, "Escape with nothing open stops the walk")
+    f.ui = {element(true, true, true)}
+    assert(GameWindows.holdsCancel(keyboard) == true, "The press that closes a crafting window")
+    f.ui = {}; f.recent[0] = true
+    assert(GameWindows.holdsCancel(keyboard) == true, "A press right after it")
+    f.down[Keyboard.KEY_ESCAPE] = false
+    assert(GameWindows.holdsCancel(keyboard) == false, "Another Cancel Action key")
+    f.down[Keyboard.KEY_ESCAPE], f.cancelKey = true, 45
+    assert(GameWindows.holdsCancel(keyboard) == false, "Escape is not the Cancel Action key")
+    f.cancelKey = Keyboard.KEY_ESCAPE
+    local pad = {getJoypadBind = function() return 0 end, getPlayerNum = function() return 1 end}
+    f.recent[1] = true
+    assert(GameWindows.holdsCancel(pad) == false, "A controller player's B button is theirs")
 end)
 
 local clicks
@@ -142,7 +165,7 @@ test("a right-click released on the next tile while walking opens the menu there
     press(fence, true)
     f.now = f.now + 200
     assert(GameWindows.rightReleased(grass, 900, 250) == true)
-    assert(#clicks.opened == 1 and clicks.opened[1].object == grass and clicks.opened[1].x == 900)
+    assert(#clicks.opened == 1 and clicks.opened[1].object == fence and clicks.opened[1].x == 900, "The menu is for what was pressed")
     assert(clicks.rdownObject == nil, "The click is used up")
 end)
 
@@ -178,6 +201,9 @@ test("installed after the game's files: the search box, Cancel Action and right-
     local cancelled = {}
     CancelAction = function(playerNum, again) cancelled[#cancelled + 1] = {playerNum, again} end
     freshClicks()
+    IsoPlayer = {class = "IsoPlayer"}
+    local cancelDown = true
+    __classmetatables = {IsoPlayer = {__index = {pressedCancelAction = function() return cancelDown end}}}
     GameWindows.install()
     assert(App.gameEscape(0) == false)
     fire("OnGameStart")
@@ -187,7 +213,7 @@ test("installed after the game's files: the search box, Cancel Action and right-
     assert(not crafting.visible and #seen == 0, "Escape closed the window and went no further")
     ISTextEntryBox.onOtherKey(box({}), 28)
     assert(#seen == 1 and seen[1] == 28, "Other keys and boxes reach the handler that was there")
-    f.down[Keyboard.KEY_ESCAPE], f.recent[0] = true, true
+    f.down[Keyboard.KEY_ESCAPE], f.pressed[Keyboard.KEY_ESCAPE], f.recent[0] = true, true, true
     CancelAction(0)
     assert(#cancelled == 0, "Kept back right after a closing Escape")
     CancelAction(0, true)
@@ -195,12 +221,20 @@ test("installed after the game's files: the search box, Cancel Action and right-
     f.recent[0] = false
     CancelAction(0)
     assert(#cancelled == 2, "A lone Escape cancels")
+    local walker = {getJoypadBind = function() return -1 end, getPlayerNum = function() return 0 end}
+    local pressedCancel = __classmetatables.IsoPlayer.__index.pressedCancelAction
+    f.recent[0] = true
+    assert(pressedCancel(walker) == false, "Walks ignore the Escape spent closing a window")
+    f.recent[0] = false
+    assert(pressedCancel(walker) == true, "A lone Escape stops a walk")
+    cancelDown = false
+    assert(pressedCancel(walker) == false)
     local fence, grass = {}, {}
     f.moving = true
     clicks.rdownObject, clicks.lastRClickTime, clicks.isDoubleClick = fence, f.now, false
     fire("OnObjectRightMouseButtonDown", fence, 5, 5)
     fire("OnObjectRightMouseButtonUp", grass, 6, 6)
-    assert(#clicks.opened == 1 and clicks.opened[1].object == grass)
+    assert(#clicks.opened == 1 and clicks.opened[1].object == fence)
     fire("OnGameStart")
     ISTextEntryBox.onOtherKey(box({}), 28)
     assert(#seen == 2, "A second game start does not wrap again")
