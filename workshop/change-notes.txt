@@ -1,15 +1,16 @@
-LootBox 0.10.3
+LootBox 0.10.4
 
-Match Displayed and Match Nearby show up as soon as there is something for them to do, walking or not, and Match Displayed shows again.
+Escape out of crafting, building and station windows no longer stops what you are doing, Escape works from their search box, and right-click works while you move.
 
 ### What's changed
 
-- **Match Displayed** and **Match Nearby** appear or hide within a tenth of a second of the windows changing, and check again twice a second, while you walk and while a job runs. Before, they waited until you stood still and no job was set aside, and could stay wrong for seconds or never show.
-- Both buttons share one quick check that reads only item types and stops as soon as it knows: well under a millisecond when something matches, 7 ms at worst beside a full storage room.
-- Hovering and clicking still read the full list, so what you see highlighted and what moves is unchanged.
+- Closing a crafting, building or station window (a forge, furnace, kiln, bandsaw or any other) with Escape no longer pauses a LootBox job, cancels the game's own action, or stops a walk to a station, even when you press Escape several times. Escape is also the game's Cancel Action key: presses within a second of one that closed something no longer reach it. A single Escape with nothing open still cancels, and moving still cancels at any time.
+- Escape closes these windows even while you type in their recipe search box. Before, the box kept every key and Escape did nothing until you clicked elsewhere. Setting: **Escape leaves crafting, building and station windows from their search box**.
+- Right-click on the world while walking, running or sprinting opens the menu for what you clicked. Before, the game dropped the click whenever the view scrolled between press and release, most often while sprinting. Setting: **Right-click while walking, running or sprinting**.
+- Both settings are on by default, under Settings > Game controls.
 
 ### Verification
 
-72 of 72 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world: the buttons came back while walking up to a matching container, before arriving, and hid within 0.4 seconds of the container being emptied. The release ZIP holds exactly the tested build's files.
+74 of 74 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world with a job running: Escape on the crafting window, its search box, the building cursor and a Metal Bandsaw window, and during a walk with an action queued after it, with no job step lost. Right-click opened its menu on 6 of 6 tries each walking, running and sprinting. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
