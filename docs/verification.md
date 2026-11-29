@@ -403,3 +403,24 @@ Played in an isolated 42.22.2 single-player debug world with the game sped up:
 | A 999-tile roof terrace | The building here (Office): its 3-room booth |
 
 Not exercised live: multiplayer (whether a client has the game's key-name lists), split screen, modded maps.
+
+## Game windows, Escape and right-click (November 28, 2026)
+
+`python3 tools/verify.py --game ...` passes all 37 suites in Lua 5.1 and in the installed 42.22.2 Kahlua (74 checks). New: `game-windows`, with 10 cases on doubles of the game's UI list, placement cursor, entity window registry, text box, Cancel Action and click handler; `app` gains the one-second Escape rule.
+
+Causes, found in an isolated 42.22.2 single-player world before any change: Escape that closed the crafting window paused the running LootBox job; the extra presses reached the game's Cancel Action (bound to Escape by default) and stopped the current action; with the recipe search box focused, four Escapes left the window open and the box focused; and a right-click while walking or sprinting was dropped whenever the release picked a different tile from the press.
+
+Played with the change, in the same kind of world:
+
+| Case | Observed |
+| --- | --- |
+| Crafting window, LootBox job running, Escape four times | Window closed; job kept running; Cancel Action called three times and held back each time; 0 failed job steps |
+| Crafting window, search box focused, one Escape | Window closed; box unfocused; no pause menu; job kept running; 0 failed steps |
+| A plain game action, crafting window, Escape three times | Action kept going; a lone Escape 1.5 s later cancelled it as the game intends |
+| Building window, Build cursor, Escape three times | Cursor gone, then window closed; job kept running; 0 failed steps |
+| Metal Bandsaw station window, search box Escape, then Escape three times | Window closed both times; job kept running; 0 failed steps |
+| Escape option off, station search box focused, Escape twice | Window stayed open with the box focused, as in the game |
+| Right-click on the world while walking, running, sprinting | 6 of 6 menus each; with the option off 4 of 6 walking and 1 of 6 sprinting |
+| Right-click an inventory row while sprinting | 4 of 4, as before: the game already allowed it |
+
+Not exercised live: multiplayer, split screen, a controller.

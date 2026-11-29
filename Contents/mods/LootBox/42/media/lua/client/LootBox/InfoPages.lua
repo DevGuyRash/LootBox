@@ -46,6 +46,9 @@ local groups = {
         { "pourMostRoomFirst", "Pour into all: emptiest first", "Off fills the nearly full ones first." },
         { "pourEquippedFirst", "Pour into all: worn and held first", "Off starts with main inventory." },
         { "pourMainOnly", "Pour into all: main inventory only" } } },
+    { "Game controls", {
+        { "escapeLeavesGameWindows", "Escape closes crafting, building and station windows", "Also while you type in their search box." },
+        { "rightClickWhileMoving", "Right-click while walking, running or sprinting", "Opens the menu even when the view moves under the cursor." } } },
     { "Troubleshooting", {
         { "detailedLog", "Keep a detailed log", "Records what you asked for, your state, the containers involved and every step, in Zomboid/Lua/LootBox/log." } } },
 }

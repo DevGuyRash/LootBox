@@ -280,6 +280,7 @@ function UI.install()
     UI.installed = true
     App.escapeGuard = UI.escapeGuard
     require("LootBox/AutoPutAway").windows = UI.escapeGuard
+    require("LootBox/GameWindows").install()
     require("LootBox/Menus").install(UI)
     StorageView.install()
     require "keyBinding"

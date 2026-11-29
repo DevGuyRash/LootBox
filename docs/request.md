@@ -218,3 +218,14 @@ Claude answered that it had not, listed what was missing and proposed six parts:
 ## Places follow-up
 
 "Can we put extra work into the "Around here"? Specifically the ability to identify the current room, building, area, etc? Think like the sanitarium (the giant hospital), a hotel, small rooms, multi-floor buildings that can even be like 5+ like the military research facility, etc. Lets do the most extreme of cases with sped up time please. I want VERY good logic! Also consider when two buildings are right by eachother, even touching sometimes but are considered separate still by the game (fallas lake gun store / camping). There's a lot of nuance! We don't want edge cases hard-coded in either or hardly anything. Mostly dynamic c ode pulling where possible"
+
+## Game windows follow-up
+
+"Can we make it so that with lootbox, exiting out of crafting or building menu no longer cancels current jobs no matter what they are?"
+
+"also applies when starting from like stations like a bandsaw, forges, furnaces, kiln, any and everything"
+
+"also add an option for ESC in-game to exit out of those menus like building and crafting and station ones too. I just hit a scenario where I spammedESC to exit out and it didn't work and I got bit"
+
+"also make it so we can right click while walking, running, or sprinting since it seems to get disabled?"
+

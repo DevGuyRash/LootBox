@@ -8,7 +8,8 @@ Setups.defaults = { pourLootToLoot = false, pourMainOnly = false, pourEquippedFi
     vehicleShortcuts = true, categoryShortcuts = true, savedShortcuts = true, confirmQuickMoves = false, confirmQuickCleanup = false, confirmBinReviews = false,
     smartTakeAllContainers = true, matchingTransferButtons = true, jobBar = true, rememberLastSetup = true, detailedLog = true,
     condenseButton = true, condenseRebalance = false, condenseUseUnequipped = false, condenseNested = false,
-    storageTitles = true, storageTips = true, putAwayButton = true, autoPutAway = false }
+    storageTitles = true, storageTips = true, putAwayButton = true, autoPutAway = false,
+    escapeLeavesGameWindows = true, rightClickWhileMoving = true }
 
 local scopes = { inventory = true, container = true, lootPane = true, reach = true, room = true, floor = true,
     building = true, area = true, labeled = true }

@@ -961,12 +961,32 @@ function Instance:reviewBin() return self.jobs:reviewBin() end
 function Instance:approveBin(review, options) return self.jobs:approveBin(review, options) end
 function Instance:rejectBin(review) return self.jobs:rejectBin(review) end
 
--- Escape stops automatic work, unless the same press is closing something.
-function App.escapeCloses(playerIndex)
+-- Escape stops automatic work, unless the same press is closing something: a menu,
+-- a LootBox window, or anything of the game's that takes the key (App.gameEscape).
+-- Presses soon after one of those belong to it too, so mashing Escape to leave a
+-- crafting window never stops the job.
+local ESCAPE_GRACE_MS = 1000
+local escapeSpentAt = {}
+local function closing(playerIndex)
     if getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry() then return true end
     local menu = getPlayerContextMenu and getPlayerContextMenu(playerIndex)
     if menu and menu.isAnyVisible and menu:isAnyVisible() then return true end
-    return App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true
+    if App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true then return true end
+    return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
+end
+function App.spendEscape(playerIndex, now) escapeSpentAt[playerIndex] = now or getTimestampMs() end
+function App.escapeRecentlySpent(playerIndex, now)
+    now = now or getTimestampMs()
+    local last = escapeSpentAt[playerIndex]
+    return last ~= nil and now >= last and now - last < ESCAPE_GRACE_MS
+end
+function App.escapeCloses(playerIndex, now)
+    now = now or getTimestampMs()
+    if closing(playerIndex) or App.escapeRecentlySpent(playerIndex, now) then
+        escapeSpentAt[playerIndex] = now
+        return true
+    end
+    return false
 end
 
 function App.onKeyStartPressed(key)
