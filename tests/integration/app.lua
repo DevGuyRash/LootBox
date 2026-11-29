@@ -494,11 +494,60 @@ test("Escape pauses a job unless that press is closing something", function()
     local typing, guard = false, false
     getCore = function() return {isDoingTextEntry = function() return typing end} end
     App.escapeGuard = function() return guard end
+    clock = 10000
     typing = true; App.onKeyStartPressed(1); assert(app.jobs.state == "running")
+    clock = 20000
     typing, guard = false, true; App.onKeyStartPressed(1); assert(app.jobs.state == "running")
+    clock = 30000
     guard = false; App.onKeyStartPressed(2); assert(app.jobs.state == "running")
     App.onKeyStartPressed(1); assert(app.jobs.state == "paused" and app.jobs.trigger == "escape")
     Keyboard, getCore, App.escapeGuard = nil, nil, nil
+end)
+
+test("Escape that closes a game window, and the presses right after it, leave a job running", function()
+    local app = working("running")
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    local windowOpen = true
+    App.gameEscape = function() return windowOpen end
+    clock = 50000; App.onKeyStartPressed(1); assert(app.jobs.state == "running")
+    -- The window closed on that press; the player keeps mashing for most of a second.
+    windowOpen = false
+    clock = 50300; App.onKeyStartPressed(1); assert(app.jobs.state == "running")
+    clock = 51200; App.onKeyStartPressed(1); assert(app.jobs.state == "running")
+    clock = 52200; App.onKeyStartPressed(1); assert(app.jobs.state == "paused" and app.jobs.trigger == "escape")
+    -- An Escape a search box spent counts the same way.
+    app = working("running")
+    clock = 60000; App.spendEscape(0)
+    clock = 60500; App.onKeyStartPressed(1); assert(app.jobs.state == "running")
+    clock = 61600; App.onKeyStartPressed(1); assert(app.jobs.state == "paused")
+    Keyboard, getCore, App.gameEscape = nil, nil, nil
+end)
+
+test("a closing Escape the window consumed is still seen by the tick and protects what follows", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    local held = true
+    isKeyDown = function(key) return held and key == 1 end
+    App.gameEscape = function() return true end
+    clock = 80000; App.escapeDown = false; App.tick()
+    held = false; App.tick()
+    App.gameEscape = function() return false end
+    assert(App.escapeRecentlySpent(0, 80600) and not App.escapeRecentlySpent(0, 81100))
+    Keyboard, getCore, App.gameEscape, isKeyDown = nil, nil, nil, nil
+end)
+
+test("a closing Escape is recorded before any LootBox session exists", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    App.gameEscape = function() return true end
+    clock = 70000; App.onKeyStartPressed(1)
+    App.gameEscape = function() return false end
+    assert(App.escapeRecentlySpent(0, 70400), "The game's Cancel Action is held back after it")
+    assert(not App.escapeRecentlySpent(0, 71000))
+    Keyboard, getCore, App.gameEscape = nil, nil, nil
 end)
 
 local function thing(id, fullType) return {id = id, getFullType = function() return fullType end, getID = function() return id end} end

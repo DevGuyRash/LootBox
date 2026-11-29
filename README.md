@@ -34,7 +34,7 @@ A room, floor or building is what you can walk through from where you stand, rea
 
 Choosing an action starts it at once. A strip appears when a job takes a while or needs you. It can be dragged, hidden, and clicked open for notes. Press the job key (**F7**, rebindable) to bring it back, or to open the planner when nothing is running.
 
-Starting a new job sets the current one aside; the strip offers to resume it afterwards. Planning or a click with nothing to do never disturbs a running job. Eating, drinking and pouring pause the job and it carries on by itself. Aiming, fighting, running and Escape pause it until you press Resume. Escape that closes a window, menu or text box does not.
+Starting a new job sets the current one aside; the strip offers to resume it afterwards. Planning or a click with nothing to do never disturbs a running job. Eating, drinking and pouring pause the job and it carries on by itself. Aiming, fighting, running and Escape pause it until you press Resume. Escape that closes a window, menu, text box or building cursor does not, nor does Escape pressed again within a second of that.
 
 ## The window
 
@@ -111,6 +111,16 @@ Counts and source identity are checked again before selection. A stale stack or 
 ## Inventory navigation shortcuts
 
 Hover the item list in your inventory or the loot window, then use **Home** or **End** to reach its top or bottom. **Page Up** and **Page Down** move one viewport with a row of overlap so partially visible rows are not skipped. These shortcuts only scroll the hovered list; they do not select, transfer, or consume items. Home and End leave the item popup closed until you move the mouse again. You can also click the row under the pointer without moving it first. Change or unbind all four under **Options > Key bindings > LootBox**. Text entry, context menus, modal dialogs, and item dragging leave the shortcuts inactive.
+
+## Game controls
+
+Escape that closes a crafting, building or station window (a forge, furnace, kiln, bandsaw or any other) never stops what you are doing, a LootBox job or the game's own action, even when you press it several times. The game also uses Escape as its Cancel Action key, for queued actions and for walking to them, so an Escape that closes something, and each Escape pressed within a second of the last such press, no longer reaches it. To cancel after mashing, wait a second and press Escape once; moving still cancels at any time. A single Escape with nothing open cancels as before.
+
+**Escape leaves crafting, building and station windows from their search box** (on by default) closes the window even while you type in its recipe search box. Without it, the game sends every key to the box and Escape does nothing until you click elsewhere. Escape outside the box closes these windows either way.
+
+**Right-click while walking, running or sprinting** (on by default) opens the world menu even when the view scrolls under the cursor between press and release. The game drops such a click because the release lands on a different tile; LootBox opens the menu for what was under the cursor when you pressed the button. A click held half a second or longer, a double click, and dragging off while standing still behave as before.
+
+Both are under **Settings > Game controls**.
 
 ## Details
 
