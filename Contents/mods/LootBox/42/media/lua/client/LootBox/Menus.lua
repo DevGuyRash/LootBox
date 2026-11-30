@@ -529,7 +529,8 @@ local function aroundRows(host, s)
     local loot = getPlayerLoot and getPlayerLoot(s.playerIndex)
     local reachable = false
     for _, button in ipairs(loot and loot.backpacks or {}) do
-        local facts = button.inventory and not s.world:owns(button.inventory) and s.world:containerFacts(button.inventory)
+        local facts = button.inventory and not s.world:owns(button.inventory) and not Spotted.owns(button.inventory)
+            and s.world:containerFacts(button.inventory)
         if facts and not facts.locked and (facts.takeable > 0 or facts.explored == false) then reachable = true; break end
     end
     if reachable then place(child, "reach", "Within reach", "reach") end

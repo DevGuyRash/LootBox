@@ -27,13 +27,43 @@ local function pack(...) return { n = select("#", ...), ... } end
 -- its list of what the player spotted. A spotted find's record holds the
 -- items it gives. Where it is and whether it was recognised are noted here
 -- while its marker is around.
-local state
+local state, namesCopy, takeAll
+local walking = {} -- forage action -> the walk that goes just before it
 
 local function note(icon)
     if not icon or icon.iconClass ~= "forageIcon" or not icon.iconID or type(icon.player) ~= "number" then return end
     local s = state(icon.player)
-    if icon.zoneData and icon.zoneData.id then s.zoneOf[icon.iconID] = icon.zoneData.id end
-    if icon.identified == true then s.known[icon.iconID] = true end
+    if s.dropped[icon.iconID] then return end
+    if icon.zoneData and icon.zoneData.id then
+        s.zoneOf[icon.iconID] = icon.zoneData.id
+        -- First marked while searching: the server's list for the player holds it
+        -- now. From then on only that list and being near its zone keep it.
+        if not s.near[icon.iconID] and icon.manager and icon.manager.isSearchMode then s.near[icon.iconID] = now() end
+    end
+    -- A marker is made recognised (at distance 0) until its first vision check,
+    -- so only the game's own rule, on a measured distance, counts.
+    local away = icon.distanceToPlayer
+    if icon.identified == true and type(away) == "number" and away > 0
+        and away <= math.max(icon.identifyDistance or 0, icon.onSquareDistance or 0) then
+        s.known[icon.iconID] = true
+    end
+end
+
+-- A server keeps a player's finds in a zone while the player stays within
+-- 25 tiles of it and drops them a minute after; past that the client's record
+-- is one the server no longer honours.
+local NEAR, GRACE_MS = 25, 55000
+local function nearZone(zone, x, y)
+    return zone ~= nil and forageSystem and forageSystem.zoneIntersects
+        and forageSystem.zoneIntersects(zone, x - NEAR, y - NEAR, 0, NEAR * 2, NEAR * 2) == true
+end
+
+-- The zone the server keeps a find under, which can differ from the zone the
+-- client files it under where zones overlap.
+local function serverZone(s, id)
+    local zones = type(forageData) == "table" and forageData or {}
+    local pool = s.poolZone[id]
+    return pool and pool.zone and zones[pool.zone] or s.zoneOf[id] and zones[s.zoneOf[id]] or nil
 end
 
 local function recognised(player, s, id, record)
@@ -55,13 +85,21 @@ function Spotted.finds(player)
     local zones = forageData
     local x, y, z = player:getX(), player:getY(), math.floor(player:getZ())
     local result = {}
+    -- (Kahlua has no weak tables, so what is gone is let go here.)
     for id, zoneId in pairs(s.zoneOf) do
         local zone = m.seenIcons[id] and type(zones) == "table" and zones[zoneId]
         local record = zone and type(zone.forageIcons) == "table" and zone.forageIcons[id]
         local list = record and record.itemList
         local icon = m.forageIcons[id]
+        if record and isClient and isClient() then
+            local last = s.near[id]
+            if not last or now() - last > GRACE_MS then
+                record = nil
+                s.dropped[id] = zoneId
+            elseif nearZone(serverZone(s, id), x, y) then s.near[id] = now() end
+        end
         if not record then
-            s.zoneOf[id], s.known[id] = nil, nil
+            s.zoneOf[id], s.known[id], s.near[id], s.poolZone[id] = nil, nil, nil, nil
         elseif list and list:size() > 0 and math.floor(record.z or 0) == z and not (icon and icon.isBeingRemoved)
             and recognised(player, s, id, record) then
             local dx, dy = (record.x or 0) + 0.5 - x, (record.y or 0) + 0.5 - y
@@ -80,7 +118,9 @@ end
 function state(playerIndex)
     local s = Spotted.byPlayer[playerIndex]
     if not s then
-        s = { container = ItemContainer.new("LootBoxSpotted", nil, nil), copies = {}, zoneOf = {}, known = {} }
+        s = { container = ItemContainer.new("LootBoxSpotted", nil, nil), copies = {}, zoneOf = {}, known = {}, near = {}, poolZone = {}, dropped = {} }
+        -- Explored as the game's own floor list is, so nothing tries to fill it.
+        s.container:setExplored(true)
         lists[s.container] = true
         Spotted.byPlayer[playerIndex] = s
     end
@@ -105,8 +145,9 @@ function Spotted.sync(playerIndex, player)
     for _, find in ipairs(finds) do current[find.id] = find end
     for id, items in pairs(s.copies) do
         if not current[id] then
-            for _, item in ipairs(items) do s.container:Remove(item) end
+            for _, item in ipairs(items) do s.container:Remove(item); findOf[item] = nil end
             s.copies[id] = nil
+            asked[id] = nil
         end
     end
     for _, find in ipairs(finds) do
@@ -134,11 +175,17 @@ function Spotted.refreshContainers(page, phase)
     if count == 0 then return end
     local button = page:addContainerButton(container, getTexture("media/ui/Search_Icon_On.png"), Spotted.TITLE, Spotted.TIP)
     button.capacity = container:getMaxWeight()
+    -- The game's own icon menu renames a container on a tile; this list has none.
+    button.onRightMouseDown = function() return true end
+    button.lootBoxLabelled = false
 end
 
 -- Taking -----------------------------------------------------------------------
 
-local Ignore = {}
+-- What replaces a transfer may be given a follow-up for the copy; there is
+-- none to run, since the find arrives as the game's own items.
+local function noFollowUp() end
+local Ignore = { setOnComplete = noFollowUp }
 local function ignore(character)
     return setmetatable({ ignoreAction = true, character = character, Type = "LootBoxSpottedIgnored" },
         { __index = function(_, key) return Ignore[key] or (ISBaseTimedAction and ISBaseTimedAction[key]) end })
@@ -152,15 +199,18 @@ local function queued(character, id)
     return asked[id] ~= nil and now() - asked[id] < ASK_MS and now() >= asked[id]
 end
 
+-- The walk to a find, or false when already beside it with nothing queued
+-- first (as the game's own walkAdj judges), or nil when it cannot be reached.
+-- It goes into the queue with the forage action, just before it.
 local function walk(character, square)
     local queue = ISTimedActionQueue.getTimedActionQueue(character)
-    if not queue or #queue.queue == 0 then return luautils.walkAdj(character, square, true) end
-    -- Something is queued first, so where the player will stand is not here:
-    -- walk to the find whatever the distance now.
+    local here = character:getCurrentSquare()
+    if (not queue or #queue.queue == 0) and here then
+        local dx, dy = math.abs(square:getX() + 0.5 - character:getX()), math.abs(square:getY() + 0.5 - character:getY())
+        if dx <= 1.6 and dy <= 1.6 and here:canReachTo(square) then return false end
+    end
     local adjacent = AdjacentFreeTileFinder.Find(square, character)
-    if not adjacent then return false end
-    ISTimedActionQueue.add(ISWalkToTimedAction:new(character, adjacent))
-    return true
+    return adjacent and ISWalkToTimedAction:new(character, adjacent) or nil
 end
 
 -- The game's forage action needs the find's marker, so one wiped when search
@@ -187,7 +237,8 @@ function Spotted.take(character, item, destination)
     local target = destination
     if not target or Spotted.owns(target) or not target:isInCharacterInventory(character) then target = character:getInventory() end
     if not square or not target:isItemAllowed(icon.itemObj) then return ignore(character) end
-    if not walk(character, square) then return ignore(character) end
+    local walkThere = walk(character, square)
+    if walkThere == nil then return ignore(character) end
     local data = {}
     for i = 0, icon.itemList:size() - 1 do
         local found = icon.itemList:get(i)
@@ -199,7 +250,10 @@ function Spotted.take(character, item, destination)
         data[#data + 1] = entry
     end
     asked[id] = now()
-    return ISForageAction:new(character, id, data, target, icon.itemType)
+    local action = ISForageAction:new(character, id, data, target, icon.itemType)
+    action.setOnComplete = noFollowUp
+    if walkThere then walking[action] = walkThere end
+    return action
 end
 
 local function transfer(original)
@@ -227,7 +281,7 @@ local function spottedItems(items)
     return result
 end
 
-local function takeAll(playerIndex, items)
+function takeAll(playerIndex, items)
     local character = getSpecificPlayer(playerIndex)
     if not character then return end
     local s = state(playerIndex)
@@ -294,20 +348,58 @@ local function withoutTable(containers)
     return containers
 end
 
+-- Whether a game action names a copy in any of its fields (the item, a second
+-- item, a list of items), as the radio's battery and headphone boxes do.
+function namesCopy(action)
+    if type(action) ~= "table" then return false end
+    for _, value in pairs(action) do
+        if findOf[value] then return true end
+        if type(value) == "table" then
+            for _, inner in ipairs(value) do if findOf[inner] then return true end end
+        end
+    end
+    return false
+end
+
 -- A refresh the moment something is spotted or picked up, at most once a tick.
 local dirty = false
 local function changed() dirty = true end
 local nextNote = 0
 function Spotted.tick()
+    -- A forage action is queued in the same call that makes it; one that was
+    -- not by now never will be, so its walk is let go.
+    for action in pairs(walking) do walking[action] = nil end
     -- While searching, what is recognised can change as the player comes closer.
     if now() >= nextNote then
         nextNote = now() + 1000
-        for index in pairs(Spotted.byPlayer) do
-            local m = manager(getSpecificPlayer(index))
+        for index, s in pairs(Spotted.byPlayer) do
+            local player = getSpecificPlayer(index)
+            local m = manager(player)
+            -- Server lists and dropped finds older than the server keeps them are let go.
+            for id, pool in pairs(s.poolZone) do
+                if not s.zoneOf[id] and now() - pool.at > GRACE_MS * 2 then s.poolZone[id] = nil end
+            end
+            -- A dropped find is remembered while the client still has its record.
+            for id, zoneId in pairs(s.dropped) do
+                local zone = type(forageData) == "table" and forageData[zoneId]
+                if not (zone and type(zone.forageIcons) == "table" and zone.forageIcons[id]) then s.dropped[id] = nil end
+            end
+            -- Where the player has been, as the server judges it.
+            if player and isClient and isClient() and type(forageData) == "table" then
+                for id in pairs(s.zoneOf) do
+                    local zone = serverZone(s, id)
+                    if zone and s.near[id] and now() - s.near[id] <= GRACE_MS and nearZone(zone, player:getX(), player:getY()) then
+                        s.near[id] = now()
+                    end
+                end
+            end
             if m and m.isSearchMode and type(m.forageIcons) == "table" and type(m.seenIcons) == "table" then
-                local known = Spotted.byPlayer[index].known
+                local known = s.known
                 for id, icon in pairs(m.forageIcons) do
-                    if m.seenIcons[id] and not known[id] and icon.identified == true then note(icon); dirty = true end
+                    if m.seenIcons[id] and not known[id] and icon.identified == true then
+                        note(icon)
+                        if known[id] then dirty = true end
+                    end
                 end
             end
         end
@@ -357,22 +449,57 @@ function Spotted.hook()
     -- find arrives as the game's own items, so that action is left out.
     local add, addAfter = ISTimedActionQueue.add, ISTimedActionQueue.addAfter
     ISTimedActionQueue.add = function(action, ...)
-        if type(action) == "table" and findOf[action.item] then return nil end
+        if namesCopy(action) then return nil end
+        local walkThere = type(action) == "table" and walking[action]
+        if walkThere then walking[action] = nil; add(walkThere) end
         return add(action, ...)
     end
     if addAfter then
         ISTimedActionQueue.addAfter = function(previous, action, ...)
-            if type(action) == "table" and findOf[action.item] then return nil end
+            if namesCopy(action) then return nil end
+            local walkThere = type(action) == "table" and walking[action]
+            if walkThere then
+                walking[action] = nil
+                if not addAfter(previous, walkThere) then return nil end
+                return addAfter(walkThere, action, ...)
+            end
             return addAfter(previous, action, ...)
         end
     end
-    after(ISSearchManager, "spotIcon", function(_, icon) note(icon); changed() end)
-    after(ISSearchManager, "removeIcon", changed)
+    -- A hotbar slot would first take off what is there; a copy is just picked up.
+    if ISHotbar and ISHotbar.attachItem then
+        local attachItem = ISHotbar.attachItem
+        ISHotbar.attachItem = function(self, item, ...)
+            if findOf[item] and self.chr then return takeAll(self.chr:getPlayerNum(), { item }) end
+            return attachItem(self, item, ...)
+        end
+    end
+    after(ISSearchManager, "spotIcon", function(_, icon)
+        if icon and icon.iconClass == "forageIcon" then note(icon); changed() end
+    end)
+    after(ISSearchManager, "removeIcon", function(_, icon)
+        for _, s in pairs(Spotted.byPlayer) do if icon and s.copies[icon.iconID] then changed() return end end
+    end)
+end
+
+-- Each list of finds the server sends keeps those finds fresh on the server.
+function Spotted.pool(player, zoneId, icons)
+    if not player or type(icons) ~= "table" then return end
+    local s = state(player:getPlayerNum())
+    for id, pool in pairs(s.poolZone) do
+        if pool.zone == zoneId and not icons[id] and not s.zoneOf[id] then s.poolZone[id] = nil end
+    end
+    for id in pairs(icons) do
+        s.poolZone[id] = { zone = zoneId, at = now() }
+        s.dropped[id] = nil -- the server still holds it
+        if s.zoneOf[id] then s.near[id] = now() end
+    end
 end
 
 function Spotted.install()
     if Spotted.installed then return end
     Spotted.installed = true
+    if Events.OnForagePool then Events.OnForagePool.Add(function(...) Log.guard("Spotted.pool", Spotted.pool, ...) end) end
     Events.OnRefreshInventoryWindowContainers.Add(function(page, phase) Log.guard("Spotted.containers", Spotted.refreshContainers, page, phase) end)
     Events.OnGameStart.Add(Spotted.hook)
     Events.OnTick.Add(function() Log.guard("Spotted.tick", Spotted.tick) end)
