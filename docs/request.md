@@ -232,3 +232,5 @@ Claude answered that it had not, listed what was missing and proposed six parts:
 "Is it possible to make it so items that need to be "Grabbed" or taken from like foraging or in search mode or right clicking or something show up in the loot pane without doing those things or no?" Told that finds already spotted could be listed and picked up through the game's own forage action: "Yes, build it"
 
 "in addition to the pickup X or pickup everything spotted, can we also have it apply the normal context options for based on whatever type it is without us hard coding anything? For example, if I were to right click a fresh lemon or something, it shows like eat or do whatever. But again, we're not hard coding it, kind of like we do with when we right click containers already. So we might want to modularize and extract this logic." "also I noticed items remained in spotted tab even when I walked away. Is that nomral?"
+
+"Any way to address the limits? Also remember it should work with vanilla too workout neatui" "Do what you think is best"

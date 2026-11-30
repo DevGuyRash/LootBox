@@ -109,14 +109,26 @@ end
 
 -- opts:
 --   build()            the game's menu for the stand-ins, or nil
---   selection          the stand-ins the menu was opened on
---   rebuild(real)      the game's menu for the real items, for rows that keep
---                      what they act on to themselves; it is not shown
 --   isStandIn(value)
 --   forbidden(value)   true for what no row may name
+--   trial(run)         runs a row on the stand-ins and reports what it did:
+--                      { picked = stand-ins it moved out (each becomes the
+--                      making of its real item), held = stand-ins named by
+--                      actions that were held back, followUp = true when
+--                      something was to happen after a move, replay =
+--                      stand-ins a row that keeps its item to itself acted on }
 --   realize(standIns, done)  makes the real items, then done(real) with
 --                      real[standIn] = item, or done(nil) when it did not
---   interaction        the log interaction, if any
+--   rebuild(real, standIns)  the game's menu for those real items; not shown
+--   idle(), later(run), say(text), interaction
+--
+-- A row is first run on the stand-ins. Moving one out is how the game takes
+-- an item in hand, and each move already makes exactly that stand-in's real
+-- item, so a row that only moves things is done then, having made only what
+-- it touched. A row that also meant to act on what it moved (eat it, wear
+-- it) has that held back, and is run again on the real items once they are
+-- there. A row that keeps what it acts on to itself is chosen again, by its
+-- path of names, on the game's menu for the real items.
 function ItemMenu.borrow(opts)
     local context = opts.build()
     if not context then return nil end
@@ -153,41 +165,87 @@ function ItemMenu.borrow(opts)
             Log.trace(opts.interaction, "ITEM-MENU", "row", label, "result", why)
             if opts.say then opts.say(label .. ": " .. why) end
         end
+        local function replay(real, standIns, started)
+            started = started or getTimestampMs()
+            if opts.idle and not opts.idle() then
+                if getTimestampMs() - started > ItemMenu.REPLAY_MS then return failed("not done, another menu stayed open") end
+                if opts.later then opts.later(function() replay(real, standIns, started) end) end
+                return
+            end
+            local again = opts.rebuild and opts.rebuild(real, standIns)
+            if not again then return failed("not offered now") end
+            local same = path and find(again, path)
+            if again.hideAndChildren then again:hideAndChildren() end
+            if not same or type(same.onSelect) ~= "function" or same.notAvailable or same.isDisabled then
+                return failed("not offered now")
+            end
+            Log.guard("ItemMenu.row", same.onSelect, same.target, same.param1, same.param2, same.param3, same.param4,
+                same.param5, same.param6, same.param7, same.param8, same.param9, same.param10)
+        end
+        local onCopies = option.lootBoxOnCopies == true
         option.onSelect = function(...)
             local args = pack(...)
-            local standIns = ItemMenu.standIns(args, opts.isStandIn)
-            if #standIns == 0 then
-                -- What the row acts on is its own business: pick up what the
-                -- menu was opened on, then choose the same row on the real items.
-                if not opts.rebuild or not opts.selection or #opts.selection == 0 then return handler(...) end
-                local started
-                local function replay(real)
-                    started = started or getTimestampMs()
-                    if opts.idle and not opts.idle() then
-                        if getTimestampMs() - started > ItemMenu.REPLAY_MS then return failed("not done, another menu stayed open") end
-                        if opts.later then opts.later(function() replay(real) end) end
-                        return
-                    end
-                    local again = opts.rebuild(real)
-                    if not again then return failed("not offered now") end
-                    local same = path and find(again, path)
-                    if again.hideAndChildren then again:hideAndChildren() end
-                    if not same or type(same.onSelect) ~= "function" or same.notAvailable or same.isDisabled then
-                        return failed("not offered now")
-                    end
-                    Log.guard("ItemMenu.row", same.onSelect, same.target, same.param1, same.param2, same.param3, same.param4,
-                        same.param5, same.param6, same.param7, same.param8, same.param9, same.param10)
-                end
-                return opts.realize(opts.selection, function(real)
-                    if real then replay(real) else failed("not done, the find was not picked up") end
+            local did = opts.trial(function() return handler(unpack(args, 1, args.n)) end)
+            local function release() if did.release then did.release() end end
+            if did.failed then return failed("not done, it went wrong on a find; anything already on its way is still picked up") end
+            -- A row made to work on stand-ins as they are.
+            if onCopies then release(); return end
+            local given = ItemMenu.standIns(args, opts.isStandIn)
+            -- Picks up those stand-ins, then chooses the same row on the game's
+            -- menu for the real items: for rows that keep what they act on to
+            -- themselves, or that opened a window or a cursor on a stand-in.
+            local function replayOn(standIns)
+                if #standIns == 0 then return failed("not offered now") end
+                opts.realize(standIns, function(real)
+                    if real then replay(real, standIns) else failed("not done, the find was not picked up") end
                 end)
             end
-            -- Which items were stand-ins is fixed at the click: one may stop
-            -- being known as such before the last real item arrives.
-            local chosen = {}
-            for _, item in ipairs(standIns) do chosen[item] = true end
+            -- A window or cursor opened on a stand-in is closed, and the row is
+            -- run again on the real items (its menu may look different then).
+            if did.opened then
+                if did.undoView then did.undoView() end
+                if #given == 0 then
+                    local touched = {}
+                    for _, list in ipairs({ did.picked, did.held, did.replay }) do for _, item in ipairs(list) do touched[#touched + 1] = item end end
+                    return replayOn(#touched > 0 and touched or opts.selection or {})
+                end
+                did.held, did.picked, did.followUp = given, {}, true
+            end
+            -- LootBox's own rows about one item say what to do with the real one.
+            if #did.replay > 0 and did.calls then
+                local direct = true
+                for _, item in ipairs(did.replay) do if not did.calls[item] then direct = false end end
+                if direct then
+                    return opts.realize(did.replay, function(real)
+                        if not real then return failed("not done, the find was not picked up") end
+                        for _, item in ipairs(did.replay) do
+                            for _, run in ipairs(did.calls[item]) do Log.guard("ItemMenu.row", run, real[item]) end
+                        end
+                    end)
+                end
+            end
+            if #did.replay > 0 then return replayOn(did.replay) end
+            if #did.held == 0 and not did.followUp then release(); return end
+            -- Which items were stand-ins is fixed now: one may stop being
+            -- known as such before the last real item arrives. Only those the
+            -- row touched are made real; the rest it leaves alone again.
+            local chosen, needed, reachable = {}, {}, {}
+            for _, item in ipairs(given) do reachable[item] = true end
+            local whole = true
+            for _, list in ipairs({ did.picked, did.held }) do
+                for _, item in ipairs(list) do
+                    if not chosen[item] then
+                        chosen[item] = true
+                        needed[#needed + 1] = item
+                        if not reachable[item] then whole = false end
+                    end
+                end
+            end
+            if #needed == 0 then return failed("not done, it acts on nothing it can pick up") end
+            -- A stand-in the row keeps to itself cannot be swapped in its arguments.
+            if not whole then return replayOn(needed) end
             local function wasStandIn(value) return chosen[value] == true end
-            opts.realize(standIns, function(real)
+            opts.realize(needed, function(real)
                 if not real then return failed("not done, the find was not picked up") end
                 local replaced = ItemMenu.substitute(args, wasStandIn, real)
                 if not replaced then return failed("not done, an item did not arrive") end
