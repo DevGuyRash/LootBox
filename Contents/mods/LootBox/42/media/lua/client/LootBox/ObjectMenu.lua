@@ -2,6 +2,7 @@
 -- container icon's menu. Options the bare floor also offers, or that act on a
 -- different object on that tile, are not about this container and are dropped.
 local Log = require "LootBox/Log"
+local MenuKit = require "LootBox/MenuKit"
 
 local ObjectMenu = {}
 local active
@@ -27,22 +28,7 @@ local function resolve(container)
     return owner, square
 end
 
-local function remove(menu, index)
-    local option = menu.options[index]
-    table.remove(menu.options, index)
-    if menu.optionPool then table.insert(menu.optionPool, option) end
-    menu.numOptions = menu.numOptions - 1
-    for i = index, #menu.options do menu.options[i].id = i end
-end
-
-local function resize(menu)
-    if menu.calcHeight then menu:calcHeight() end
-    if menu.calcWidth then menu:setWidth(menu:calcWidth()) end
-end
-
-local function submenu(menu, option)
-    return option.subOption and menu:getSubMenu(option.subOption) or nil
-end
+local remove, resize, submenu = MenuKit.remove, MenuKit.resize, MenuKit.submenu
 
 -- "mine": acts on this object. "other": acts on something else on the tile.
 local function subject(scope, option)
@@ -62,8 +48,8 @@ local function subject(scope, option)
             elseif object ~= nil then result = result or "other" end
         end
     end
-    check(option.target)
-    for index = 1, 10 do check(option["param" .. index]) end
+    local values = MenuKit.args(option)
+    for index = 1, MenuKit.PARAMS + 1 do check(values[index]) end
     return result
 end
 
@@ -197,8 +183,9 @@ function ObjectMenu.append(player, root, container, interaction)
         Log.guard("ObjectMenu.vehicle", ISVehicleMenu.FillMenuOutsideVehicle, player, root, vehicle, false)
         -- What concerns the vehicle stays; what concerns another of its parts does not.
         local function other(option)
-            for index = 0, 10 do
-                local value = index == 0 and option.target or option["param" .. index]
+            local values = MenuKit.args(option)
+            for index = 1, MenuKit.PARAMS + 1 do
+                local value = values[index]
                 if value ~= nil and not rawequal(value, part) and instanceof(value, "VehiclePart") then return true end
             end
             return false

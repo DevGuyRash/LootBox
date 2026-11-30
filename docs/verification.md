@@ -465,3 +465,20 @@ No errors from LootBox in the game log. Not exercised live: multiplayer, where t
 Changes: Smart Take All and Smart Take Matching decide whether to show by stopping at the first item they would take (`World:smartLootAny`), by the same rules as the full list, and refuse as it does when the game cannot read a container; job status is read once per tick; the job strip works out its text ten times a second instead of every frame (at once after a click or a change of size); the Spotted list redraws the loot window when the finds in range change, because not every inventory window rebuilds its list as the player walks (asked once per set of finds). The job strip change was not measured live, since the jobs in the test world ended before the strip showed.
 
 Unchanged by choice: a detailed-log line costs about 1.5 of the 2.5 ms of each job step, but steps come about once a second; saving a remembered setup when a job starts can take 75 ms of disk time once per click; a failure of the game's own item ordering is not foreseen by the Smart Take check, so the button shows and its click names the failure. Lines written while leaving a world still go to the next session's file, as before.
+
+## Spotted finds get the game's own item menu (November 30, 2026)
+
+`python3 tools/verify.py --game ...` passes 76 of 76 checks; `spotted` has 34 cases, now including: the game's rows kept under the two pick-up rows with submenus, rows naming the list removed; a game row picking the find up first and then acting on the real items, a repeated first stack item included; a list argument copied with the real item; a row that keeps its item to itself chosen again on the game's menu for the real item, and waiting while another menu is open; a cancelled pick-up never stood in for by another item of its kind; a refresh between two pick-ups; in single player the find's own item chosen over another of its kind that arrived first; in multiplayer two waiting rows never given the same new item; a menu the game cannot build on copies still offering the pick-up rows; a find dropped for being too heavy still counting; a row that never got picked up, or could not be chosen again within 30 s, said so on screen; a find behind a wall reached from a free side, or the player told it cannot be. Forcing type-only matching in single player fails the suite.
+
+Played in an isolated 42.22.2 single-player world with NeatUI Inventory 1.1.1:
+
+| Case | Observed |
+| --- | --- |
+| Right-click grapes, a ladybug, garlic, a caterpillar | Pick up, Pick up everything spotted (when more than one find), then the game's Eat with its portions, Grab, Place Item, More and LootBox's own rows |
+| Right-click scrap metal; a stack of 5 twigs from 2 finds | Equip Primary, Equip Secondary, Craft; Grab one/half/all, Place One/Half/All and Select amount for the stack |
+| Eat 1/2 on grapes | Walked there, forage pick-up, then the game's eat action: the bunch in the inventory shows Hunger -6 of the item's -15 |
+| Eat All on a caterpillar and on garlic | Walk, forage pick-up, `ISEatFoodAction` on the picked-up item; gone from the list and the inventory |
+| Keep, only these 5, on the twigs stack | Both finds picked up, then LootBox kept the 5 real twigs in the main inventory |
+| Scrap metal across a wall from a free tile | Nothing happened, by double-click too: the walk stopped on the wrong side and the forage action refused. The change (walk to an open side, or say the find cannot be reached) is covered by the suite and was not retried live |
+
+No LootBox errors in the game log. Not exercised live: multiplayer, controller.
