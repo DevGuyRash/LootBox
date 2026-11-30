@@ -1,16 +1,16 @@
-LootBox 0.10.4
+LootBox 0.10.5
 
-Escape out of crafting, building and station windows no longer stops what you are doing, Escape works from their search box, and right-click works while you move.
+Forage finds you spotted while searching now show in the loot window, also after search mode is off, and taking one walks there and picks it up.
 
 ### What's changed
 
-- Closing a crafting, building or station window (a forge, furnace, kiln, bandsaw or any other) with Escape no longer pauses a LootBox job, cancels the game's own action, or stops a walk to a station, even when you press Escape several times. Escape is also the game's Cancel Action key: presses within a second of one that closed something no longer reach it. A single Escape with nothing open still cancels, and moving still cancels at any time.
-- Escape closes these windows even while you type in their recipe search box. Before, the box kept every key and Escape did nothing until you clicked elsewhere. Setting: **Escape leaves crafting, building and station windows from their search box**.
-- Right-click on the world while walking, running or sprinting opens the menu for what you clicked. Before, the game dropped the click whenever the view scrolled between press and release, most often while sprinting. Setting: **Right-click while walking, running or sprinting**.
-- Both settings are on by default, under Settings > Game controls.
+- A **Spotted** section, with a magnifier icon, lists what you spotted while searching and recognised: every such find on your floor within 20 tiles, nearest first. It stays after you turn search mode off, until the game itself forgets the find (loading a save, or the time of day changing outside search mode).
+- Double-click, drag, **Pick up** or **Pick up everything spotted** walks you to the find and runs the game's own forage pick-up, so it takes the same time and tiredness and passes the same server check. Everything one find gives comes at once, into the bag you dropped it on or your main inventory.
+- Nothing can be put into the section, and crafting, building, the recipe tooltip and other menus do not see it. Finds you have not spotted or recognised stay hidden, as in the game.
+- Works with NeatUI Inventory's combined view.
 
 ### Verification
 
-74 of 74 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world with a job running: Escape on the crafting window, its search box, the building cursor and a Metal Bandsaw window, and during a walk with an action queued after it, with no job step lost. Right-click opened its menu on 6 of 6 tries each walking, running and sprinting. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
+76 of 76 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world, with and without NeatUI Inventory 1.1.1: double-click, drag, both menu entries and Pick up everything (7 items in 3 finds arrived exactly), refused transfers into the section, and shift-double-click on clothing. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
