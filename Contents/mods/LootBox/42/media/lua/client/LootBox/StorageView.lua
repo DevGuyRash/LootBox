@@ -6,6 +6,7 @@ local Facts = require "LootBox/Facts"
 local K = require "LootBox/UIKit"
 local Labels = require "LootBox/Labels"
 local Log = require "LootBox/Log"
+local Spotted = require "LootBox/Spotted"
 
 local View = { shown = {} }
 local LINES_MS, SHOW_MS, NEAR_MS, MARK = 500, 20000, 5000, 8
@@ -35,6 +36,7 @@ end
 -- The window names its icons anew at every refresh, so this starts from its own text.
 local function decorate(page, button, app, titles)
     local container = button.inventory
+    if Spotted.owns(container) then return end
     local labels, details = nil, nil
     if container then labels, details = describe(app, container) end
     button.lootBoxLabelled = titles and labels ~= nil and #labels > 0

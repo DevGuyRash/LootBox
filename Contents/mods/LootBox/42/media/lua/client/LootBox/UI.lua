@@ -283,6 +283,7 @@ function UI.install()
     require("LootBox/GameWindows").install()
     require("LootBox/Menus").install(UI)
     StorageView.install()
+    require("LootBox/Spotted").install()
     require "keyBinding"
     local known = {}
     for _, binding in ipairs(keyBinding) do known[binding.value] = true end

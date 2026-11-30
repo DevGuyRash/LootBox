@@ -229,3 +229,4 @@ Claude answered that it had not, listed what was missing and proposed six parts:
 
 "also make it so we can right click while walking, running, or sprinting since it seems to get disabled?"
 
+"Is it possible to make it so items that need to be "Grabbed" or taken from like foraging or in search mode or right clicking or something show up in the loot pane without doing those things or no?" Told that finds already spotted could be listed and picked up through the game's own forage action: "Yes, build it"

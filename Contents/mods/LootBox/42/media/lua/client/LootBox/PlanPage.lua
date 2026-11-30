@@ -7,6 +7,7 @@ local Places = require "LootBox/Places"
 local PlanList = require "LootBox/PlanList"
 local AreaPicker = require "LootBox/AreaPicker"
 local Log = require "LootBox/Log"
+local Spotted = require "LootBox/Spotted"
 
 local Page = { id = "plan", title = "Plan a job" }
 
@@ -302,7 +303,7 @@ local function openContainers(playerIndex)
     local loot = getPlayerLoot and getPlayerLoot(playerIndex)
     for _, button in ipairs(loot and loot.backpacks or {}) do
         local container = button.inventory
-        if container and not seen[container] then seen[container] = true; result[#result + 1] = container end
+        if container and not seen[container] and not Spotted.owns(container) then seen[container] = true; result[#result + 1] = container end
     end
     return result
 end
