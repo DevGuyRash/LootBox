@@ -15,6 +15,7 @@ local Focus = require "LootBox/ContainerFocus"
 local PaneClicks = require "LootBox/PaneClicks"
 local Places = require "LootBox/Places"
 local StorageMenu = require "LootBox/StorageMenu"
+local Spotted = require "LootBox/Spotted"
 
 local Menus = {}
 local UI
@@ -148,7 +149,7 @@ local function openContainers(playerIndex)
     local function collect(page, pane)
         for _, button in ipairs(page and page.backpacks or {}) do
             local container = button.inventory
-            if container and not seen[container] then
+            if container and not seen[container] and not Spotted.owns(container) then
                 seen[container] = true
                 result[#result + 1] = { container = container, pane = pane }
             end
@@ -528,7 +529,8 @@ local function aroundRows(host, s)
     local loot = getPlayerLoot and getPlayerLoot(s.playerIndex)
     local reachable = false
     for _, button in ipairs(loot and loot.backpacks or {}) do
-        local facts = button.inventory and not s.world:owns(button.inventory) and s.world:containerFacts(button.inventory)
+        local facts = button.inventory and not s.world:owns(button.inventory) and not Spotted.owns(button.inventory)
+            and s.world:containerFacts(button.inventory)
         if facts and not facts.locked and (facts.takeable > 0 or facts.explored == false) then reachable = true; break end
     end
     if reachable then place(child, "reach", "Within reach", "reach") end
@@ -635,7 +637,7 @@ Menus.paneMenu = guarded("menu.pane", function(playerIndex, parent, isLoot)
     if ownNoItems then return end
     local page = isLoot and getPlayerLoot(playerIndex) or (not isLoot and getPlayerInventory(playerIndex)) or nil
     local container = page and page.inventoryPane and page.inventoryPane.inventory
-    if not container then return end
+    if not container or Spotted.owns(container) then return end
     if container:getType() ~= "floor" and not container:getContainingItem() then ObjectMenu.append(playerIndex, parent, container) end
     containerMenu(playerIndex, parent, container)
 end)
@@ -692,7 +694,7 @@ function Menus.refreshContainers(page, phase)
                 if not result[1] then error(result[2], 0) end
                 -- A bag's icon opens the bag's item menu, which already has everything.
                 if owner and container and clicked.inventory == container and clicked.parent and clicked.parent.parent == owner
-                    and not call(container, "getContainingItem") and allowed(owner.player) then
+                    and not call(container, "getContainingItem") and not Spotted.owns(container) and allowed(owner.player) then
                     Log.guard("iconMenu", iconMenu, owner, container)
                 end
                 return unpack(result, 2, result.n)

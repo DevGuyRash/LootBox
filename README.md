@@ -67,6 +67,10 @@ One ranking decides for tooltips, menus, the button and jobs alike. A place for 
 
 Right-clicking a container's icon, or its title in NeatUI Inventory, gives the options of exactly that object. Options the bare floor also offers (Walk to, Sit, other mods' global entries) and options about other objects on the same tile are left out. When the game's own lookup would dismantle a lookalike instead, Disassemble is unavailable there. **Options > Mods > LootBox > Activate the clicked container** controls whether the click also selects it.
 
+## Spotted finds
+
+What you spotted while searching and recognised is listed in the loot window under a magnifier, **Spotted**, also once search mode is off: every such find on your floor within 20 tiles, nearest first. Taking one, by double-click, by dragging it, with **Pick up** or with **Pick up everything spotted**, walks you there and runs the game's own forage pick-up, so it costs the same time and tiredness, passes the same server check and brings everything that find gives at once. A find goes into the bag you dropped it on, otherwise into your main inventory. Nothing can be put into the list, and crafting, building and the item menus do not see it. Finds you have not spotted, or not recognised, stay hidden as the game keeps them. The game forgets what you spotted when a save is loaded, and replaces its finds when the time of day changes outside search mode; the list follows it.
+
 ## Pouring
 
 Right-click a vessel and choose **Pour Into** or **Fill From**, directly after the game's Fluid entry. Only vessels and fixtures that fit are listed, each with its contents and space. **Pour into all** and **Fill all** need at least two targets and never mix liquids; mixing is always a single row that says so. Favorite and Keep vessels can be filled in place. If another mod already provides Pour Into, LootBox keeps its entry inside its own submenu.
