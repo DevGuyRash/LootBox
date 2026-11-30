@@ -450,3 +450,18 @@ Played in an isolated 42.22.2 single-player world; a disposable fixture only set
 | NeatUI Inventory 1.1.1 in another world | The section appeared in its combined view; its right-click gave the same two rows; double-click walked 16 tiles and picked up a magazine; shift-double-click on a leather jacket picked it up with only walk and forage queued, the game's wear action on the copy left out |
 
 No errors from LootBox in the game log. Not exercised live: multiplayer, where the same `ISForageAction` goes to the server's `forageServer.onPickup` (which accepts within 30 tiles and keeps the find while the player stays near its zone), split screen and a controller.
+
+## Optimization pass (November 30, 2026)
+
+`python3 tools/verify.py --game ...` passes 76 of 76 checks. Measured in an isolated 42.22.2 single-player world with NeatUI Inventory 1.1.1 and a disposable profiler mod that timed every LootBox event handler, every game function LootBox replaces and, for attribution, every function of its modules (millisecond clock, so single calls under 1 ms count as 0 or 1):
+
+| Case | Before | After |
+| --- | --- | --- |
+| Standing still, both windows open | 0.25 ms of LootBox per frame | unchanged; nothing worth taking out |
+| Transfer All of 91 carried items to the floor, 45 s | 1.38 ms per frame; Smart Take's visibility check described every item of the open containers, 3.7 ms per check | 0.87 ms per frame (-37%); worst call 4 ms |
+| Log writing during jobs | a file open, append and close every second, single calls up to 98 ms | every 10 s, at 1500 lines, at once for warnings and errors, and when the game saves |
+| Room graph upkeep | 0.08 ms every frame | skipped while the player stays on one tile once the graph is ready |
+
+Changes: Smart Take All and Smart Take Matching decide whether to show by stopping at the first item they would take (`World:smartLootAny`), by the same rules as the full list, and refuse as it does when the game cannot read a container; job status is read once per tick; the job strip works out its text ten times a second instead of every frame (at once after a click or a change of size); the Spotted list redraws the loot window when the finds in range change, because not every inventory window rebuilds its list as the player walks (asked once per set of finds). The job strip change was not measured live, since the jobs in the test world ended before the strip showed.
+
+Unchanged by choice: a detailed-log line costs about 1.5 of the 2.5 ms of each job step, but steps come about once a second; saving a remembered setup when a job starts can take 75 ms of disk time once per click; a failure of the game's own item ordering is not foreseen by the Smart Take check, so the button shows and its click names the failure. Lines written while leaving a world still go to the next session's file, as before.

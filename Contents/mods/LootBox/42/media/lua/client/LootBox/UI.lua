@@ -244,8 +244,8 @@ function UI.tick()
     for playerIndex = 0, getNumActivePlayers() - 1 do
         local app = App.peek(playerIndex)
         if app then
-            JobBar.tick(playerIndex, app, enabled)
             local status = app.jobs:status()
+            JobBar.tick(playerIndex, app, enabled, status)
             if status.state == "needs_review" and status.reviewId ~= nil and not getCore():isDoingTextEntry() then
                 local visit = UI.visits[playerIndex]
                 if not visit or visit.app ~= app or visit.id ~= status.reviewId then UI.showBinReview(playerIndex) end

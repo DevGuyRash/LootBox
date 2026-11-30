@@ -1063,6 +1063,8 @@ end
 
 function App.save()
     for _, instance in pairs(sessions) do if instance.seenAt then instance:persist() end end
+    -- What saving wrote is on disk with the game's own save.
+    Log.flush()
 end
 
 function App.reset()

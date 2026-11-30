@@ -1570,8 +1570,11 @@ case("Smart Take all-pane snapshots deduplicate visible eligible containers with
     local records, err, sources = f.world:smartLootRecords("all", f.junk, true)
     assert(not err); equal(#sources, 2); equal(#records, 3)
     equal(f.names({items = records}), "Beans,Scrap,Soup")
+    equal(f.world:smartLootAny("all", f.junk, true), true)
     equal(#assert(f.world:smartLootRecords("all", f.junk, false)), 2)
     f.junk.items = {}
+    equal(f.world:smartLootAny("all", f.junk, false), false, "The shown container is empty")
+    equal(f.world:smartLootAny("all", f.junk, true), true, "Another open container still has something")
     records = assert(f.world:smartLootRecords("all", f.junk, true))
     equal(#records, 1); equal(records[1].source, f.tools)
     f.loot.inventoryPane.inventory = f.tools
@@ -1593,6 +1596,7 @@ case("Smart Take all-pane excludes invalid locked recovery owned and permission-
     SafeHouse = {isSafehouseAllowLoot = function(square) return square ~= f.far end}
     equal(#assert(f.world:smartLootSources(nil, true)), 0)
     equal(#assert(f.world:smartLootRecords("all", nil, true)), 0)
+    equal(f.world:smartLootAny("all", nil, true), false)
 end)
 
 case("Smart Take Matching preserves per-container native aliases across visible sources", function(f)
@@ -1602,9 +1606,21 @@ case("Smart Take Matching preserves per-container native aliases across visible 
     maps[f.tools] = {["Shared.Alias"] = {f.tools.items[1]}}
     local records = assert(f.world:smartLootRecords("matching", f.junk, true))
     equal(#records, 2); equal(f.names({items = records}), "Beans,Soup")
+    equal(f.world:smartLootAny("matching", f.junk, true), true)
     f.state.keep[tostring(f.junk.items[1].id)] = true
+    equal(f.world:smartLootAny("matching", f.junk, true), true, "One left that is neither kept nor unwanted")
     f.tools.items[1].isUnwanted = function() return true end
     equal(#assert(f.world:smartLootRecords("matching", f.junk, true)), 0)
+    equal(f.world:smartLootAny("matching", f.junk, true), false, "Kept and unwanted items are never taken")
+    f.tools.items[1].isUnwanted = nil
+    local native = ISInventoryWindowControlHandler_TransferSameType.getItemsTable
+    ISInventoryWindowControlHandler_TransferSameType.getItemsTable = function(self, container)
+        if container == f.tools then error("Native source map failed") end
+        return native(self, container)
+    end
+    equal(f.world:smartLootRecords("matching", f.junk, true), nil)
+    equal(f.world:smartLootAny("matching", f.junk, true), false, "Refused as the full list is")
+    ISInventoryWindowControlHandler_TransferSameType.getItemsTable = native
 end)
 
 case("Loot-pane floor and crate scanning uses actual floor permissions and never widens a stale floor reference", function(f)

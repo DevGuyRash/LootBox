@@ -7,7 +7,11 @@ local Log = { slots = 5, maxBytes = 4 * 1024 * 1024, detailed = true }
 
 local LEVEL = { trace = 1, info = 2, warn = 3, error = 4 }
 local DIRECTORY = "LootBox/log/"
-local FLUSH_MS, MAX_BUFFER = 1000, 400
+-- Each flush opens, appends to and closes the file on the game's thread, and
+-- that occasionally takes the disk a tenth of a second, so lines are written
+-- in batches: every ten seconds, at 1500 lines, at once for a warning or an
+-- error, and when the game saves or leaves the world.
+local FLUSH_MS, MAX_BUFFER = 10000, 1500
 local buffer, bytes, lastFlush, slot, stopped = {}, 0, 0, nil, false
 local nextId, seenErrors = 1, {}
 
@@ -359,6 +363,7 @@ if Events then
     if Events.OnTickEvenPaused then Events.OnTickEvenPaused.Add(Log.tick)
     elseif Events.OnTick then Events.OnTick.Add(Log.tick) end
     if Events.OnDisconnect then Events.OnDisconnect.Add(Log.reset) end
+    if Events.OnSave then Events.OnSave.Add(Log.flush) end
     if Events.OnMainMenuEnter then Events.OnMainMenuEnter.Add(Log.reset) end
 end
 

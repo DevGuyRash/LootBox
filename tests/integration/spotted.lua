@@ -123,7 +123,7 @@ local function spot(record, identified, m)
 end
 local clock = 100000
 local function fixture()
-    clock = clock + 60000 -- each case well after the last
+    clock = clock + 10000000 -- each case well after the last, whatever it waited
     f = { now = clock, walks = {}, queue = { queue = {} } }
     f.zone = { id = "Forest1", forageIcons = {} }
     forageData = { Forest1 = f.zone }
@@ -134,7 +134,7 @@ local function fixture()
     local function person(index, m)
         local player = { manager = m }
         function player:getPlayerNum() return index end
-        function player:getX() return 100.5 end
+        function player:getX() return f.px or 100.5 end
         function player:getY() return 100.5 end
         function player:getZ() return 0 end
         function player:getCurrentSquare() return { canReachTo = function() return true end } end
@@ -428,6 +428,23 @@ test("copies never reach the radio's boxes or a hotbar slot, and the icon has a 
     local mine = item("Base.Hammer")
     ISHotbar.attachItem(hotbar, mine, "Belt", 1)
     assert(hotbar.attached == mine)
+end)
+
+test("walking out of range redraws the list even when the window itself does not", function()
+    spot(find("stone", 103, 100, 0, "Base.Stone", 1))
+    refresh()
+    f.manager.forageIcons, f.manager.isSearchMode = {}, false
+    f.now = f.now + 1000
+    Spotted.tick()
+    assert(f.loot.refreshes == 0, "Nothing changed")
+    f.px, f.now = 130.5, f.now + 1000
+    Spotted.tick()
+    assert(f.loot.refreshes == 1, "The find is now 26 tiles away")
+    f.now = f.now + 1000
+    Spotted.tick()
+    assert(f.loot.refreshes == 1, "A window that has not rebuilt its list is not asked again")
+    refresh()
+    assert(#f.buttons == 0)
 end)
 
 test("spotting or losing a find redraws the loot window once on the next tick", function()
