@@ -1,17 +1,17 @@
-LootBox 0.10.6
+LootBox 0.10.7
 
-Spotted finds get the game's own right-click menu, every row picking up only the finds it needs, and LootBox runs lighter.
+Hovering an item now shows a card beside its tooltip: what it does for your character, worked out from the game's own code, and what changes from what it would replace.
 
 ### What's changed
 
-- Right-clicking a find in **Spotted** gives the game's own menu for that kind of item (Eat, Equip, Place Item, Grab one/half/all and so on), other mods' rows and LootBox's own, under Pick up and Pick up everything spotted. Nothing is chosen per kind of item.
-- A row picks up only the finds it touches, then does what it does with the real item: Grab one on a stack from several finds takes one find, Eat picks up the one it eats, Place Item opens the placing cursor once the find is in hand, Keep and Where it goes apply to the real item. Select amount works on finds as they are. Set Unwanted applies to the kind without picking anything up. A find still comes whole, as the game gives it.
-- The Spotted list follows you: walk out of range and its finds leave the list, also with NeatUI Inventory.
-- A find behind a wall or fence is reached from an open side, or you are told it cannot be.
-- Lighter: Smart Take buttons decide whether to show by stopping at the first item, the log is written in batches instead of every second, and the job strip and room upkeep do less each frame. During a 91-item Transfer All LootBox used 37% less time per frame.
+- Weapons are set against the one in your hands, clothing and bags against what wearing them takes off. Better is green, worse red, the three biggest changes come first, and unchanged rows fold away until you hold Shift. Settings, Storage turns it off.
+- Melee weapons and tools: your hit power with skill, Strength and crits, crit chance, swing speed, stamina per hit, hits to fell a tree and to break a door, wear per hit and hits until it or its head breaks.
+- Guns: hit chance and crit at best range with your Aiming, best range, aiming time, recoil, reload speed with straps or pouches, jam chance and noise. A gun now names the rounds it fires and from which magazine, and every part it takes; rounds, magazines and parts name the guns they fit.
+- Clothing: each body part's bite and scratch protection now and with it on, including what you would lose. Bags: capacity, weight reduction, weight on you, run and combat speed.
+- Also food freshness where it is (a fridge, frozen), skill books (XP boost, time to read, too easy or too hard), fishing rods, line, hooks and bait, lights and radios, seeds once the game would tell you, and fire fuel time. Modded items get the same rows.
 
 ### Verification
 
-76 of 76 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in test worlds with NeatUI Inventory 1.1.1 and without it: Eat, Equip, Select amount, Place Item, Grab one, Keep, Set Unwanted and Pick up when looting on spotted finds, each picking up only what it touched. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
+78 of 78 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, including 25 new item card cases. Played in test worlds with NeatUI Inventory 1.1.1 and without it, across 33 kinds of item: the card beside both tooltips, Shift unfolding, gun, magazine, round and part links, protection by body part, bag run speed. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
