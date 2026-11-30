@@ -642,9 +642,19 @@ end
 
 -- Called every tick: the records around the player are read in the background, a few milliseconds
 -- a frame, so that a menu opened there has its answer ready.
+-- Asked every frame; a player still on the tile where the graph was found
+-- ready is asked again only after half a second.
+local settled = {}
 function Places.warm(player, budget)
+    local now, square = getTimestampMs(), player and player:getCurrentSquare()
+    local last = settled[player]
+    if not warming[player] and last and last.square == square and now - last.at < 500 and now >= last.at then return end
     local here = locate(player)
-    if not here or fresh(here.record, getTimestampMs(), here.x, here.y) then return end
+    if not here or fresh(here.record, now, here.x, here.y) then
+        settled[player] = {square = square, at = now}
+        return
+    end
+    settled[player] = nil
     local job = warming[player]
     if not job or job.record ~= here.record then
         job = {record = here.record, thread = coroutine.create(function() return graphOf(here.grid, here.record) end)}
@@ -653,7 +663,7 @@ function Places.warm(player, budget)
     step(player, budget or 4)
 end
 
-function Places.forget() graphs, answers, warming, big = {}, {}, {}, nil end
+function Places.forget() graphs, answers, warming, settled, big = {}, {}, {}, {}, nil end
 
 
 -- The rows "Around here" offers, smallest first, each only when it covers more than the one before:

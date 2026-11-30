@@ -47,6 +47,7 @@ function JobBar:pauseOrResume()
     elseif status.canResume then ok, err = instance:resume()
     else ok, err = instance:pause() end
     self.problem = not ok and err or nil
+    self.drawnAt = nil
 end
 
 function JobBar:stop()
@@ -56,6 +57,7 @@ function JobBar:stop()
         local _, err = instance:cancel()
         self.problem = err
     end
+    self.drawnAt = nil
 end
 
 function JobBar:hide() self.dismissed = true; self:setVisible(false) end
@@ -67,11 +69,13 @@ function JobBar:action()
         local ok, err = instance:recoverPersonalGear()
         self.problem = not ok and err or nil
     else require("LootBox/UI").showBinReview(self.playerIndex) end
+    self.drawnAt = nil
 end
 
 function JobBar:forget()
     local instance = app(self)
     if instance then local ok, err = instance:forgetPersonalGear(); self.problem = not ok and err or nil end
+    self.drawnAt = nil
 end
 
 function JobBar:onMouseDown(x, y)
@@ -198,11 +202,26 @@ function JobBar:arrange()
     if self.height ~= y then self:setHeight(y) end
 end
 
+-- What the strip says is worked out ten times a second, or at once when it is
+-- opened, given a problem or resized; drawing in between reuses it.
+local REFRESH_MS = 100
+function JobBar:refresh(instance)
+    local now = getTimestampMs()
+    local key = tostring(self.open) .. "|" .. tostring(self.problem) .. "|" .. tostring(self.width)
+    if self.drawnAt and self.drawnKey == key and now - self.drawnAt < REFRESH_MS and now >= self.drawnAt then return end
+    self.drawnAt, self.drawnKey = now, key
+    self:read(instance:status())
+    self:arrange()
+    local pad, right = K.PAD, self.width - K.PAD
+    if self.count then right = right - K.width(self.count) - K.GAP end
+    self.shownLabel = K.fit(self.label, right - pad)
+    self.shownLine = K.fit(self.line, self.width - 2 * pad)
+end
+
 function JobBar:prerender()
     local instance = app(self)
     if not instance then return end
-    self:read(instance:status())
-    self:arrange()
+    self:refresh(instance)
     local g, l, a = K.colors.glass, K.colors.line, K.colors[self.lineTone == "dim" and "dim" or self.lineTone] or K.colors.accent
     self:drawRect(0, 0, self.width, self.height, g.a, g.r, g.g, g.b)
     self:drawRectBorder(0, 0, self.width, self.height, 0.22, l.r, l.g, l.b)
@@ -214,7 +233,7 @@ function JobBar:prerender()
         right = right - K.width(self.count) - K.GAP
     end
     local t = K.colors.text
-    self:drawText(K.fit(self.label, right - pad), pad, pad, t.r, t.g, t.b, 1, K.FONT)
+    self:drawText(self.shownLabel or "", pad, pad, t.r, t.g, t.b, 1, K.FONT)
     local y = pad + K.LINE + 6
     self:drawRect(pad, y, self.width - 2 * pad, 3, 0.14, 1, 1, 1)
     if self.fraction then
@@ -222,7 +241,7 @@ function JobBar:prerender()
         self:drawRect(pad, y, (self.width - 2 * pad) * self.fraction, 3, 0.95, c.r, c.g, c.b)
     end
     local tint = K.colors[self.lineTone == "accent" and "dim" or self.lineTone] or K.colors.dim
-    self:drawText(K.fit(self.line, self.width - 2 * pad), pad, y + 8, tint.r, tint.g, tint.b, 1, K.FONT)
+    self:drawText(self.shownLine or "", pad, y + 8, tint.r, tint.g, tint.b, 1, K.FONT)
 end
 
 function JobBar:onRightMouseUp() self.open = not self.open; return true end
@@ -230,21 +249,21 @@ function JobBar:onRightMouseUp() self.open = not self.open; return true end
 function JobBar.show(playerIndex, problem)
     local bar = JobBar.bars[playerIndex]
     if not bar then bar = JobBar.new(playerIndex); JobBar.bars[playerIndex] = bar end
-    bar.dismissed, bar.problem = false, problem
+    bar.dismissed, bar.problem, bar.drawnAt = false, problem, nil
     bar:setVisible(true)
     bar:bringToTop()
     return bar
 end
 
 -- Called every frame with cheap checks only.
-function JobBar.tick(playerIndex, instance, enabled)
+function JobBar.tick(playerIndex, instance, enabled, status)
     local bar = JobBar.bars[playerIndex]
-    local jobs = instance.jobs:status()
+    local jobs = status or instance.jobs:status()
     local active = instance:active()
     local now = getTimestampMs()
     if active and not instance.barSince then
         instance.barSince = now
-        if bar then bar.dismissed, bar.problem, bar.open = false, nil, false end
+        if bar then bar.dismissed, bar.problem, bar.open, bar.drawnAt = false, nil, false, nil end
     elseif not active then instance.barSince = nil end
     local recovery = instance:recoveryStatus()
     local blocking = recovery.blocking

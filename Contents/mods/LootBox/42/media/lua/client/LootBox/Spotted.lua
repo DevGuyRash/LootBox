@@ -364,11 +364,36 @@ end
 -- A refresh the moment something is spotted or picked up, at most once a tick.
 local dirty = false
 local function changed() dirty = true end
-local nextNote = 0
+local nextNote, nextLook = 0, 0
+
+-- Whether the finds in range are no longer the ones the list shows. Not every
+-- inventory window redraws the loot list as the player walks, so the list
+-- looks for itself.
+local function moved(index, s)
+    local player = getSpecificPlayer(index)
+    if not player then return false end
+    local shown, count = {}, 0
+    for id in pairs(s.copies) do shown[id] = true; count = count + 1 end
+    local finds, ids = Spotted.finds(player), {}
+    for _, find in ipairs(finds) do ids[#ids + 1] = tostring(find.id) end
+    local wanted = table.concat(ids, ",")
+    local differs = #finds ~= count
+    for _, find in ipairs(finds) do if not shown[find.id] then differs = true end end
+    -- Asked once for a given set: a window that does not rebuild its list is
+    -- not asked again every half second.
+    if not differs or s.asked == wanted then return false end
+    s.asked = wanted
+    return true
+end
+
 function Spotted.tick()
     -- A forage action is queued in the same call that makes it; one that was
     -- not by now never will be, so its walk is let go.
     for action in pairs(walking) do walking[action] = nil end
+    if now() >= nextLook then
+        nextLook = now() + 500
+        for index, s in pairs(Spotted.byPlayer) do if moved(index, s) then dirty = true end end
+    end
     -- While searching, what is recognised can change as the player comes closer.
     if now() >= nextNote then
         nextNote = now() + 1000

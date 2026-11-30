@@ -79,6 +79,12 @@ local function fixture()
         f.smartCalls, f.smartMode, f.smartSource = (f.smartCalls or 0) + 1, mode, source
         if f.smartError then return nil, f.smartError end
         return f.records, nil, f.sources or {source}
+    end, smartLootAny = function(_, mode, source, allContainers)
+        -- The buttons ask whether anything would be taken, by the same rules.
+        f.smartAll = allContainers
+        f.smartCalls, f.smartMode, f.smartSource = (f.smartCalls or 0) + 1, mode, source
+        if f.smartError then error(f.smartError) end
+        return #f.records > 0
     end}}
     local one = {Type = "ISInventoryWindowControlHandler_TransferSameType", perform = function() end}
     local all = {Type = "ISInventoryWindowControlHandler_TransferSameTypeMultiContainer", perform = function() end}

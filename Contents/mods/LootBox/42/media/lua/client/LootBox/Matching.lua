@@ -294,7 +294,10 @@ function SmartTake:shouldBeVisible()
     for _, class in ipairs(list or {}) do if class.Type == self.peer then present = true; break end end
     if not present or not self.playerObj or not self.playerObj:getCurrentSquare()
         or not self.container then return hidden(self) end
-    if not worthwhile(self, function(handler) return #(handler:getItemsToTransfer()) > 0 end) then return hidden(self) end
+    if not worthwhile(self, function(handler)
+        local app = App.get(handler.playerNum)
+        return app ~= nil and app.world:smartLootAny(handler.mode, handler.container, App.preference("smartTakeAllContainers"))
+    end) then return hidden(self) end
     return true
 end
 

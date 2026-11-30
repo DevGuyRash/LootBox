@@ -1657,6 +1657,59 @@ function World:smartLootSources(container, allContainers)
     return result
 end
 
+-- Whether Smart Take would take anything: smartLootRecords' rules, stopping at
+-- the first item instead of describing and ordering them all. The buttons ask
+-- this to decide whether to show. Only a failure of the game's own ordering is
+-- not foreseen here; then the button shows and its click says what failed.
+function World:smartLootAny(mode, container, allContainers)
+    if mode ~= "all" and mode ~= "matching" then return false end
+    local sources = self:smartLootSources(container, allContainers == true)
+    if not sources then return false end
+    local function takeable(item)
+        if not item or self:protected(item) or call(item, "isUnwanted", self.player) == true then return false end
+        local square = call(call(item, "getWorldItem"), "getSquare")
+        return not square or permitted(self.player, square)
+    end
+    if mode == "all" then
+        for _, source in ipairs(sources) do
+            local items = call(source, "getItems")
+            for index = 0, size(items) - 1 do if takeable(at(items, index)) then return true end end
+        end
+        return false
+    end
+    -- The carried containers, bags in bags too, without describing each item.
+    local carried, seen, containers, cursor = {}, {}, {self.player:getInventory()}, 1
+    while cursor <= #containers do
+        local source = containers[cursor]
+        cursor = cursor + 1
+        if source and not seen[source] then
+            seen[source] = true
+            local items = call(source, "getItems")
+            for index = 0, size(items) - 1 do
+                local item = at(items, index)
+                if isBag(item) then containers[#containers + 1] = call(item, "getInventory") end
+            end
+            local map = itemTypes(source)
+            if not map then return false end
+            for fullType in pairs(map) do carried[fullType] = true end
+        end
+    end
+    -- Every map is read first: the full list refuses when any of them cannot be.
+    local maps = {}
+    for _, source in ipairs(sources) do
+        maps[#maps + 1] = itemTypes(source)
+        if not maps[#maps] then return false end
+    end
+    for _, map in ipairs(maps) do
+        for fullType, items in pairs(map) do
+            if carried[fullType] then
+                for _, item in ipairs(items) do if takeable(item) then return true end end
+            end
+        end
+    end
+    return false
+end
+
 function World:smartLootRecords(mode, container, allContainers)
     if mode ~= "all" and mode ~= "matching" then return nil, "Choose Smart Take All or Smart Take Matching" end
     local sources, err = self:smartLootSources(container, allContainers == true)
