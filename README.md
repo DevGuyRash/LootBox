@@ -71,6 +71,21 @@ Right-clicking a container's icon, or its title in NeatUI Inventory, gives the o
 
 What you spotted while searching and recognised is listed in the loot window under a magnifier, **Spotted**, also once search mode is off: every such find on your floor within 20 tiles, nearest first. Taking one, by double-click, by dragging it, with **Pick up** or with **Pick up everything spotted**, walks you there and runs the game's own forage pick-up, so it costs the same time and tiredness, passes the same server check and brings everything that find gives at once. A find goes into the bag you dropped it on, otherwise into your main inventory. Right-clicking a find gives the game's own menu for that kind of item, and other mods' rows and LootBox's too, under the two pick-up rows: choosing Eat, Equip, Keep or anything else picks up only the finds that row touches, then does it with the real item; Grab one on a stack from several finds picks up one find, and Select amount highlights the finds so you can drag them. A find comes whole, as the game gives it. A find you cannot reach, with a wall or fence between, says so. Nothing can be put into the list, and crafting and building do not see it. Finds you have not spotted, or not recognised, stay hidden as the game keeps them. The game forgets what you spotted when a save is loaded, and replaces its finds when the time of day changes outside search mode; the list follows it.
 
+## Item card
+
+Hovering an item shows a card beside its tooltip, with the game's own tooltip or NeatUI's: what the item does for you, worked out from the game's own code with your skills and traits, and what changes from what it would replace. A weapon is set against the one in your hands of the same kind, clothing and bags against what wearing them takes off; green is better, red worse, and the three biggest changes come first. Rows that did not change fold away; hold Shift for all of them.
+
+- Melee weapons and tools: your hit power with skill, Strength and crits, crit chance, swing speed, stamina per hit, reach, targets per swing, hits to fell a tree (for what can chop) and to break a door, wear per hit and hits until it or its head breaks, sharpness.
+- Guns: hit chance and crit at their best range with your Aiming, the range the sights work best at, reach, rounds in it, aiming time, recoil, your reload speed (with a strap or pouch for that ammo), jam chance, noise, the rounds they fire and from which magazine, and every part they take, marking the ones on. Rounds, magazines and parts name the guns they fit, and say so when one fits the gun in your hands.
+- Clothing: each body part's bite and scratch protection now and with it on, counting the layers you keep, plus insulation, wind and water resistance, combat speed, discomfort, vision and hearing.
+- Bags: capacity for you, weight reduction, what it weighs on you, how much it slows a run as it fills (read from the bag's own script, which no game method returns), combat speed.
+- Food: hunger, thirst and the rest, nutrition, hours until stale and rotten where it is now (a fridge, frozen), minutes until cooked or burnt.
+- Books: the skill and levels, the XP boost, pages read, time left to read for you, new recipes, and whether it is too easy or too hard for you.
+- Fishing rods: how long the line holds for your Fishing, line and its condition, hook, bait; line, hooks and bait say what they do on a rod.
+- Lights and radios: hours left, reach, beam width; seeds: days to grow and when to sow, once the game would tell you; also fire fuel time, fluid held, medical power, uses left.
+
+Settings, Storage, **Show an item's stats beside its tooltip** turns it off.
+
 ## Pouring
 
 Right-click a vessel and choose **Pour Into** or **Fill From**, directly after the game's Fluid entry. Only vessels and fixtures that fit are listed, each with its contents and space. **Pour into all** and **Fill all** need at least two targets and never mix liquids; mixing is always a single row that says so. Favorite and Keep vessels can be filled in place. If another mod already provides Pour Into, LootBox keeps its entry inside its own submenu.

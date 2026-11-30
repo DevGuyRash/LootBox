@@ -234,3 +234,13 @@ Claude answered that it had not, listed what was missing and proposed six parts:
 "in addition to the pickup X or pickup everything spotted, can we also have it apply the normal context options for based on whatever type it is without us hard coding anything? For example, if I were to right click a fresh lemon or something, it shows like eat or do whatever. But again, we're not hard coding it, kind of like we do with when we right click containers already. So we might want to modularize and extract this logic." "also I noticed items remained in spotted tab even when I walked away. Is that nomral?"
 
 "Any way to address the limits? Also remember it should work with vanilla too workout neatui" "Do what you think is best"
+
+## Item card
+
+"Another thing I'd love to add is all the stats from alltheinfo for like weapons and armor and items and all that which shows so much info per and also compares to currently equipped, but with a better UI! Look through my installed mods to see what they show, how, and consider how we can dynamically do it better"
+
+"Yes, build it"
+
+"and whatever other types of items you can think of like fishing rods or idk! You figure it out. Maybe include like tree damage and other useful things too for axes and all that! But all of it from code. There's probably more neither of us have considered"
+
+"I added a few more too! Another thing that has always bothered me is that the guns don't actuallly say the ammo ype when they need a mag first. You have to hover the mag first instead to know what ammo it can take instead of the weapon. SHould be both ways! Same with upgrades. Weapon should also list all upgrades it can handle instead of having to go to each upgrade individually. Seems a bit unintuitive"
