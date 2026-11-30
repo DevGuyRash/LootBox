@@ -453,7 +453,8 @@ local function sumOpen(s, count)
     return total
 end
 
-local function itemRows(host, s, items, item)
+-- storageOnly: the rows about where it belongs, keeping and categories alone.
+local function itemRows(host, s, items, item, storageOnly)
     local source = item:getContainer()
     local carried = s.world:owns(source)
     local viewed = s.app:currentContainer()
@@ -474,6 +475,10 @@ local function itemRows(host, s, items, item)
         end
         if not carried then everywhere = sumOpen(s, function(f) local n = 0; for _, t in ipairs(list) do n = n + (f.types and f.types[t] or 0) end return n end) end
         return total, mine, everywhere
+    end
+    if storageOnly then
+        s.world:pass(function() StorageMenu.item(host, s, items, item, order, tools) end)
+        return
     end
     local total, mine, everywhere = ofTypes(order)
     local label = #order == 1 and tostring(item:getName()) or (#order .. " selected types")
@@ -600,7 +605,9 @@ Menus.inventoryMenu = guarded("menu.item", function(playerIndex, parent, items)
     local item = chosen[1]
     if not item then return end
     s.square = s.player:getCurrentSquare()
-    if preferences.tillFullEnabled then Log.guard("ConsumeMenu", require("LootBox/ConsumeMenu").add, playerIndex, parent, items, s.app, preferences) end
+    -- A spotted find is no item yet: no Til Full, jobs or pouring on it.
+    local spotted = Spotted.owns(item:getContainer())
+    if preferences.tillFullEnabled and not spotted then Log.guard("ConsumeMenu", require("LootBox/ConsumeMenu").add, playerIndex, parent, items, s.app, preferences) end
     if not preferences.inventoryShortcuts then return end
     local amount = Selection.capture(playerIndex, items)
     if amount then
@@ -610,8 +617,14 @@ Menus.inventoryMenu = guarded("menu.item", function(playerIndex, parent, items)
         end)
         option.iconTexture = getTexture(icons.amount)
         tooltip(option, "Select amount", "Highlight part of this stack, then drag it or right-click it.")
+        -- Highlighting works on spotted finds as they are; dragging them picks them up.
+        option.lootBoxOnCopies = true
     end
     local host = root(parent)
+    if spotted then
+        itemRows(host, s, chosen, item, true)
+        return
+    end
     Log.guard("PourMenu", require("LootBox/PourMenu").add, fluids(s, parent, host, { items = items }))
     itemRows(host, s, chosen, item)
     if #chosen == 1 and native(item, "InventoryContainer") then

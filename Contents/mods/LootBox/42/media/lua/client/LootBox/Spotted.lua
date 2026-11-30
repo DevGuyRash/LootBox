@@ -198,13 +198,96 @@ end
 
 -- Taking -----------------------------------------------------------------------
 
+-- A row being tried on copies (see ItemMenu): what it moves, what it meant
+-- to do with copies, and whether it wanted something after a move.
+local trying
+local function enlist(list, item)
+    for _, known in ipairs(list) do if known == item then return end end
+    list[#list + 1] = item
+end
+
+-- Whether a find's forage action is in the player's queue now.
+local function inQueue(character, id)
+    local queue = character and ISTimedActionQueue.getTimedActionQueue(character)
+    for _, action in ipairs(queue and queue.queue or {}) do
+        if action.Type == "ISForageAction" and action.iconID == id then return true end
+    end
+    return false
+end
+
+-- Windows a row opens while it is tried (the game adds them to the screen
+-- only on the next frame, so they are caught as they are added). Menus and
+-- tooltips are not windows of the row.
+local NOT_WINDOWS = { ISContextMenu = true, ISToolTip = true, ISToolTipInv = true }
+
+function Spotted.trial(run, playerIndex)
+    local outer = trying
+    local did = { picked = {}, held = {}, replay = {}, calls = {}, followUp = false, others = {}, windows = {} }
+    local cell = getCell and getCell()
+    local dragBefore = cell and playerIndex and cell:getDrag(playerIndex) or nil
+    trying = did
+    local ok, err = pcall(run)
+    trying = outer
+    if not ok then
+        Log.fault(nil, "Spotted.trial", err)
+        did.failed = true
+    end
+    -- A copy counts as picked up only when its find is in the queue now.
+    local character = playerIndex and getSpecificPlayer(playerIndex)
+    local picked = {}
+    for _, copy in ipairs(did.picked) do
+        local id = findOf[copy]
+        if id and inQueue(character, id) then picked[#picked + 1] = copy end
+    end
+    did.picked = picked
+    -- A window or a placing cursor opened on a copy would act on the copy.
+    local drag = cell and playerIndex and cell:getDrag(playerIndex) or nil
+    did.opened = #did.windows > 0 or (drag ~= nil and drag ~= dragBefore)
+    function did.undoView()
+        for _, window in ipairs(did.windows) do
+            pcall(function()
+                if JoypadState and getJoypadFocus and playerIndex and getJoypadFocus(playerIndex) == window then setJoypadFocus(playerIndex, nil) end
+                if window.removeFromUIManager then window:removeFromUIManager() end
+                if window.setVisible then window:setVisible(false) end
+            end)
+        end
+        if drag ~= nil and drag ~= dragBefore then pcall(function() cell:setDrag(nil, playerIndex) end) end
+    end
+    -- What else the row queued waits to see whether the row is run again;
+    -- a row that only moved things gets it back now, in order.
+    function did.release() for _, action in ipairs(did.others) do ISTimedActionQueue.add(action) end end
+    return did
+end
+
+-- One of LootBox's own rows about this very item, run on a copy: it is done
+-- on the real item instead, by run(real).
+function Spotted.standIn(item, run)
+    if not trying or not (findOf[item] or retired[item]) then return false end
+    enlist(trying.replay, item)
+    if run then
+        trying.calls[item] = trying.calls[item] or {}
+        table.insert(trying.calls[item], run)
+    end
+    return true
+end
+
 -- What replaces a transfer may be given a follow-up for the copy; there is
--- none to run, since the find arrives as the game's own items.
-local function noFollowUp() end
-local Ignore = { setOnComplete = noFollowUp }
+-- none to run on a copy, so the row is run again once the real item is there.
+local function noFollowUp() if trying then trying.followUp = true end end
+-- What replaces a transfer is handled by callers as a transfer (the game's own
+-- eating puts an item back where it came from and calls setAllowMissingItems
+-- on that transfer), so every transfer method answers, doing nothing.
+local function nothing() end
+local function transferLike(action)
+    for key, value in pairs(ISInventoryTransferAction or {}) do
+        if type(value) == "function" and key ~= "new" and key ~= "getExtraLogData" and action[key] == nil then action[key] = nothing end
+    end
+    action.setOnComplete = noFollowUp
+    return action
+end
 local function ignore(character)
-    return setmetatable({ ignoreAction = true, character = character, Type = "LootBoxSpottedIgnored" },
-        { __index = function(_, key) return Ignore[key] or (ISBaseTimedAction and ISBaseTimedAction[key]) end })
+    return transferLike(setmetatable({ ignoreAction = true, character = character, Type = "LootBoxSpottedIgnored" },
+        { __index = ISBaseTimedAction }))
 end
 
 local function queued(character, id)
@@ -265,6 +348,14 @@ end
 -- or an action the queue ignores when there is nothing (more) to do.
 function Spotted.take(character, item, destination)
     local id = findOf[item]
+    local action = Spotted.forage(character, item, destination)
+    -- A copy counts as taken when its find is (or already was) on its way.
+    if trying and id and (not action.ignoreAction or queued(character, id)) then enlist(trying.picked, item) end
+    return action
+end
+
+function Spotted.forage(character, item, destination)
+    local id = findOf[item]
     local m = manager(character)
     if not id or not m or type(m.forageIcons) ~= "table" or queued(character, id) then return ignore(character) end
     local icon = marker(m, state(character:getPlayerNum()), id)
@@ -289,8 +380,8 @@ function Spotted.take(character, item, destination)
         data[#data + 1] = entry
     end
     asked[id] = now()
-    local action = ISForageAction:new(character, id, data, target, icon.itemType)
-    action.setOnComplete = noFollowUp
+    local action = transferLike(ISForageAction:new(character, id, data, target, icon.itemType))
+    action.lootBoxSpotted = true
     if walkThere then walking[action] = walkThere end
     return action
 end
@@ -451,12 +542,13 @@ end
 function Spotted.menu(playerIndex, items, x, y, build, original)
     local ok, context = pcall(ItemMenu.borrow, {
         build = build or function() return ISContextMenu.get(playerIndex, x, y) end,
+        trial = function(run) return Spotted.trial(run, playerIndex) end,
         selection = items,
         -- The game's menu for the real items, where they are now.
-        rebuild = original and function(real)
+        rebuild = original and function(real, copies)
             local character = getSpecificPlayer(playerIndex)
             local list, carried, seen = {}, true, {}
-            for _, copy in ipairs(items) do
+            for _, copy in ipairs(copies) do
                 local item = real[copy]
                 if item and not seen[item] then
                     seen[item] = true
@@ -549,9 +641,47 @@ end
 
 -- Whether a game action names a copy in any of its fields (the item, a second
 -- item, a list of items), as the radio's battery and headphone boxes do.
-local function isCopy(value) return findOf[value] ~= nil or retired[value] == true end
+-- The item a game object stands for, if it has a getOwner (a fluid container's
+-- wrapper). Asked without calling what is not there: the game prints a stack
+-- trace for every failed call, even one that is caught.
+function Spotted.ownerOf(value)
+    local kind = type(value)
+    if value == nil or kind == "string" or kind == "number" or kind == "boolean" or kind == "function" then return nil end
+    if kind == "table" and getmetatable(value) == nil then return nil end
+    local ok, get = pcall(function() return value.getOwner end)
+    if not ok or get == nil then return nil end
+    local done, owner = pcall(get, value)
+    return done and owner or nil
+end
+
+local function isCopy(value)
+    if findOf[value] ~= nil or retired[value] == true then return true end
+    -- A game object that stands for an item (a fluid container's wrapper) names its owner.
+    local owner = Spotted.ownerOf(value)
+    return owner ~= nil and (findOf[owner] ~= nil or retired[owner] == true)
+end
+-- The copies an action names, for a row being tried.
+local function hold(action)
+    if not trying then return end
+    for _, value in pairs(action) do
+        local function add(found)
+            if findOf[found] or retired[found] then return enlist(trying.held, found) end
+            local owner = Spotted.ownerOf(found)
+            if owner then enlist(trying.held, owner) end
+        end
+        if isCopy(value) then add(value)
+        elseif type(value) == "table" then
+            for _, inner in ipairs(value) do if isCopy(inner) then add(inner) end end
+        end
+    end
+end
 function namesCopy(action)
     if type(action) ~= "table" then return false end
+    -- Nothing to look for while there are no copies at all.
+    local any = false
+    for _ in pairs(findOf) do any = true; break end
+    if not any then for _ in pairs(retired) do any = true; break end end
+    if not any then return false end
     for _, value in pairs(action) do
         if isCopy(value) then return true end
         if type(value) == "table" then
@@ -674,15 +804,29 @@ function Spotted.hook()
     -- a hotbar slot) would act on an item that never reaches the player: the
     -- find arrives as the game's own items, so that action is left out.
     local add, addAfter = ISTimedActionQueue.add, ISTimedActionQueue.addAfter
+    -- While a row is tried on copies, everything else it queues waits too.
+    local function waits(action)
+        if not trying or type(action) ~= "table" or action.lootBoxSpotted or action.ignoreAction then return false end
+        trying.others[#trying.others + 1] = action
+        return true
+    end
     ISTimedActionQueue.add = function(action, ...)
-        if namesCopy(action) then return nil end
+        if namesCopy(action) then hold(action); return nil end
+        if waits(action) then return nil end
         local walkThere = type(action) == "table" and walking[action]
         if walkThere then walking[action] = nil; add(walkThere) end
         return add(action, ...)
     end
     if addAfter then
         ISTimedActionQueue.addAfter = function(previous, action, ...)
-            if namesCopy(action) then return nil end
+            if namesCopy(action) then hold(action); return nil end
+            if waits(action) then return nil end
+            -- After something a tried row's own queue holds back: picking up comes first.
+            if trying then
+                for _, kept in ipairs(trying.others) do
+                    if kept == previous then return ISTimedActionQueue.add(action, ...) end
+                end
+            end
             local walkThere = type(action) == "table" and walking[action]
             if walkThere then
                 walking[action] = nil
@@ -692,11 +836,26 @@ function Spotted.hook()
             return addAfter(previous, action, ...)
         end
     end
+    -- Windows opened while a row is tried on copies.
+    if ISUIElement and ISUIElement.addToUIManager then
+        local addToUIManager = ISUIElement.addToUIManager
+        ISUIElement.addToUIManager = function(self, ...)
+            if trying and type(self) == "table" and not NOT_WINDOWS[self.Type] then
+                for _, known in ipairs(trying.windows) do if known == self then return addToUIManager(self, ...) end end
+                trying.windows[#trying.windows + 1] = self
+            end
+            return addToUIManager(self, ...)
+        end
+    end
     -- A hotbar slot would first take off what is there; a copy is just picked up.
     if ISHotbar and ISHotbar.attachItem then
         local attachItem = ISHotbar.attachItem
         ISHotbar.attachItem = function(self, item, ...)
-            if findOf[item] and self.chr then return takeAll(self.chr:getPlayerNum(), { item }) end
+            if findOf[item] and self.chr then
+                -- Tried on a copy: attach it once it is the real item.
+                if trying then return enlist(trying.held, item) end
+                return takeAll(self.chr:getPlayerNum(), { item })
+            end
             return attachItem(self, item, ...)
         end
     end
@@ -728,6 +887,8 @@ function Spotted.install()
     if Events.OnForagePool then Events.OnForagePool.Add(function(...) Log.guard("Spotted.pool", Spotted.pool, ...) end) end
     Events.OnRefreshInventoryWindowContainers.Add(function(page, phase) Log.guard("Spotted.containers", Spotted.refreshContainers, page, phase) end)
     Events.OnGameStart.Add(Spotted.hook)
+    -- LootBox's own rows about one item ask first whether it is a copy being tried.
+    require("LootBox/App").standIn = Spotted.standIn
     Events.OnTick.Add(function() Log.guard("Spotted.tick", Spotted.tick) end)
 end
 

@@ -482,3 +482,22 @@ Played in an isolated 42.22.2 single-player world with NeatUI Inventory 1.1.1:
 | Scrap metal across a wall from a free tile | Nothing happened, by double-click too: the walk stopped on the wrong side and the forage action refused. The change (walk to an open side, or say the find cannot be reached) is covered by the suite and was not retried live |
 
 No LootBox errors in the game log. Not exercised live: multiplayer, controller.
+
+## Spotted rows pick up only what they touch (November 30, 2026)
+
+`python3 tools/verify.py --game ...` passes 76 of 76 checks; `spotted` has 44 cases. New or changed: Grab one on a stack from two finds picks up the first find only and nothing more happens; Eat picks up only the find of the item it eats; a row acting on every item picks up every find; a follow-up after a move, a hotbar attach and a row that keeps its item to itself (LootBox's Keep, a closure that reads it) happen on the real item once picked up; what else a row queues happens once (a mask taken off for eating is taken off once, after the pick-up); a placing cursor opened on a copy is dropped and opened again with the real item; a row that changes nothing that can be seen (the game's Mark unwanted, for the whole kind) is done on the copies; a row made for copies (Select amount) is left to; a window opened on a copy (caught as it is added, since the game shows it a frame later) is closed and opened again on the real item; a cursor from a submenu row that is gone once the item is carried still opens with the real item; an action holding a fluid container wrapper of a copy waits for the real item; LootBox's own rows about one item are done directly on the real item; the game's own put-back after eating no longer fails on what stands in for a moved copy.
+
+Played in an isolated 42.22.2 single-player world without NeatUI (only LootBox and the spotting fixture):
+
+| Case | Observed |
+| --- | --- |
+| Large branch: Equip in Both Hands | Walked there, picked up, equipped |
+| Mushrooms (2, one find): Select amount, then Eat All on the one selected | The game's amount prompt opened at once with no pick-up; then the find was picked up and one mushroom eaten, one left |
+| Cockroach: Eat All | Walk, pick-up, the game's eat action; no error (the first run had exposed the put-back failure, fixed since) |
+| Animal bone: Keep, only this one | Picked up, then the real bone in the main inventory kept |
+| Butter knife: Place Item | No cursor while walking; after the pick-up the game's placing cursor with the real knife; placed on the ground |
+| Tree branches (2, one find): Grab one | One forage action; the find gives 2 branches, both came, as the game gives a find whole |
+| Potato: More > Set Unwanted | Applied to the kind with no pick-up; the row then read Unset Unwanted |
+| Berries (3): LootBox > Pick up when looting > Only these 3 | Picked up and marked; the marks came off once carried, as the loot list does |
+
+No LootBox errors in the game log after the fix. Not exercised live: multiplayer, controller.

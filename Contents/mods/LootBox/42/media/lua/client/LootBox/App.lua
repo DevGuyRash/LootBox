@@ -449,6 +449,7 @@ end
 
 -- One item has one place, so a new one replaces the old.
 function Instance:setItemPlace(item, target, on)
+    if App.standIn and App.standIn(item, function(real) return self:setItemPlace(real, target, on) end) then return true end
     local key, err = keyOf(self, target)
     if not key then return nil, err end
     local mark = self:markOf(item, on)
@@ -469,6 +470,7 @@ function Instance:itemLabels(item)
 end
 
 function Instance:setItemLabels(item, ids)
+    if App.standIn and App.standIn(item, function(real) return self:setItemLabels(real, ids) end) then return true end
     local labels, err = validLabels(ids)
     if not labels then return nil, err end
     local key = self.world:itemId(item)
@@ -479,6 +481,7 @@ function Instance:setItemLabels(item, ids)
 end
 
 function Instance:protect(item, value)
+    if App.standIn and App.standIn(item, function(real) return self:protect(real, value) end) then return true end
     local key = self.world:itemId(item)
     self.state.keep[key] = value == true or nil
     Log.info(nil, "keep", "item", Log.item(item, self.player), "on", value == true)
@@ -531,6 +534,7 @@ end
 
 -- Marks one item to be picked up. The mark comes off once it is carried.
 function Instance:setItemWanted(item, on)
+    if App.standIn and App.standIn(item, function(real) return self:setItemWanted(real, on) end) then return true end
     local mark = self:markOf(item, on)
     if not mark or (on and true or false) == self:onChecklist("ids", mark) then return true end
     return self:toggleChecklist("ids", mark)
