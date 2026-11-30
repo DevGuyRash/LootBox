@@ -23,6 +23,7 @@ local groups = {
     { "Storage", {
         { "storageTitles", "Show what belongs in a container on its title and icon" },
         { "storageTips", "Show where an item goes in its tooltip" },
+        { "itemCard", "Show an item's stats beside its tooltip", "What it does for you, and what changes from what it would replace. Hold Shift for every stat." },
         { "autoPutAway", "Put away what I bring home by myself", "Once you are home, standing still and safe. Only what you did not leave with, and it stops when you move or act." } } },
     { "While a job runs", {
         { "jobBar", "Show the job strip", "Off shows it only when a job needs you. The job key always brings it back." },

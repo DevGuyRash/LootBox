@@ -24,6 +24,8 @@ local function marker() return {
     removePlayerHomingPoint = function(_, _, mark) mark.gone = true end} end
 function getWorldMarkers() return f.markers end
 ISToolTipInv = {render = function(tip) tip.rendered = (tip.rendered or 0) + 1 end}
+-- The item card beside the tooltip has its own suite; here it only records being asked.
+package.loaded["LootBox/ItemCard"] = {show = function(tip, owner) tip.cards = (tip.cards or 0) + 1; tip.cardOwner = owner end, forget = function() end, install = function() end}
 local View = require "LootBox/StorageView"
 View.install()
 Events.OnGameStart.fn()
@@ -161,6 +163,7 @@ test("lines are drawn under the tooltip, above it at the bottom of the screen, a
     ISContextMenu = {instance = {visibleCheck = false}}
     ISToolTipInv.render(tip)
     assert(tip.rendered == 1 and tip.boxes[1] == 50 and tip.text == "Goes to Pantry")
+    assert(tip.cards == 1, "the item card is drawn with every tooltip")
     tip.y = 580
     ISToolTipInv.render(tip)
     assert(tip.boxes[2] == -18)

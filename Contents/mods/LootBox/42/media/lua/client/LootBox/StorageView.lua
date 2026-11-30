@@ -3,6 +3,7 @@
 local App = require "LootBox/App"
 local Describe = require "LootBox/Describe"
 local Facts = require "LootBox/Facts"
+local ItemCard = require "LootBox/ItemCard"
 local K = require "LootBox/UIKit"
 local Labels = require "LootBox/Labels"
 local Log = require "LootBox/Log"
@@ -169,6 +170,7 @@ local function hookTooltip()
         self.lootBoxDrawn = nil
         render(self, ...)
         if not self.lootBoxDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end
+        Log.guard("ItemCard.tooltip", ItemCard.show, self, ownerOf(self))
     end
 end
 
@@ -223,11 +225,13 @@ end
 
 function View.closeAll()
     View.shown, known = {}, {}
+    ItemCard.forget()
 end
 
 function View.install()
     Events.OnRefreshInventoryWindowContainers.Add(function(page, phase) Log.guard("StorageView.containers", View.refreshContainers, page, phase) end)
     Events.OnGameStart.Add(hookTooltip)
+    ItemCard.install()
 end
 
 View.hookTooltip = hookTooltip

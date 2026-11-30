@@ -1,0 +1,159 @@
+-- What an item does for one character, stat by stat, and how that changes from
+-- what it would replace. Each stat in ItemCatalog reads the game's own numbers
+-- through the methods the item has, so any item with those methods gets the
+-- row, modded ones included; nothing here names an item. ItemSlots finds what
+-- an item would replace; ItemCard draws the result.
+local Catalog = require "LootBox/ItemCatalog"
+local Slots = require "LootBox/ItemSlots"
+
+local Stats = { SUMMARY = 3, EPSILON = 1e-6 }
+
+-- Reads a stat, or nil when the item lacks what it needs or the game refuses.
+local function read(stat, item, ctx)
+    if not stat.value or stat.kind and not Catalog.is(item, stat.kind) then return nil end
+    local ok, value = pcall(stat.value, item, ctx)
+    if not ok or value == nil then return nil end
+    if type(value) == "number" and value ~= value then return nil end
+    return value
+end
+
+local function same(a, b, stat)
+    if stat and stat.equal and a ~= nil and b ~= nil then return stat.equal(a, b) end
+    if type(a) == "number" and type(b) == "number" then return math.abs(a - b) <= Stats.EPSILON * math.max(1, math.abs(a), math.abs(b)) end
+    return a == b
+end
+
+local function neutral(stat, value)
+    if value == nil then return true end
+    if stat.empty then return stat.empty(value) end
+    if stat.neutral == nil then return false end
+    return same(value, stat.neutral)
+end
+
+-- The stats one item has, in catalog order: { stat, value }.
+function Stats.read(item, ctx)
+    local result = {}
+    for _, stat in ipairs(Catalog.stats) do
+        local value = read(stat, item, ctx)
+        if value ~= nil then result[#result + 1] = { stat = stat, value = value } end
+    end
+    return result
+end
+
+local function text(stat, value, item, ctx)
+    if value == nil then return "-" end
+    if stat.text then return stat.text(value, item, ctx) end
+    return Catalog.format(value, stat.unit)
+end
+
+-- How much better the change is, as a share, signed so that more is better.
+local function gain(stat, mine, other)
+    if stat.diff and mine ~= nil and other ~= nil then return select(2, stat.diff(mine, other)) or 0 end
+    if type(mine) ~= "number" or type(other) ~= "number" or not stat.better then return 0 end
+    local base = math.max(math.abs(other), math.abs(mine), stat.scale or 0, Stats.EPSILON)
+    return stat.better * (mine - other) / base
+end
+
+local function delta(stat, mine, other)
+    if stat.diff and mine ~= nil and other ~= nil then return (stat.diff(mine, other)) end
+    if type(mine) ~= "number" or type(other) ~= "number" then return nil end
+    local change = mine - other
+    if same(mine, other) then return nil end
+    if stat.deltaText then return stat.deltaText(change, mine, other) end
+    local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.format(math.abs(change), stat.unit)
+    return (change > 0 and "+" or "-") .. size
+end
+
+local function bar(stat, mine, other, item, ctx)
+    if not stat.bar or type(mine) ~= "number" then return nil end
+    local top = type(stat.bar) == "function" and stat.bar(item, ctx) or stat.bar
+    if top == true then top = math.max(mine, type(other) == "number" and other or 0) end
+    if type(top) ~= "number" or top <= 0 then return nil end
+    return { value = mine / top, other = type(other) == "number" and other / top or nil }
+end
+
+-- opts: { all = show unchanged rows too, against = item to compare with }
+-- Returns the card model ItemCard draws, or nil when there is nothing to say.
+function Stats.card(item, chr, opts)
+    opts = opts or {}
+    local ctx = Catalog.context(chr, item)
+    local targets = opts.against ~= nil and { opts.against } or Slots.replaced(item, chr)
+    local others = {}
+    for _, target in ipairs(targets) do
+        if target ~= item then others[#others + 1] = target end
+    end
+    -- What it would replace is read as one: the sum or the best of each stat.
+    local mine, theirs = {}, {}
+    for _, entry in ipairs(Stats.read(item, ctx)) do mine[entry.stat] = entry.value end
+    local compared = #others > 0 or (opts.against == nil and Slots.compares(item, chr))
+    if compared then
+        for _, other in ipairs(others) do
+            local otherCtx = Catalog.context(chr, other)
+            for _, entry in ipairs(Stats.read(other, otherCtx)) do
+                theirs[entry.stat] = Catalog.combine(entry.stat, theirs[entry.stat], entry.value)
+            end
+        end
+    end
+    -- Stats about the character as a whole (a body part's protection) say
+    -- what it is now and what it would be with this item on.
+    for _, stat in ipairs(Catalog.stats) do
+        if stat.pair and Catalog.is(item, stat.kind) then
+            local ok, after, before = pcall(stat.pair, item, ctx, others)
+            if ok then mine[stat], theirs[stat] = after, compared and before or nil end
+        end
+    end
+    local groups, byName, changes, folded, major = {}, {}, {}, 0, false
+    for _, stat in ipairs(Catalog.stats) do
+        local value, other = mine[stat], theirs[stat]
+        local shown = not neutral(stat, value) or (compared and not neutral(stat, other) and Catalog.is(item, stat.kind))
+        if shown and value == nil and stat.zero ~= nil then value = stat.zero end
+        if shown and value ~= nil then
+            local changed = compared and not same(value, other == nil and stat.zero or other, stat)
+            local otherValue = other == nil and stat.zero or other
+            if compared and not changed and not opts.all and not stat.always then
+                folded = folded + 1
+            else
+                local row = { label = stat.label, text = text(stat, value, item, ctx), wrap = stat.wrap }
+                if compared then
+                    row.delta = delta(stat, value, otherValue)
+                    local g = gain(stat, value, otherValue)
+                    row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
+                    if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
+                        changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }
+                    end
+                end
+                row.bar = bar(stat, value, compared and otherValue or nil, item, ctx)
+                if not stat.minor then major = true end
+                local name = type(stat.group) == "function" and stat.group(item) or stat.group
+                local group = byName[name]
+                if not group then
+                    group = { name = name, rows = {} }
+                    byName[name] = group
+                    groups[#groups + 1] = group
+                end
+                group.rows[#group.rows + 1] = row
+            end
+        end
+    end
+    local notes = Catalog.notes(item, ctx)
+    -- Weight alone is already in the game's tooltip.
+    if not major and #notes == 0 and folded == 0 then return nil end
+    -- The few changes that matter most, the biggest first.
+    table.sort(changes, function(a, b)
+        local x, y = math.abs(a.gain) * a.weight, math.abs(b.gain) * b.weight
+        if x ~= y then return x > y end
+        return tostring(a.stat.id) < tostring(b.stat.id)
+    end)
+    local summary = {}
+    for index = 1, math.min(Stats.SUMMARY, #changes) do
+        local change = changes[index]
+        summary[#summary + 1] = { text = Catalog.phrase(change.stat, change.mine, change.other, change.gain),
+            tone = change.gain > 0 and "good" or "bad" }
+    end
+    local vs = nil
+    if compared then vs = #others > 0 and "vs " .. Slots.names(others) or "vs nothing there now" end
+    return { title = Catalog.name(item), vs = vs, summary = summary, notes = notes, groups = groups,
+        folded = folded, compared = compared }
+end
+
+return Stats

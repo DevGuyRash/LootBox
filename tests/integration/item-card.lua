@@ -1,0 +1,559 @@
+-- The item card beside an item's tooltip: what the item does for this
+-- character, against what it would replace. Items, the character, worn items,
+-- tooltips and the game's item scripts are doubles written from the game's own
+-- sources; ItemCard, ItemStats, ItemCatalog, ItemFormulas, ItemSlots and
+-- ItemLinks are real. Every expected number is worked out by hand from the
+-- game's formula named beside it.
+if package then package.path = "Contents/mods/LootBox/42/media/lua/client/?.lua;" .. package.path end
+next = nil -- Kahlua has none
+
+local f
+local function list(values)
+    local l = { values = values or {} }
+    function l:size() return #self.values end
+    function l:get(index) return self.values[index + 1] end
+    function l:add(value) self.values[#self.values + 1] = value end
+    return l
+end
+function getTimestampMs() return f.now end
+function getTextOrNull() return nil end
+function getText(key) return key end
+function getSpecificPlayer(index) return f.players[index] end
+function getItemNameFromFullType(fullType) return (fullType:gsub("^Base%.", "")) end
+function getCore() return { getScreenWidth = function() return f.screenW end, getScreenHeight = function() return f.screenH end } end
+function getSandboxOptions()
+    return { getOptionByName = function(_, name)
+        if f.sandbox[name] == nil then return nil end
+        return { getValue = function() return f.sandbox[name] end }
+    end }
+end
+function isKeyDown(key) return f.keys[key] == true end
+Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
+Perks = setmetatable({}, { __index = function(_, name) return name end })
+CharacterTrait = setmetatable({}, { __index = function(_, name) return name end })
+WeaponCategory = setmetatable({}, { __index = function(_, name) return name end })
+ItemTag = { CHOP_TREE = "chop_tree" }
+ItemType = { WEAPON = "weapon", WEAPON_PART = "weaponpart" }
+BloodBodyPartType = setmetatable({}, { __index = function(_, name) return name end })
+Events = { OnGameStart = { Add = function(fn) Events.OnGameStart.fn = fn end } }
+package.loaded["LootBox/Log"] = { guard = function(_, run, ...) return run(...) end }
+package.loaded["LootBox/App"] = { preference = function(key) return f.preferences[key] ~= false end }
+package.loaded["LootBox/UIKit"] = {
+    LINE = 10, FONT = "small", colors = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1, a = 1 } end }),
+    width = function(text) return #tostring(text) * 6 end,
+    fit = function(text) return text end,
+    wrap = function(text, width)
+        local lines, line = {}, ""
+        for word in tostring(text):gmatch("%S+") do
+            local candidate = line == "" and word or line .. " " .. word
+            if line ~= "" and #candidate * 6 > width then lines[#lines + 1], line = line, word else line = candidate end
+        end
+        lines[#lines + 1] = line
+        return lines
+    end,
+}
+
+-- An object of the given classes whose methods return the given values; a
+-- function value is the method itself.
+function instanceof(object, class) return type(object) == "table" and object.classes ~= nil and object.classes[class] == true end
+local function obj(classes, fields)
+    local o = { classes = {} }
+    for _, class in ipairs(classes) do o.classes[class] = true end
+    for key, value in pairs(fields or {}) do
+        if type(value) == "function" then o[key] = value else o[key] = function() return value end end
+    end
+    return o
+end
+local function weapon(fields)
+    fields.isRanged = fields.isRanged or false
+    return obj({ "InventoryItem", "HandWeapon" }, fields)
+end
+local function categories(...)
+    local set = {}
+    for _, name in ipairs({ ... }) do set[name] = true end
+    return function(_, category) return set[category] == true end
+end
+local function tags(...)
+    local set = {}
+    for _, name in ipairs({ ... }) do set[name] = true end
+    return function(_, tag) return set[tag] == true end
+end
+
+local function fixture()
+    f = { now = 100000, preferences = {}, keys = {}, sandbox = {}, perks = {}, traits = {}, worn = {}, screenW = 1000, screenH = 800 }
+    local chr = { modData = { Fishing_IsFirstFishing = true } }
+    function chr:getPerkLevel(perk) return f.perks[perk] or 0 end
+    function chr:hasTrait(trait) return f.traits[trait] == true end
+    function chr:getPrimaryHandItem() return f.primary end
+    function chr:getSecondaryHandItem() return f.secondary end
+    function chr:isEquipped(item) return item == f.primary or item == f.secondary end
+    function chr:getHittingMod() return f.hitting or 1 end
+    function chr:getFatigueMod() return 1 end
+    function chr:getModData() return self.modData end
+    function chr:getAlreadyReadPages() return f.readPages or 0 end
+    function chr:isRecipeKnown(recipe) return recipe == "known" end
+    -- WornItems.setItem takes off what is at the same place, unless that
+    -- place holds several, and what that place excludes.
+    function chr:getWornItems()
+        local entries = {}
+        for _, w in ipairs(f.worn) do entries[#entries + 1] = { getItem = function() return w.item end, getLocation = function() return w.location end } end
+        return list(entries)
+    end
+    function chr:getBodyLocationGroup()
+        return {
+            isMultiItem = function(_, location) return location == "Necklace" end,
+            isExclusive = function(_, a, b) return (a == "Jacket" and b == "JacketHat") or (a == "JacketHat" and b == "Jacket") end,
+        }
+    end
+    f.chr = chr
+    f.players = { [0] = chr }
+    Fishing = nil
+    SkillBook = nil
+    farming_vegetableconf = nil
+    ScriptManager = nil
+    package.loaded["LootBox/ItemLinks"] = nil
+end
+
+for _, name in ipairs({ "LootBox/ItemFormulas", "LootBox/ItemLinks", "LootBox/ItemCatalog", "LootBox/ItemSlots", "LootBox/ItemStats", "LootBox/ItemCard" }) do
+    package.loaded[name] = nil
+end
+local Stats = require "LootBox/ItemStats"
+local Card = require "LootBox/ItemCard"
+local Links = require "LootBox/ItemLinks"
+local F = require "LootBox/ItemFormulas"
+
+local function row(model, label)
+    for _, group in ipairs(model.groups) do
+        for _, r in ipairs(group.rows) do if r.label == label then return r, group end end
+    end
+    return nil
+end
+local function near(a, b, tolerance) return math.abs(a - b) <= (tolerance or 1e-6) end
+local function ctx() return { chr = f.chr, perk = function(name) return f.perks[name] or 0 end } end
+
+local passed = 0
+local function test(name, run) fixture(); Links.reset(); Card.forget(); run(); passed = passed + 1; print("PASS " .. name) end
+
+-- A firefighter axe and a baseball bat with the script numbers the game ships.
+local function axe(extra)
+    local fields = { getDisplayName = "Firefighter Axe", getFullType = "Base.Axe", getMinDamage = 0.8, getMaxDamage = 2,
+        getCriticalChance = 20, getCriticalDamageMultiplier = 5, getBaseSpeed = 1, getConditionMax = 13, getCondition = 13,
+        getConditionLowerChance = 35, getTreeDamage = 35, getDoorDamage = 35, getActualWeight = 3, getWeight = 3,
+        getMaxRange = 1.2, getEnduranceMod = 1, isOfWeaponCategory = categories("AXE"), hasTag = tags("chop_tree"),
+        getDamageMod = 1.1, getFatigueMod = 1 }
+    for key, value in pairs(extra or {}) do fields[key] = value end
+    return weapon(fields)
+end
+local function bat()
+    return weapon({ getDisplayName = "Baseball Bat", getFullType = "Base.BaseballBat", getMinDamage = 0.8, getMaxDamage = 1.1,
+        getCriticalChance = 40, getCriticalDamageMultiplier = 2, getBaseSpeed = 1, getConditionMax = 15, getCondition = 15,
+        getConditionLowerChance = 20, getTreeDamage = 1, getDoorDamage = 5, getActualWeight = 2, getWeight = 2,
+        getMaxRange = 1.25, getEnduranceMod = 1, isOfWeaponCategory = categories("BLUNT"), hasTag = tags(),
+        getDamageMod = 1, getFatigueMod = 1 })
+end
+
+test("an axe is set against the bat in hand, by what the game works out for this character", function()
+    f.perks = { Axe = 4, Blunt = 2, Strength = 6, Fitness = 5, Maintenance = 2 }
+    f.hitting = 1.05 -- getHittingMod at Strength 6
+    f.primary = bat()
+    local model = Stats.card(axe(), f.chr, {})
+    assert(model.vs == "vs Baseball Bat", tostring(model.vs))
+    -- CombatManager.getDamage and processHitDamage: average 1.4, x1.1 skill, x1.05 Strength,
+    -- x(0.3 + 0.1 x level 4), x(1 + 0.32 x (5 - 1)) for a 32% crit (20 + 3 x 4) of x5.
+    local damage = row(model, "Your hit power")
+    assert(damage.text == "2.58" and damage.tone == "good", damage.text)
+    assert(row(model, "Critical chance").text == "32%")
+    -- IsoTree.WeaponHit: 160 -> 125 -> 90 -> 55 -> 20 -> -15; the largest tree's 560 takes 16.
+    assert(row(model, "Hits to fell a tree").text == "5 (largest 16)")
+    -- IsoDoor.WeaponHit at Strength 6 (x1.15): int(80.5) + a tenth of int(241.5) = 104.1 a hit, so 500 takes 5.
+    assert(row(model, "Hits to break a door").text == "5")
+    -- damageCheck: one in 35 + Maintenance 2 + half of level 4; 13 condition left.
+    assert(row(model, "Wear per hit").text == "2.6%")
+    assert(row(model, "Hits until broken").text == "507")
+    -- calculateCombatSpeed: 0.8, x0.8 for an axe, +0.12 and +0.1, x1.15.
+    assert(row(model, "Swing speed").text == "x0.99")
+    assert(model.summary[1].text:find("hit power") and model.summary[1].tone == "good", model.summary[1].text)
+end)
+
+test("a two-handed weapon with a heavy swing swings 1.2 times faster after the limits, as the game has it", function()
+    f.perks = { Blunt = 1, Fitness = 0 }
+    local sledge = weapon({ getBaseSpeed = 0.8, isTwoHandWeapon = true, getSwingAnim = "Heavy", isOfWeaponCategory = categories("BLUNT") })
+    -- 0.64 + 0 x 0.03, x1.15 = 0.736, raised to 0.8, then x1.2.
+    assert(near(F.swingSpeed(sledge, ctx()), 0.96))
+end)
+
+test("the sandbox's zombie toughness moves crit chance by 6", function()
+    f.perks = { Axe = 4 }
+    f.sandbox["ZombieLore.Toughness"] = 1
+    assert(near(F.critChance(axe(), ctx()), 0.26))
+    f.sandbox["ZombieLore.Toughness"] = 3
+    assert(near(F.critChance(axe(), ctx()), 0.38))
+end)
+
+test("a strap or pouch worn for the gun's kind of ammo reloads it faster", function()
+    ItemTag.RELOAD_FAST_MAGAZINES = "reloadfastmagazines"
+    AmmoType = { SHOTGUN_SHELLS = "shells" }
+    ItemBodyLocation = { AMMO_STRAP = "AmmoStrap" }
+    f.perks.Reloading = 2
+    local pistol = weapon({ isRanged = true, getMagazineType = "Base.9mmClip" })
+    local shotgun = weapon({ isRanged = true, getAmmoType = "shells" })
+    assert(near(F.reloadSpeed(pistol, ctx()), 1.0))
+    f.chr.hasWornTag = function(_, tag) return tag == "reloadfastmagazines" end
+    assert(near(F.reloadSpeed(pistol, ctx()), 1.15))
+    -- Magazine pouches do nothing for a shotgun; a shell strap does.
+    assert(near(F.reloadSpeed(shotgun, ctx()), 1.0))
+    f.chr.getWornItem = function() return obj({}, { getClothingItemName = "AmmoStrap_Shells" }) end
+    assert(near(F.reloadSpeed(shotgun, ctx()), 1.15))
+    ItemTag.RELOAD_FAST_MAGAZINES, AmmoType, ItemBodyLocation = nil, nil, nil
+end)
+
+test("other things held are not set against each other: a torch against duct tape", function()
+    f.primary = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Flashlight", getCurrentUses = 30, getMaxUses = 30 })
+    local tape = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Duct Tape", getCurrentUses = 10, getMaxUses = 10 })
+    local model = Stats.card(tape, f.chr, {})
+    assert(model.vs == nil and #model.summary == 0)
+end)
+
+test("the weapon level counts as the game does: one below the skill for anything but an axe", function()
+    f.perks = { Axe = 4, Blunt = 2 }
+    assert(F.weaponLevel(axe(), ctx()) == 4)
+    assert(F.weaponLevel(bat(), ctx()) == 1)
+    f.perks = { Blunt = 0 }
+    assert(F.weaponLevel(bat(), ctx()) == 0)
+    f.perks = { Axe = 10, Blunt = 10 }
+    assert(F.weaponLevel(weapon({ isOfWeaponCategory = categories("AXE", "BLUNT") }), ctx()) == 10)
+end)
+
+test("only what the game lets chop a tree shows tree hits, and an Axe Man chops faster", function()
+    f.perks = { Axe = 4 }
+    assert(F.treeHits(bat(), ctx()) == nil)
+    f.traits.AXEMAN = true
+    -- 52.5 a hit: 160 -> 107 -> 54 -> 1 -> -51.
+    assert(F.treeHits(axe(), ctx()) == 4)
+end)
+
+test("what is held is compared with nothing, and says so", function()
+    local held = axe()
+    f.primary = held
+    local model = Stats.card(held, f.chr, {})
+    assert(model.vs == nil and not model.compared)
+    assert(model.notes[1].text == "You have this on")
+end)
+
+test("unchanged rows fold away until Shift is held", function()
+    f.primary = axe()
+    local model = Stats.card(axe(), f.chr, {})
+    assert(model.folded > 0 and row(model, "Critical chance") == nil)
+    local all = Stats.card(axe(), f.chr, { all = true })
+    assert(all.folded == 0 and row(all, "Critical chance") ~= nil)
+end)
+
+test("a gun's hit chance, crit and jam follow the game's formulas for this character", function()
+    f.perks = { Aiming = 3, Strength = 6 }
+    local gun = weapon({ isRanged = true, getDisplayName = "M9 Pistol", getFullType = "Base.Pistol", getHitChance = 40,
+        getAimingPerkHitChanceModifier = 5, getCriticalChance = 20, getAimingPerkCritModifier = 3, getMinSightRange = 2,
+        getMaxSightRange = 6, getMaxRange = function(_, chr) return chr and 16.5 or 15 end, getJamGunChance = 1,
+        getConditionMax = 10, getCondition = 10, getMinDamage = 0.6, getMaxDamage = 1, getMaxAmmo = 15,
+        getCurrentAmmoCount = 4, isRoundChambered = true, getSoundRadius = 50 })
+    -- calculateHitChanceData: 40 + 5 x 3 + the sights' best 15 = 70, rolled as 0..99 <= 70.
+    assert(F.hitChance(gun, ctx()) == 71)
+    f.traits.MARKSMAN = true
+    assert(F.hitChance(gun, ctx()) == 91)
+    f.traits.MARKSMAN = nil
+    -- calculateCritChance: 20 + 3 x 3 + 15.
+    assert(near(F.gunCrit(gun, ctx()), 0.44))
+    -- checkJam: 1 by the sandbox, steady hands at Aiming 3 and Strength 6.
+    assert(near(F.jamChance(gun, ctx()), 0.01))
+    -- Half worn: + (10 - 5) / (8 x 5 / 10) = 1.25 more.
+    gun.getCondition = function() return 5 end
+    assert(near(F.jamChance(gun, ctx()), 0.0225))
+    -- A revolver (no jam chance of its own) never jams, however worn and unsteady.
+    f.perks = { Aiming = 0, Strength = 0 }
+    local revolver = weapon({ isRanged = true, getJamGunChance = 0, getConditionMax = 10, getCondition = 5 })
+    assert(F.jamChance(revolver, ctx()) == 0)
+    -- Unsteady hands add 0.5 unless the gun has its spent rounds taken out by hand.
+    gun.getCondition = function() return 10 end
+    assert(near(F.jamChance(gun, ctx()), 0.015))
+    gun.isManuallyRemoveSpentRounds = function() return true end
+    assert(near(F.jamChance(gun, ctx()), 0.01))
+    f.perks = { Aiming = 3, Strength = 6 }
+    -- Sights reach (1 + 3/30) further and (1 - 3/30) closer with Aiming 3.
+    local low, high = F.sightRange(gun, ctx())
+    assert(near(low, 1.8) and near(high, 6.6))
+    assert(F.gunRange(gun, ctx()) == 16.5)
+    assert(F.ammoText(F.ammo(gun), gun) == "5/15")
+end)
+
+-- The scripts of a pistol that takes a magazine, a revolver loaded by hand,
+-- the magazine, the rounds and a part, as ScriptManager gives them.
+local function scripts()
+    local defs = {
+        { full = "Base.Pistol", type = "weapon", ranged = true, magazine = "Base.9mmClip" },
+        { full = "Base.Revolver", type = "weapon", ranged = true, ammo = "Base.Bullets38" },
+        { full = "Base.9mmClip", type = "normal", ammo = "Base.Bullets9mm" },
+        { full = "Base.GunLight", type = "weaponpart", mounts = { "Base.Pistol", "Base.Revolver" } },
+        { full = "Base.OldGun", type = "weapon", ranged = true, ammo = "Base.Bullets9mm", hidden = true },
+    }
+    local items, made = {}, {}
+    for _, d in ipairs(defs) do
+        items[#items + 1] = obj({}, { getFullName = d.full, getObsolete = false, isHidden = d.hidden == true,
+            isItemType = function(_, t) return d.type == t end, isRanged = d.ranged == true,
+            getAmmoType = d.ammo and obj({}, { getItemKey = d.ammo }) or function() return nil end })
+        made[d.full] = obj({}, { getMagazineType = function() return d.magazine end,
+            getMountOn = function() return list(d.mounts or {}) end })
+    end
+    ScriptManager = { instance = { getAllItems = function() return list(items) end } }
+    function instanceItem(fullType) return made[fullType] end
+end
+
+test("a gun says what it fires through its magazine and every part it takes; each of those names the guns", function()
+    scripts()
+    local light = obj({ "InventoryItem", "WeaponPart" }, { getFullType = "Base.GunLight" })
+    local pistol = weapon({ isRanged = true, getDisplayName = "M9 Pistol", getFullType = "Base.Pistol",
+        getAllWeaponParts = function() return list({ light }) end })
+    local model = Stats.card(pistol, f.chr, {})
+    assert(row(model, "Fires").text == "Bullets9mm from a 9mmClip", row(model, "Fires").text)
+    local takes = row(model, "Takes")
+    assert(takes.text == "GunLight (on)" and takes.wrap)
+    local revolver = weapon({ isRanged = true, getFullType = "Base.Revolver" })
+    assert(row(Stats.card(revolver, f.chr, {}), "Fires").text == "Bullets38")
+    local clip = obj({ "InventoryItem" }, { getFullType = "Base.9mmClip", getDisplayName = "M9 Magazine" })
+    local clipCard = Stats.card(clip, f.chr, {})
+    assert(row(clipCard, "Holds").text == "Bullets9mm" and row(clipCard, "Fits").text == "Pistol")
+    -- A hidden script is not offered as a gun the rounds fit.
+    local rounds = obj({ "InventoryItem" }, { getFullType = "Base.Bullets9mm" })
+    assert(row(Stats.card(rounds, f.chr, {}), "Fits").text == "Pistol")
+    assert(row(Stats.card(light, f.chr, {}), "Fits").text == "Pistol, Revolver")
+    -- Held, the gun the part or rounds fit is named.
+    f.primary = pistol
+    local note = Stats.card(rounds, f.chr, {}).notes[1]
+    assert(note.text == "Fits your M9 Pistol" and note.tone == "good")
+end)
+
+-- Clothing whose getDefForPart answers per body part, as Clothing.getDefForPart does.
+local function clothing(name, location, parts)
+    local covered = {}
+    for part in pairs(parts) do covered[#covered + 1] = part end
+    return obj({ "InventoryItem", "Clothing" }, { getDisplayName = name, getFullType = "Base." .. name, getBodyLocation = location,
+        getCoveredParts = function() return list(covered) end,
+        getDefForPart = function(_, part, bite) local d = parts[part]; return d and (bite and d[1] or d[2]) or 0 end })
+end
+
+test("a coat says what each body part's bite and scratch become, with the layers it keeps and without what it takes off", function()
+    local shirt = clothing("Shirt", "JacketHat", { Torso_Upper = { 10, 20 } })
+    local vest = clothing("Vest", "TorsoExtraVest", { Torso_Upper = { 20, 30 } })
+    f.worn = { { item = shirt, location = "JacketHat" }, { item = vest, location = "TorsoExtraVest" } }
+    local coat = clothing("Coat", "Jacket", { Torso_Upper = { 30, 50 }, UpperArm_L = { 30, 50 }, UpperArm_R = { 20, 50 } })
+    local model = Stats.card(coat, f.chr, {})
+    assert(model.vs == "vs Shirt", tostring(model.vs))
+    -- Now 10 + 20 bite and 20 + 30 scratch; with the coat 20 + 30 and 30 + 50.
+    local torso = row(model, "Upper torso")
+    assert(torso.text == "50 / 80" and torso.delta == "+20 / +30" and torso.tone == "good", torso.text .. " " .. tostring(torso.delta))
+    -- A pair of parts shows its weaker side.
+    assert(row(model, "Upper arms").text == "20 / 50")
+    -- The layers add up to at most 100.
+    local plate = clothing("Plate", "Jacket", { Torso_Upper = { 90, 90 } })
+    assert(row(Stats.card(plate, f.chr, {}), "Upper torso").text == "100 / 100")
+end)
+
+test("shorts in place of trousers show the shin protection they take away", function()
+    local trousers = clothing("Trousers", "Jacket", { UpperLeg_L = { 5, 10 }, UpperLeg_R = { 5, 10 }, LowerLeg_L = { 5, 10 }, LowerLeg_R = { 5, 10 } })
+    f.worn = { { item = trousers, location = "Jacket" } }
+    local shorts = clothing("Shorts", "JacketHat", { UpperLeg_L = { 5, 10 }, UpperLeg_R = { 5, 10 } })
+    local model = Stats.card(shorts, f.chr, {})
+    local shins = row(model, "Shins")
+    assert(shins and shins.text == "0 / 0" and shins.delta == "-5 / -10" and shins.tone == "bad")
+end)
+
+test("a weapon is set against the one in the other hand when the main hand is empty", function()
+    f.secondary = bat()
+    assert(Stats.card(axe(), f.chr, {}).vs == "vs Baseball Bat")
+end)
+
+test("a worn place that holds several takes nothing off, and a bag is set against the bag on the back", function()
+    local Slots = require "LootBox/ItemSlots"
+    local chain = obj({ "InventoryItem" }, { getBodyLocation = "Necklace" })
+    f.worn = { { item = obj({ "InventoryItem" }, {}), location = "Necklace" } }
+    assert(#Slots.displaced(chain, f.chr) == 0)
+    local old = obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = "Schoolbag", getCapacity = 15, getEffectiveCapacity = 15 })
+    f.worn = { { item = old, location = "Back" } }
+    -- A bag fills more slowly than it runs: 0.9 counts half again when full; half full is 1 - 0.1 x 1.25.
+    -- A bag's run speed is only in its script, as the game loaded it.
+    local inside = obj({}, { getContentsWeight = 10 })
+    local script = obj({}, { getFullName = "Base.Pack", getLoadedScriptBodies = function()
+        return list({ "{ DisplayCategory = Bag, RunSpeedModifier = 0.9, CombatSpeedModifier = 0.95, Capacity = 20, }" }) end })
+    local pack = obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = "Pack", canBeEquipped = "Back", getCapacity = 20,
+        getEffectiveCapacity = 20, getInventory = inside, getScriptItem = script })
+    local model = Stats.card(pack, f.chr, {})
+    assert(model.vs == "vs Schoolbag")
+    assert(row(model, "Capacity").text == "20" and row(model, "Capacity").delta == "+5")
+    assert(near(F.bagRunSpeed(pack, ctx()), 0.875))
+    assert(row(model, "Combat speed").text == "x0.95")
+end)
+
+test("food says when it goes stale and rotten where it is, slower in a powered fridge and not at all frozen", function()
+    f.sandbox.FoodRotSpeed, f.sandbox.FridgeFactor = 3, 3
+    local apple = obj({ "InventoryItem", "Food" }, { getAge = 1, getOffAge = 5, getOffAgeMax = 8, isFrozen = false })
+    assert(F.staleIn(apple) == 96 and F.rottenIn(apple) == 168)
+    local fridge = obj({}, { isFridge = true, isPowered = true })
+    apple.getContainer = function() return fridge end
+    -- Food.updateAge: a powered fridge at the middle setting ages food at 0.2.
+    assert(near(F.staleIn(apple), 480))
+    apple.isFrozen = function() return true end
+    assert(F.staleIn(apple) == nil)
+    -- Tinned food that never spoils says nothing.
+    local tin = obj({ "InventoryItem", "Food" }, { getAge = 0, getOffAge = 1000000000, getOffAgeMax = 1000000000 })
+    assert(F.staleIn(tin) == nil)
+end)
+
+test("a skill book says what it teaches, its XP boost, the time left to read it, and when it is too hard", function()
+    SkillBook = { Carpentry = { perk = "Woodwork", maxMultiplier1 = 3, maxMultiplier2 = 5 } }
+    f.sandbox.MinutesPerPage = 2
+    f.readPages = 20
+    local book = obj({ "InventoryItem", "Literature" }, { getSkillTrained = "Carpentry", getLvlSkillTrained = 1, getMaxLevelTrained = 2,
+        getNumberOfPages = 220, getFullType = "Base.BookCarpentry1" })
+    assert(F.bookMultiplier(book) == 3)
+    -- ISReadABook:getDuration: 200 pages left at 2 minutes, 0.7 of that for a Fast Reader.
+    assert(F.readMinutes(book, ctx()) == 400)
+    f.traits.FAST_READER = true
+    assert(near(F.readMinutes(book, ctx()), 280))
+    local advanced = obj({ "InventoryItem", "Literature" }, { getSkillTrained = "Carpentry", getLvlSkillTrained = 3, getMaxLevelTrained = 4,
+        getNumberOfPages = 260 })
+    assert(F.bookMultiplier(advanced) == 5)
+    assert(F.bookNote(advanced, ctx()).text == "Too hard for you yet: needs level 2")
+end)
+
+test("a fishing rod says how long its line holds, its line, hook and bait, and bait says how fast it is used up", function()
+    Fishing = { rods = { ["Base.FishingRod"] = 1 }, line = { ["Base.FishingLine"] = 0.2 / 15 },
+        hook = { ["Base.FishingHook"] = 1.2 }, lure = { Worms = { ["Base.Worm"] = {} }, ArtificalLure = { ["Base.JigLure"] = {} } } }
+    f.perks.Fishing = 3
+    local rod = weapon({ getFullType = "Base.FishingRod", getModData = { fishing_HookType = "Base.FishingHook", fishing_LineCondition = 0.5 } })
+    -- FishingRod:updateLine: (120 + 10 x 3) x 1; not a first cast.
+    assert(F.rodTension(rod, ctx()) == 150)
+    f.chr.modData.Fishing_IsFirstFishing = nil
+    assert(F.rodTension(rod, ctx()) == 450)
+    assert(F.rodLine(rod) == "FishingLine" and F.rodLineCondition(rod) == 0.5)
+    assert(F.rodHook(rod) == "FishingHook (bites x1.2)")
+    -- FishingRod:consumeLure: a roll of 20 beats level 3 sixteen times in twenty; a lure goes once in 120.
+    assert(F.lureText(obj({}, { getFullType = "Base.Worm" }), ctx()) == "used up on 80% of catches")
+    assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 1% of catches")
+    local bare = weapon({ getFullType = "Base.FishingRod", getModData = {} })
+    local found = false
+    for _, note in ipairs(F.notes(bare, ctx())) do if note.text == "No hook: nothing will bite" then found = true end end
+    assert(found)
+end)
+
+test("seeds say how long they grow only when the game would tell this character", function()
+    farming_vegetableconf = { props = { Carrots = { seedName = "Base.CarrotSeed", timeToGrow = 432, harvestLevel = 1, waterLvl = 35,
+        seasonRecipe = "carrot season" } } }
+    function calcNextTimeFactor() return 1 end
+    local seed = obj({ "InventoryItem" }, { getFullType = "Base.CarrotSeed" })
+    assert(Stats.card(seed, f.chr, {}) == nil)
+    f.perks.Farming = 6
+    local model = Stats.card(seed, f.chr, {})
+    assert(row(model, "Grows in").text == "18 days")
+    assert(row(model, "Needs water").text == "35%")
+end)
+
+test("a torch says how long its light lasts and how wide its beam is", function()
+    local torch = obj({ "InventoryItem", "DrainableComboItem" }, { canEmitLight = true, getLightDistance = 15, getLightStrength = 1.8,
+        getCurrentUses = 30, getMaxUses = 166, isUseWhileEquiped = true, isTorchCone = true, getTorchDot = 0.5 })
+    -- One use per ten game minutes; a dot of 0.5 is 60 degrees either side.
+    assert(F.lightHours(torch) == 5)
+    assert(near(F.beam(torch), 120))
+end)
+
+-- A tooltip double that records what is drawn on it.
+local function tooltip(item, x, y, width, height)
+    local tip = { item = item, width = width or 200, height = height or 100, drawn = {}, texts = {},
+        backgroundColor = { r = 0, g = 0, b = 0, a = 0.8 }, borderColor = { r = 1, g = 1, b = 1, a = 1 } }
+    function tip:isVisible() return true end
+    function tip:getAbsoluteX() return x or 100 end
+    function tip:getAbsoluteY() return y or 100 end
+    function tip:drawRect(rx, ry, w, h) self.drawn[#self.drawn + 1] = { x = rx, y = ry, w = w, h = h } end
+    function tip:drawRectBorder() end
+    function tip:drawText(text) self.texts[#self.texts + 1] = text end
+    function tip:drawTextRight(text) self.texts[#self.texts + 1] = text end
+    return tip
+end
+local function shows(tip, text)
+    for _, t in ipairs(tip.texts) do if t == text then return true end end
+    return false
+end
+
+test("the card is drawn beside the tooltip on the side with room, never for a menu's tooltip or when turned off", function()
+    f.primary = bat()
+    local tip = tooltip(axe(), 100, 100)
+    Card.show(tip, 0)
+    assert(tip.drawn[1].x == tip.width + Card.GAP and tip.drawn[1].y == 0)
+    assert(shows(tip, "Firefighter Axe") and shows(tip, "vs Baseball Bat"))
+    -- Against the right edge it goes above the tooltip when there is room,
+    -- away from the window under the cursor, and only then to the left.
+    local above = tooltip(axe(), 900, 700)
+    Card.show(above, 0)
+    assert(above.drawn[1].y < 0 and 900 + above.drawn[1].x + above.drawn[1].w <= f.screenW)
+    local edge = tooltip(axe(), 900, 100)
+    Card.show(edge, 0)
+    assert(edge.drawn[1].x < 0)
+    -- Near the bottom it moves up to stay on screen.
+    local low = tooltip(axe(), 100, 790)
+    Card.show(low, 0)
+    assert(790 + low.drawn[1].y + low.drawn[1].h <= f.screenH)
+    local menu = tooltip(axe())
+    menu.contextMenu = {}
+    Card.show(menu, 0)
+    assert(#menu.drawn == 0)
+    f.preferences.itemCard = false
+    local off = tooltip(axe())
+    Card.show(off, 0)
+    assert(#off.drawn == 0)
+end)
+
+test("holding Shift draws the folded rows, and the card is made again only when something changes", function()
+    f.primary = axe()
+    local hovered = axe()
+    local tip = tooltip(hovered)
+    Card.show(tip, 0)
+    assert(shows(tip, "Shift: " .. Stats.card(hovered, f.chr, {}).folded .. " more"))
+    local first = Card.model(hovered, 0)
+    assert(Card.model(hovered, 0) == first)
+    f.keys[Keyboard.KEY_LSHIFT] = true
+    local all = Card.model(hovered, 0)
+    assert(all ~= first and all.folded == 0)
+    f.keys[Keyboard.KEY_LSHIFT] = nil
+    f.now = f.now + Card.CACHE_MS
+    assert(Card.model(hovered, 0) ~= all)
+end)
+
+test("a card taller than the screen goes on in a further column, every row on screen", function()
+    local rows = {}
+    for i = 1, 60 do rows[i] = { label = "Row " .. i, text = tostring(i) } end
+    local model = { title = "Long", summary = {}, notes = {}, groups = { { name = "First", rows = rows } }, folded = 0 }
+    local layout = Card.layout(model, 400)
+    assert(#layout.columns >= 2 and layout.height <= 400, layout.height)
+    assert(layout.width == layout.column * #layout.columns)
+    local count = 0
+    for _, column in ipairs(layout.columns) do for _, unit in ipairs(column) do if unit.row then count = count + 1 end end end
+    assert(count == 60)
+    -- A group's name never ends a column.
+    for _, column in ipairs(layout.columns) do assert(not column[#column].group) end
+    local tip = tooltip(nil, 100, 100)
+    Card.draw(tip, model, layout)
+    assert(shows(tip, "Row 60"))
+end)
+
+test("a value too wide for its column is written under its name, so labels keep their room", function()
+    local model = { title = "Gun", summary = {}, notes = {}, folded = 0, groups = { { name = "Shooting", rows = {
+        { label = "Range", text = "15 tiles" }, { label = "Fires", text = "9x19mm Round from a M9 Magazine and then some more words" } } } } }
+    local layout = Card.layout(model)
+    assert(layout.lines[model.groups[1].rows[2]] ~= nil and layout.value == 6 * #"15 tiles")
+end)
+
+test("an item with nothing more than its weight or what it burns for gets no card", function()
+    ISCampingMenu = { isValidFuel = function() return true end, getFuelDurationForItem = function() return 1.5 end }
+    local card = obj({ "InventoryItem" }, { getDisplayName = "ID Card", getActualWeight = 0.1 })
+    assert(Stats.card(card, f.chr, {}) == nil)
+    ISCampingMenu = nil
+end)
+
+print(passed .. " item card cases passed")

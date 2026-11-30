@@ -501,3 +501,22 @@ Played in an isolated 42.22.2 single-player world without NeatUI (only LootBox a
 | Berries (3): LootBox > Pick up when looting > Only these 3 | Picked up and marked; the marks came off once carried, as the loot list does |
 
 No LootBox errors in the game log after the fix. Not exercised live: multiplayer, controller.
+
+## Item card (November 30, 2026)
+
+`python3 tools/verify.py --game ...` passes every check in Lua 5.1 and Kahlua; the new `item-card` suite has 25 cases, each expected number worked out by hand from the game method it names: an axe against the bat in hand (hit power with skill, Strength and crit, crit chance, hits to fell a tree and break a door, wear, hits until broken, swing speed), the -1 start of `getWeaponLevel`, a heavy two-hander's swing, the sandbox's zombie toughness, reload straps by ammo kind, guns that cannot jam, tree hits only for the ChopTree tag and faster for an Axe Man, held items not compared, Shift unfolding, a gun's hit chance, crit, jam, sight range, reach and rounds, a gun naming its rounds through its magazine and every part it takes with the ones on marked and each of those naming the guns (hidden scripts left out, "Fits your" for the held gun), body-part protection with the layers kept and without what comes off (capped at 100, a pair showing its weaker side, a part only the old item covered showing the loss), a place that holds several, a bag against the bag on the back and its run speed as it fills (from its script text), held torches and tape not compared, food freshness at room temperature, in a powered fridge and frozen, skill books, fishing rods and bait, seeds shown only when the game would tell (through the card), a value too wide for its column written under its name, a torch's hours and beam, the card's placement right of the tooltip, above it at the screen's right edge, else to its left, and on screen, a card taller than the screen in columns, the cache, and no card for weight alone.
+
+Played in an isolated 42.22.2 single-player world, with a fixture giving 33 kinds of item and logging every card, first without NeatUI, then with NeatUI Framework and Inventory:
+
+| Case | Observed |
+| --- | --- |
+| Firefighter Axe with a Baseball Bat in hand | Card beside the tooltip: +343% damage, 30 fewer hits to break a door, +60% hits left; tree hits 5 (largest 16); the bat's outline on the damage bar |
+| Shift held on the axe | Targets per swing and Knockdown, folded before, shown |
+| M9 Pistol | Fires 9x19mm Round from a M9 Magazine; Takes Gun Light, Laser Sight, Tritium Pistol Sights |
+| M9 Magazine, 5.56 rounds, x4 Scope, Recoil Pad | Each names the guns it fits (the scope seven rifles) |
+| Bulletproof vest, padded jacket | Bite / scratch per covered part now and with it on; the jacket against the visor it takes off |
+| Books, apple, worm, torch, walkie-talkie, rod, bags | Too-hard note on Aiming III; stale in 5 days; bait used up on 95% of catches; light lasts 27.7 h, beam 120 degrees; battery 4.6 days; line, hook and bait; capacity and weight on you |
+| NeatUI | The same card beside NeatUI's tooltip |
+| After review fixes | ALICE pack run speed x0.94 and schoolbag x0.97, read from their scripts; sledgehammer swing x1.17 with the heavy bonus; no tree row on what cannot chop |
+
+A Claude review and a GPT review found 18 issues, fixed above. The link index took 24 to 75 ms once at game start; a card took about 3 ms and is made again at most every half second. No LootBox errors in the game logs. Not exercised live: multiplayer, controller, a screen too short for a card (covered by the suite).
