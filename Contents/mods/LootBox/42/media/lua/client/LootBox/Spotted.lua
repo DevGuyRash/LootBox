@@ -4,6 +4,8 @@
 -- of that list becomes the forage action: walk there, pick it up. Nothing can
 -- be put into the list, crafted from it or used from it.
 local Log = require "LootBox/Log"
+local Items = require "LootBox/Items"
+local ItemMenu = require "LootBox/ItemMenu"
 
 local Spotted = { RANGE = 20, TITLE = "Spotted", byPlayer = {} }
 Spotted.TIP = "What you spotted while searching and recognised. Taking it walks there and picks it up, all of one find at once."
@@ -28,6 +30,8 @@ local function pack(...) return { n = select("#", ...), ... } end
 -- items it gives. Where it is and whether it was recognised are noted here
 -- while its marker is around.
 local state, namesCopy, takeAll
+local originalOf = {} -- copy -> the record's own item it copies
+local retired = {} -- copies let go while a row chosen on them still waits
 local walking = {} -- forage action -> the walk that goes just before it
 
 local function note(icon)
@@ -127,12 +131,20 @@ function state(playerIndex)
     return s
 end
 
+-- What a find's items can differ in (forageSystem sets them when it makes
+-- them), mirrored so the menu and tooltip show this one.
+local MIRRORED = { { "getPoisonPower", "setPoisonPower" }, { "getPoisonDetectionLevel", "setPoisonDetectionLevel" },
+    { "getAge", "setAge" }, { "getCondition", "setCondition" }, { "getCurrentUses", "setCurrentUses" },
+    { "isRotten", "setRotten" }, { "isBurnt", "setBurnt" } }
 local function copy(original)
     local item = instanceItem(original:getFullType())
-    if item and instanceof(original, "Food") and instanceof(item, "Food") then
-        -- The same poison facts the game's own pick-up carries.
-        item:setPoisonPower(original:getPoisonPower())
-        item:setPoisonDetectionLevel(original:getPoisonDetectionLevel())
+    if not item then return nil end
+    for _, pair in ipairs(MIRRORED) do
+        local get, set = original[pair[1]], item[pair[2]]
+        if type(get) == "function" and type(set) == "function" then
+            local ok, value = pcall(get, original)
+            if ok and value ~= nil then pcall(set, item, value) end
+        end
     end
     return item
 end
@@ -145,7 +157,11 @@ function Spotted.sync(playerIndex, player)
     for _, find in ipairs(finds) do current[find.id] = find end
     for id, items in pairs(s.copies) do
         if not current[id] then
-            for _, item in ipairs(items) do s.container:Remove(item); findOf[item] = nil end
+            for _, item in ipairs(items) do
+                s.container:Remove(item)
+                retired[item] = true
+                findOf[item], originalOf[item] = nil, nil
+            end
             s.copies[id] = nil
             asked[id] = nil
         end
@@ -156,7 +172,7 @@ function Spotted.sync(playerIndex, player)
             for i = 0, list:size() - 1 do
                 local item = copy(list:get(i))
                 if item then
-                    findOf[item] = find.id
+                    findOf[item], originalOf[item] = find.id, list:get(i)
                     items[#items + 1] = item
                     s.container:AddItem(item)
                 end
@@ -199,17 +215,37 @@ local function queued(character, id)
     return asked[id] ~= nil and now() - asked[id] < ASK_MS and now() >= asked[id]
 end
 
+-- Where the player can stand to pick a find up: a free tile next to it with
+-- nothing between, as the game's forage action requires.
+local function standable(square, beside)
+    return beside ~= nil and beside:isFree(false) and not square:isBlockedTo(beside) and not beside:isBlockedTo(square)
+end
+
 -- The walk to a find, or false when already beside it with nothing queued
--- first (as the game's own walkAdj judges), or nil when it cannot be reached.
--- It goes into the queue with the forage action, just before it.
+-- first (as the game's own walkAdj judges, and with nothing between), or nil
+-- when there is nowhere beside it to stand. It goes into the queue with the
+-- forage action, just before it.
 local function walk(character, square)
     local queue = ISTimedActionQueue.getTimedActionQueue(character)
     local here = character:getCurrentSquare()
     if (not queue or #queue.queue == 0) and here then
         local dx, dy = math.abs(square:getX() + 0.5 - character:getX()), math.abs(square:getY() + 0.5 - character:getY())
-        if dx <= 1.6 and dy <= 1.6 and here:canReachTo(square) then return false end
+        if dx <= 1.6 and dy <= 1.6 and here:canReachTo(square) and not square:isBlockedTo(here) then return false end
     end
     local adjacent = AdjacentFreeTileFinder.Find(square, character)
+    if not standable(square, adjacent) then
+        adjacent = nil
+        local cell, best = getCell and getCell(), math.huge
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                local beside = cell and (dx ~= 0 or dy ~= 0) and cell:getGridSquare(square:getX() + dx, square:getY() + dy, square:getZ())
+                if beside and standable(square, beside) then
+                    local far = (beside:getX() + 0.5 - character:getX()) ^ 2 + (beside:getY() + 0.5 - character:getY()) ^ 2
+                    if far < best then adjacent, best = beside, far end
+                end
+            end
+        end
+    end
     return adjacent and ISWalkToTimedAction:new(character, adjacent) or nil
 end
 
@@ -238,7 +274,10 @@ function Spotted.take(character, item, destination)
     if not target or Spotted.owns(target) or not target:isInCharacterInventory(character) then target = character:getInventory() end
     if not square or not target:isItemAllowed(icon.itemObj) then return ignore(character) end
     local walkThere = walk(character, square)
-    if walkThere == nil then return ignore(character) end
+    if walkThere == nil then
+        if HaloTextHelper and HaloTextHelper.addBadText then HaloTextHelper.addBadText(character, "Cannot reach that find") end
+        return ignore(character)
+    end
     local data = {}
     for i = 0, icon.itemList:size() - 1 do
         local found = icon.itemList:get(i)
@@ -290,9 +329,164 @@ function takeAll(playerIndex, items)
     end
 end
 
--- The items of one or more finds get one menu: pick them up, or everything spotted.
-function Spotted.menu(playerIndex, items, x, y)
-    local context = ISContextMenu.get(playerIndex, x, y)
+-- Picking up for a menu row ------------------------------------------------
+
+-- A row chosen on copies waits here until its finds are picked up, then gets
+-- the real items. In single player the game hands over the very items the
+-- find's record holds, which each copy copies. In multiplayer the server makes
+-- them anew: new items of each copy's kind, carried or on the player's own
+-- tile, that no other waiting row has claimed.
+local pending, claimed, deferred = {}, {}, {}
+local SETTLE_MS, LIMIT_MS = 3000, 120000
+
+function Spotted.waiting() return #pending > 0 end
+
+function Spotted.realize(playerIndex, copies, done)
+    local character = getSpecificPlayer(playerIndex)
+    if not character then return done(nil) end
+    local ids, firsts, zones, originals, s = {}, {}, {}, {}, state(playerIndex)
+    for _, copy in ipairs(copies) do
+        local id = findOf[copy]
+        -- A copy whose find is gone stands for nothing that can still be picked up.
+        if not id then return done(nil) end
+        originals[copy] = originalOf[copy]
+        if not ids[id] then ids[id], zones[id] = true, s.zoneOf[id]; firsts[#firsts + 1] = copy end
+    end
+    if #firsts == 0 then return done(nil) end
+    local known = {}
+    local function remember(item) known[item:getID()] = true end
+    Items.eachCarried(character, remember)
+    Items.eachNearby(character, remember)
+    takeAll(playerIndex, firsts)
+    pending[#pending + 1] = { player = character, ids = ids, zones = zones, copies = copies, originals = originals,
+        known = known, done = done, since = now() }
+end
+
+-- Claims last until no row waits, so two rows never get the same item.
+local function finish(follow, real) follow.done(real) end
+
+-- The very item, now the player's: carried, or dropped on the ground where
+-- the game puts what is too heavy (at whichever find it was picked up).
+local function arrived(player, item)
+    local holder = item.getContainer and item:getContainer()
+    if holder and holder:isInCharacterInventory(player) then return true end
+    return item.getWorldItem ~= nil and item:getWorldItem() ~= nil
+end
+
+-- true once the follow-up is settled, given its items or given up.
+local function settle(follow)
+    if now() - follow.since >= LIMIT_MS or now() < follow.since then
+        Log.trace(nil, "SPOTTED", "follow-up", "too late", "copies", #follow.copies)
+        finish(follow, nil)
+        return true
+    end
+    local queue = ISTimedActionQueue.getTimedActionQueue(follow.player)
+    for _, action in ipairs(queue and queue.queue or {}) do
+        -- Still walking there or picking up (the walk is queued with its pick-up).
+        if action.Type == "ISForageAction" and follow.ids[action.iconID] then follow.idle = nil; return false end
+    end
+    -- A pick-up happened only where the game took the find off its records; a
+    -- cancelled one leaves it there, and nothing that arrives stands in for it.
+    for id in pairs(follow.ids) do
+        local zone = follow.zones[id] and type(forageData) == "table" and forageData[follow.zones[id]]
+        if zone and type(zone.forageIcons) == "table" and zone.forageIcons[id] then
+            Log.trace(nil, "SPOTTED", "follow-up", "not picked up", "copies", #follow.copies)
+            finish(follow, nil)
+            return true
+        end
+    end
+    local real, complete = {}, true
+    if not (isClient and isClient()) then
+        for _, copy in ipairs(follow.copies) do
+            local item = follow.originals[copy]
+            if item and arrived(follow.player, item) then real[copy] = item else complete = false end
+        end
+    else
+        local fresh = {}
+        local function consider(item)
+            if not follow.known[item:getID()] and not claimed[item] then
+                local kind = item:getFullType()
+                fresh[kind] = fresh[kind] or {}
+                table.insert(fresh[kind], item)
+            end
+        end
+        Items.eachCarried(follow.player, consider)
+        Items.eachNearby(follow.player, consider)
+        local used = {}
+        for _, copy in ipairs(follow.copies) do
+            local found
+            for _, item in ipairs(fresh[copy:getFullType()] or {}) do
+                if not used[item] then found = item; break end
+            end
+            if found then used[found], real[copy] = true, found else complete = false end
+        end
+        if complete then for item in pairs(used) do claimed[item] = true end end
+    end
+    if complete then finish(follow, real); return true end
+    follow.idle = follow.idle or now()
+    if now() - follow.idle >= SETTLE_MS then
+        Log.trace(nil, "SPOTTED", "follow-up", "no real items", "copies", #follow.copies)
+        finish(follow, nil)
+        return true
+    end
+    return false
+end
+
+function Spotted.settlePending()
+    local waiting = deferred
+    deferred = {}
+    for _, run in ipairs(waiting) do Log.guard("Spotted.deferred", run) end
+    for index = #pending, 1, -1 do
+        local ok, finished = pcall(settle, pending[index])
+        if not ok then Log.fault(nil, "Spotted.settle", finished) end
+        if not ok or finished then table.remove(pending, index) end
+    end
+    -- A copy stays a copy for as long as anything holds it.
+    if #pending == 0 then for item in pairs(claimed) do claimed[item] = nil end end
+end
+
+-- The items of one or more finds get the game's own menu for them, every row
+-- of it picking the finds up first, under two rows of their own: pick them up,
+-- or everything spotted.
+function Spotted.menu(playerIndex, items, x, y, build, original)
+    local ok, context = pcall(ItemMenu.borrow, {
+        build = build or function() return ISContextMenu.get(playerIndex, x, y) end,
+        selection = items,
+        -- The game's menu for the real items, where they are now.
+        rebuild = original and function(real)
+            local character = getSpecificPlayer(playerIndex)
+            local list, carried, seen = {}, true, {}
+            for _, copy in ipairs(items) do
+                local item = real[copy]
+                if item and not seen[item] then
+                    seen[item] = true
+                    list[#list + 1] = item
+                    local holder = item:getContainer()
+                    if not holder or not character or not holder:isInCharacterInventory(character) then carried = false end
+                end
+            end
+            if #list == 0 then return nil end
+            return original(playerIndex, carried, list, x, y)
+        end or nil,
+        -- A menu made again closes the one on screen, so that waits for none.
+        idle = function()
+            local open = getPlayerContextMenu and getPlayerContextMenu(playerIndex)
+            return not (open and open.isAnyVisible and open:isAnyVisible()) and not (ISMouseDrag and ISMouseDrag.dragging)
+        end,
+        later = function(run) deferred[#deferred + 1] = run end,
+        say = function(text)
+            local character = getSpecificPlayer(playerIndex)
+            if character and HaloTextHelper and HaloTextHelper.addBadText then HaloTextHelper.addBadText(character, text) end
+        end,
+        isStandIn = function(value) return findOf[value] ~= nil end,
+        forbidden = function(value) return Spotted.owns(value) end,
+        realize = function(copies, done) Spotted.realize(playerIndex, copies, done) end,
+    })
+    if not ok then
+        Log.fault(nil, "Spotted.menu", context)
+        context = ISContextMenu.get(playerIndex, x, y)
+    end
+    if not context then return nil end
     local finds, every = {}, {}
     for _, item in ipairs(items) do finds[findOf[item]] = true end
     local s = state(playerIndex)
@@ -308,12 +502,12 @@ function Spotted.menu(playerIndex, items, x, y)
     local count = 0
     for _ in pairs(finds) do count = count + 1 end
     local icon = getTexture("media/ui/Search_Icon_On.png")
-    local option = context:addOption(count == 1 and ("Pick up " .. name) or ("Pick up these " .. count .. " finds"), playerIndex, takeAll, items)
-    option.iconTexture = icon
     if others then
-        local all = context:addOption("Pick up everything spotted", playerIndex, takeAll, every)
+        local all = context:addOptionOnTop("Pick up everything spotted", playerIndex, takeAll, every)
         all.iconTexture = icon
     end
+    local option = context:addOptionOnTop(count == 1 and ("Pick up " .. name) or ("Pick up these " .. count .. " finds"), playerIndex, takeAll, items)
+    option.iconTexture = icon
     return context
 end
 
@@ -321,7 +515,12 @@ local function menu(original)
     return function(player, isInPlayerInventory, items, x, y, ...)
         if not isInPlayerInventory then
             local spotted = spottedItems(items)
-            if #spotted > 0 then return Spotted.menu(player, spotted, x, y) end
+            if #spotted > 0 then
+                local rest = pack(...)
+                return Spotted.menu(player, spotted, x, y, function()
+                    return original(player, isInPlayerInventory, items, x, y, unpack(rest, 1, rest.n))
+                end, original)
+            end
         end
         return original(player, isInPlayerInventory, items, x, y, ...)
     end
@@ -350,12 +549,13 @@ end
 
 -- Whether a game action names a copy in any of its fields (the item, a second
 -- item, a list of items), as the radio's battery and headphone boxes do.
+local function isCopy(value) return findOf[value] ~= nil or retired[value] == true end
 function namesCopy(action)
     if type(action) ~= "table" then return false end
     for _, value in pairs(action) do
-        if findOf[value] then return true end
+        if isCopy(value) then return true end
         if type(value) == "table" then
-            for _, inner in ipairs(value) do if findOf[inner] then return true end end
+            for _, inner in ipairs(value) do if isCopy(inner) then return true end end
         end
     end
     return false
@@ -387,6 +587,7 @@ local function moved(index, s)
 end
 
 function Spotted.tick()
+    Spotted.settlePending()
     -- A forage action is queued in the same call that makes it; one that was
     -- not by now never will be, so its walk is let go.
     for action in pairs(walking) do walking[action] = nil end

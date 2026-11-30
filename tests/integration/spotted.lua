@@ -22,6 +22,11 @@ local function item(fullType, food)
     nextId = nextId + 1
     local i = { id = nextId, fullType = fullType, food = food, poison = 0, detection = 0 }
     function i:getFullType() return self.fullType end
+    function i:getID() return self.id end
+    function i:getContainer() return self.container end
+    function i:getWorldItem() return self.world end
+    function i:getAge() return self.age or 0 end
+    function i:setAge(v) self.age = v end
     function i:getDisplayName() return (self.fullType:gsub("^Base%.", "")) end
     function i:getPoisonPower() return self.poison end
     function i:setPoisonPower(v) self.poison = v end
@@ -32,11 +37,19 @@ end
 function instanceItem(fullType) return item(fullType, fullType:find("Berry") ~= nil) end
 local function container(kind, carried)
     local c = { kind = kind, items = {}, carried = carried }
-    function c:AddItem(i) self.items[#self.items + 1] = i; return i end
+    function c:AddItem(i)
+        self.items[#self.items + 1] = i
+        i.container = self
+        if self.kind == "LootBoxSpotted" then i.inSpotted = true end
+        return i
+    end
     function c:Remove(i) for k, v in ipairs(self.items) do if v == i then table.remove(self.items, k) return end end end
+    function c:isInCharacterInventory() return self.carried == true end
     function c:getMaxWeight() return 50 end
+    function c:getItems() return list(self.items) end
     function c:isInCharacterInventory() return self.carried == true end
     function c:isItemAllowed() return true end
+    function c:isInCharacterInventory() return self.carried == true end
     function c:setExplored(on) self.explored = on end
     return c
 end
@@ -64,8 +77,27 @@ end }
 ISBaseTimedAction = {} -- the game's has no setOnComplete
 function isClient() return f.client == true end
 ISWalkToTimedAction = { new = function(_, character, square) return { Type = "ISWalkToTimedAction", character = character, square = square } end }
-AdjacentFreeTileFinder = { Find = function(square) return { next = square } end }
-function tile(x, y) return { x = x, y = y, getX = function() return x end, getY = function() return y end } end
+AdjacentFreeTileFinder = { Find = function(square)
+    local t = tile(square.x - 1, square.y)
+    t.next = square
+    return t
+end }
+-- A tile: free unless walled in; a wall stands between two tiles when f.walls names either side.
+function tile(x, y)
+    local t = { x = x, y = y, z = 0 }
+    function t:getX() return self.x end
+    function t:getY() return self.y end
+    function t:getZ() return self.z end
+    function t:isFree() return not (f.walls and f.walls[self.x .. "," .. self.y] == "solid") end
+    function t:getWorldObjects() return list({}) end
+    function t:isBlockedTo(other)
+        local w = f.walls or {}
+        return w[self.x .. "," .. self.y .. ">" .. other.x .. "," .. other.y] or w[other.x .. "," .. other.y .. ">" .. self.x .. "," .. self.y] or false
+    end
+    return t
+end
+function getCell() return { getGridSquare = function(_, x, y) return tile(x, y) end } end
+HaloTextHelper = { addBadText = function(_, text) f.said = text end }
 ISTimedActionQueue = {
     getTimedActionQueue = function() return f.queue end,
     add = function(action) if not action.ignoreAction then f.queue.queue[#f.queue.queue + 1] = action end return f.queue end,
@@ -79,22 +111,76 @@ ISTimedActionQueue = {
 ISInventoryTransferAction = { new = function(_, character, i, source, destination)
     return { Type = "ISInventoryTransferAction", item = i, source = source, destination = destination }
 end }
+-- A context menu as the game's: rows with a handler, a target and params,
+-- submenus, and rows added on top.
+local function contextMenu()
+    local menu = { options = {}, numOptions = 1, subs = {} }
+    function menu:addOption(name, target, onSelect, p1, p2, p3)
+        local o = { name = name, target = target, onSelect = onSelect, param1 = p1, param2 = p2, param3 = p3, id = self.numOptions }
+        self.options[#self.options + 1] = o
+        self.numOptions = self.numOptions + 1
+        return o
+    end
+    function menu:addOptionOnTop(name, target, onSelect, p1)
+        local o = self:addOption(name, target, onSelect, p1)
+        table.remove(self.options)
+        table.insert(self.options, 1, o)
+        return o
+    end
+    function menu:getSubMenu(id) return self.subs[id] end
+    function menu:calcHeight() end
+    function menu:calcWidth() return 0 end
+    function menu:setWidth() end
+    return menu
+end
+-- The game's own item menu, as far as these rows go: a row on the selected
+-- items (as the pane passes them), one on a single item in a list, a submenu,
+-- and another mod's row on the container the items lie in.
+local function gameMenu(player, isInPlayerInventory, items)
+    f.gameMenus = (f.gameMenus or 0) + 1
+    local menu = contextMenu()
+    local first = items[1]
+    if type(first) == "table" and first.items then first = first.items[1] end
+    menu:addOption("Eat", items, function(chosen, who)
+        f.ate = { chosen = chosen, who = who }
+        f.eats = f.eats or {}
+        f.eats[#f.eats + 1] = chosen[1]
+    end, player)
+    local more = menu:addOption("More")
+    local sub = contextMenu()
+    more.subOption = 7
+    menu.subs[7] = sub
+    sub:addOption("Inspect", nil, function(_, listed) f.inspected = listed end, list({ first }))
+    menu:addOption("Label this container", first.container or f.labelTarget, function() f.labelled = true end)
+    -- A row that keeps what it acts on to itself, as LootBox's own rows do.
+    menu:addOption("Keep this one", nil, function() f.kept = { item = first, carried = isInPlayerInventory } end)
+    menu:addOption("Header")
+    return menu
+end
 ISInventoryPaneContextMenu = {
-    createMenu = function() return "the game's menu" end,
+    createMenu = function(player, isInPlayerInventory, items)
+        if f.paused then return nil end
+        if f.buildFails and not isInPlayerInventory then error("a mod's menu code failed on the copy") end
+        if type(items[1]) == "table" and not items[1].items and not items[1].fullType then return "the game's menu" end
+        for _, entry in ipairs(items) do
+            local one = type(entry) == "table" and entry.items and entry.items[1] or entry
+            if one.inSpotted and not isInPlayerInventory then return gameMenu(player, isInPlayerInventory, items) end
+            if isInPlayerInventory and one.container == f.main and f.realMenus then f.rebuilt = (f.rebuilt or 0) + 1; return gameMenu(player, isInPlayerInventory, items) end
+        end
+        return "the game's menu"
+    end,
     getContainers = function() return list({ f.main, f.crate, f.spotted }) end,
 }
 ISRecipeTooltip = { getContainers = function(self) self.containerList = list({ f.main, f.spotted }) end }
 VehicleUtils = { getContainers = function() return { f.main, f.spotted, f.crate } end }
-ISContextMenu = { get = function()
-    local menu = { options = {} }
-    function menu:addOption(name, target, fn, a) local o = { name = name, target = target, fn = fn, a = a }; self.options[#self.options + 1] = o; return o end
-    return menu
-end }
+ISContextMenu = { get = function() return contextMenu() end }
 ISHotbar = { attachItem = function(self, item) self.attached = item end }
 local handlers = {}
 Events = setmetatable({}, { __index = function(t, name) local e = { Add = function(fn) handlers[name] = fn end }; rawset(t, name, e); return e end })
-package.loaded["LootBox/Log"] = { guard = function(_, run, ...) return run(...) end }
+package.loaded["LootBox/Log"] = { guard = function(_, run, ...) return run(...) end, trace = function() end, fault = function(_, site, err) if not f.quietFaults then error(tostring(site) .. ": " .. tostring(err)) end end }
 
+function getPlayerContextMenu() return { isAnyVisible = function() return f.menuOpen == true end } end
+ISMouseDrag = {}
 local Spotted = require "LootBox/Spotted"
 Spotted.install()
 handlers.OnGameStart()
@@ -137,7 +223,11 @@ local function fixture()
         function player:getX() return f.px or 100.5 end
         function player:getY() return 100.5 end
         function player:getZ() return 0 end
-        function player:getCurrentSquare() return { canReachTo = function() return true end } end
+        function player:getCurrentSquare()
+            local here = tile(math.floor(self:getX()), math.floor(self:getY()))
+            function here:canReachTo() return true end
+            return here
+        end
         function player:isDead() return false end
         function player:getVehicle() return nil end
         function player:getInventory() return f.main end
@@ -228,7 +318,7 @@ test("taking a copy walks there and runs the game's forage action for the whole 
     assert(first.Type == "ISForageAction" and first.iconID == "nails" and first.target == f.main and first.itemType == "Base.Nails")
     assert(#first.data == 3 and first.data[1].type == "Base.Nails")
     ISTimedActionQueue.add(first)
-    assert(#f.queue.queue == 2 and f.queue.queue[1].Type == "ISWalkToTimedAction" and f.queue.queue[1].square.next.x == 104
+    assert(#f.queue.queue == 2 and f.queue.queue[1].Type == "ISWalkToTimedAction" and f.queue.queue[1].square.x == 103
         and f.queue.queue[2] == first, "Walks there first")
     local second = ISInventoryTransferAction:new(f.player, list.items[2], list, f.main)
     assert(second.ignoreAction == true, "The rest of the find comes with the first")
@@ -258,7 +348,7 @@ test("after something queued first, it walks to the find whatever the distance n
     ISTimedActionQueue.add(ISInventoryTransferAction:new(f.player, list.items[2], list, f.main))
     local q = f.queue.queue
     -- The first find is a tile away with nothing queued, so no walk, as the game's walkAdj judges.
-    assert(#q == 3 and q[1].Type == "ISForageAction" and q[2].Type == "ISWalkToTimedAction" and q[2].square.next.x == 115
+    assert(#q == 3 and q[1].Type == "ISForageAction" and q[2].Type == "ISWalkToTimedAction" and q[2].square.x == 114
         and q[3].Type == "ISForageAction" and q[3].iconID == "b")
 end)
 
@@ -272,6 +362,28 @@ test("a forage action inserted after the current action keeps its walk just befo
     ISTimedActionQueue.addAfter(current, action)
     local q = f.queue.queue
     assert(#q == 4 and q[1] == current and q[2].Type == "ISWalkToTimedAction" and q[3] == action and q[4] == later)
+end)
+
+test("a find behind a wall is reached from a free side, or the player is told it cannot be", function()
+    spot(find("stone", 101, 100, 0, "Base.Stone", 1))
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    -- The player stands one tile away, but a wall runs between.
+    f.walls = { ["101,100>100,100"] = true }
+    local action = ISInventoryTransferAction:new(f.player, copy, f.buttons[1].inventory, f.main)
+    ISTimedActionQueue.add(action)
+    local q = f.queue.queue
+    assert(q[1].Type == "ISWalkToTimedAction" and not (q[1].square.x == 100 and q[1].square.y == 100), "Walks round to an open side")
+    assert(not q[1].square:isBlockedTo(tile(101, 100)))
+    f.queue.queue = {}
+    f.now = f.now + 5000
+    -- Walled in on every side.
+    f.walls = {}
+    for dx = -1, 1 do for dy = -1, 1 do
+        if dx ~= 0 or dy ~= 0 then f.walls[(101 + dx) .. "," .. (100 + dy) .. ">101,100"] = true end
+    end end
+    local refused = ISInventoryTransferAction:new(f.player, copy, f.buttons[1].inventory, f.main)
+    assert(refused.ignoreAction == true and f.said == "Cannot reach that find")
 end)
 
 test("a find whose marker search mode wiped gets it back to be picked up", function()
@@ -293,7 +405,7 @@ test("nothing can be put into the list, and other transfers are the game's", fun
     assert(plain.Type == "ISInventoryTransferAction" and plain.destination == f.crate)
 end)
 
-test("a copy's menu only picks up, and other menus are the game's", function()
+test("a copy's menu is the game's own under two rows of its own, without rows on the list itself", function()
     spot(find("nails", 103, 100, 0, "Base.Nails", 3))
     spot(find("stone", 105, 100, 0, "Base.Stone", 1))
     refresh()
@@ -302,13 +414,249 @@ test("a copy's menu only picks up, and other menus are the game's", function()
     for _, i in ipairs(list.items) do if i.fullType == "Base.Nails" then nails[#nails + 1] = i end end
     -- The game passes a stack as a table whose first item repeats.
     local menu = ISInventoryPaneContextMenu.createMenu(0, false, { { items = { nails[1], nails[1], nails[2], nails[3] } } }, 10, 10)
-    assert(#menu.options == 2 and menu.options[1].name == "Pick up Nails" and menu.options[2].name == "Pick up everything spotted")
-    menu.options[2].fn(menu.options[2].target, menu.options[2].a)
+    local names = {}
+    for _, o in ipairs(menu.options) do names[#names + 1] = o.name end
+    assert(table.concat(names, ",") == "Pick up Nails,Pick up everything spotted,Eat,More,Keep this one,Header", table.concat(names, ","))
+    assert(menu.subs[7].options[1].name == "Inspect", "Submenus are kept")
+    menu.options[2].onSelect(menu.options[2].target, menu.options[2].param1)
     local forage = 0
     for _, a in ipairs(f.queue.queue) do if a.Type == "ISForageAction" then forage = forage + 1 end end
     assert(forage == 2, "One forage action for each find")
     assert(ISInventoryPaneContextMenu.createMenu(0, false, { item("Base.Hammer") }, 10, 10) == "the game's menu")
     assert(ISInventoryPaneContextMenu.createMenu(0, true, { nails[1] }, 10, 10) == "the game's menu")
+    f.paused = true
+    assert(ISInventoryPaneContextMenu.createMenu(0, false, { nails[1] }, 10, 10) == nil, "No menu while paused, as the game")
+end)
+
+-- The pick-up lands: the forage actions leave the queue and the game's items
+-- are carried (the record's own items, as in single player).
+local function land(record)
+    local q = f.queue.queue
+    for i = #q, 1, -1 do if q[i].iconID == record.id or q[i].Type == "ISWalkToTimedAction" then table.remove(q, i) end end
+    for i = 0, record.itemList:size() - 1 do f.main:AddItem(record.itemList:get(i)) end
+    f.zone.forageIcons[record.id] = nil
+end
+function f_items(c) return c.items end
+
+test("choosing a game row picks the find up first, then does it with the real items", function()
+    local berries = find("berries", 103, 100, 0, "Base.BerryGeneric1", 3)
+    spot(berries)
+    refresh()
+    local copies = f.buttons[1].inventory.items
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { { items = { copies[1], copies[1], copies[2] } } }, 10, 10)
+    local eat
+    for _, o in ipairs(menu.options) do if o.name == "Eat" then eat = o end end
+    eat.onSelect(eat.target, eat.param1)
+    assert(f.ate == nil, "Nothing is eaten before the berries are picked up")
+    assert(#f.queue.queue == 2 and f.queue.queue[2].Type == "ISForageAction", "Walk there, pick up")
+    Spotted.tick()
+    assert(f.ate == nil, "Still picking up")
+    land(berries)
+    Spotted.tick()
+    assert(f.ate and f.ate.who == 0)
+    local chosen = f.ate.chosen[1].items
+    assert(chosen[1] == berries.itemList:get(0) and chosen[2] == berries.itemList:get(0) and chosen[3] == berries.itemList:get(1),
+        "Each copy becomes a real berry, the repeated first one too")
+    for _, c in ipairs(copies) do for _, real in ipairs(chosen) do assert(real ~= c) end end
+    local inspect = menu.subs[7].options[1]
+    inspect.onSelect(inspect.target, inspect.param1)
+    assert(f.inspected == nil)
+end)
+
+test("a submenu row with a list gets the real item in a new list", function()
+    local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
+    spot(stone)
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    local inspect = menu.subs[7].options[1]
+    local given = inspect.param1
+    inspect.onSelect(inspect.target, inspect.param1)
+    land(stone)
+    Spotted.tick()
+    assert(f.inspected and f.inspected ~= given and f.inspected:get(0) == stone.itemList:get(0) and given:get(0) == copy)
+end)
+
+test("a row that keeps its item to itself is chosen again on the real item once picked up", function()
+    f.realMenus = true
+    local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
+    spot(stone)
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    local keep
+    for _, o in ipairs(menu.options) do if o.name == "Keep this one" then keep = o end end
+    keep.onSelect(keep.target, keep.param1)
+    assert(f.kept == nil, "Not the copy")
+    land(stone)
+    Spotted.tick()
+    assert(f.rebuilt == 1, "The game's menu for the real stone")
+    assert(f.kept and f.kept.item == stone.itemList:get(0) and f.kept.carried == true)
+end)
+
+test("in single player the row gets the find's own items, not another of its kind that arrived first", function()
+    local fresh = find("fresh", 103, 100, 0, "Base.BerryGeneric1", 1)
+    local rotten = find("rotten", 106, 100, 0, "Base.BerryGeneric1", 1)
+    rotten.itemList:get(0).age = 30
+    spot(fresh); spot(rotten)
+    refresh()
+    local copies = f.buttons[1].inventory.items
+    local freshCopy, rottenCopy
+    for _, c in ipairs(copies) do if c.age == 30 then rottenCopy = c else freshCopy = c end end
+    assert(rottenCopy and freshCopy, "Copies show their own find's age")
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { freshCopy }, 10, 10)
+    local eat
+    for _, o in ipairs(menu.options) do if o.name == "Eat" then eat = o end end
+    eat.onSelect(eat.target, eat.param1)
+    -- The other find's berry lands first, then this one.
+    f.main:AddItem(rotten.itemList:get(0)); f.zone.forageIcons.rotten = nil
+    Spotted.tick()
+    land(fresh)
+    Spotted.tick()
+    assert(f.ate and f.ate.chosen[1] == fresh.itemList:get(0), "The fresh one")
+end)
+
+test("in multiplayer two waiting rows never get the same new item", function()
+    f.client = true
+    local a = find("a", 103, 100, 0, "Base.Stone", 1)
+    local b = find("b", 104, 100, 0, "Base.Stone", 1)
+    spot(a); spot(b)
+    Spotted.finds(f.player)
+    refresh()
+    for _, c in ipairs(f.buttons[1].inventory.items) do
+        local menu = ISInventoryPaneContextMenu.createMenu(0, false, { c }, 10, 10)
+        for _, o in ipairs(menu.options) do if o.name == "Eat" then o.onSelect(o.target, o.param1) end end
+    end
+    -- The server makes two new stones, and both finds leave the records.
+    f.queue.queue = {}
+    f.zone.forageIcons.a, f.zone.forageIcons.b = nil, nil
+    f.main:AddItem(instanceItem("Base.Stone")); f.main:AddItem(instanceItem("Base.Stone"))
+    Spotted.tick()
+    assert(f.eats and #f.eats == 2 and f.eats[1] ~= f.eats[2], "One new stone each")
+end)
+
+test("a menu the game cannot build on copies still offers the pick-up rows", function()
+    spot(find("stone", 103, 100, 0, "Base.Stone", 1))
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    f.buildFails, f.quietFaults = true, true
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    assert(menu and menu.options[1].name == "Pick up Stone")
+end)
+
+test("a row chosen again on the real item waits while another menu is open", function()
+    f.realMenus = true
+    local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
+    spot(stone)
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    local keep
+    for _, o in ipairs(menu.options) do if o.name == "Keep this one" then keep = o end end
+    keep.onSelect(keep.target, keep.param1)
+    land(stone)
+    f.menuOpen = true
+    Spotted.tick()
+    Spotted.tick()
+    assert(f.kept == nil and (f.rebuilt or 0) == 0, "Nothing closes the open menu")
+    f.menuOpen = false
+    Spotted.tick()
+    assert(f.kept and f.kept.item == stone.itemList:get(0))
+end)
+
+test("a row that cannot be chosen again within half a minute is given up, and said so", function()
+    f.realMenus = true
+    local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
+    spot(stone)
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    local keep
+    for _, o in ipairs(menu.options) do if o.name == "Keep this one" then keep = o end end
+    keep.onSelect(keep.target, keep.param1)
+    land(stone)
+    f.menuOpen = true
+    Spotted.tick()
+    f.now = f.now + 31000
+    Spotted.tick()
+    f.menuOpen = false
+    Spotted.tick()
+    assert(f.kept == nil and f.said == "Keep this one: not done, another menu stayed open")
+end)
+
+test("a pick-up that does not happen does nothing more", function()
+    local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
+    spot(stone)
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    local eat
+    for _, o in ipairs(menu.options) do if o.name == "Eat" then eat = o end end
+    eat.onSelect(eat.target, eat.param1)
+    f.queue.queue = {} -- the player walked off and cancelled it
+    Spotted.tick()
+    f.now = f.now + 4000
+    Spotted.tick()
+    assert(f.ate == nil)
+    f.main:AddItem(stone.itemList:get(0)) -- a stone picked up later, some other way
+    Spotted.tick()
+    assert(f.ate == nil, "Given up, not done later")
+end)
+
+test("a cancelled pick-up is never stood in for by another item of its kind", function()
+    local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
+    spot(stone)
+    refresh()
+    local copy = f.buttons[1].inventory.items[1]
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { copy }, 10, 10)
+    local eat
+    for _, o in ipairs(menu.options) do if o.name == "Eat" then eat = o end end
+    eat.onSelect(eat.target, eat.param1)
+    f.queue.queue = {} -- cancelled; the find is still there
+    f.main:AddItem(instanceItem("Base.Stone")) -- another stone arrives at the same moment
+    Spotted.tick()
+    assert(f.ate == nil)
+    assert(f.said == "Eat: not done, the find was not picked up", "The player is told")
+end)
+
+test("in single player a find dropped for being too heavy still counts, wherever it was dropped", function()
+    local a = find("a", 103, 100, 0, "Base.Stone", 1)
+    local b = find("b", 110, 100, 0, "Base.Stone", 1)
+    spot(a); spot(b)
+    refresh()
+    local copies = f.buttons[1].inventory.items
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { { items = { copies[1], copies[1], copies[2] } } }, 10, 10)
+    for _, o in ipairs(menu.options) do if o.name == "Eat" then o.onSelect(o.target, o.param1) end end
+    -- The first stone was dropped at the first find; the player walked on to the second.
+    f.queue.queue = {}
+    a.itemList:get(0).world = {}
+    f.zone.forageIcons.a = nil
+    land(b)
+    Spotted.tick()
+    local chosen = f.ate and f.ate.chosen[1].items
+    assert(chosen and chosen[1] == a.itemList:get(0) and chosen[3] == b.itemList:get(0))
+end)
+
+test("a refresh between two pick-ups still hands the row only real items", function()
+    local a = find("a", 103, 100, 0, "Base.Stone", 1)
+    local b = find("b", 106, 100, 0, "Base.Stone", 1)
+    spot(a); spot(b)
+    refresh()
+    local copies = f.buttons[1].inventory.items
+    local menu = ISInventoryPaneContextMenu.createMenu(0, false, { { items = { copies[1], copies[1], copies[2] } } }, 10, 10)
+    local eat
+    for _, o in ipairs(menu.options) do if o.name == "Eat" then eat = o end end
+    eat.onSelect(eat.target, eat.param1)
+    -- The first lands and the window redraws, letting go of its copy, before the second.
+    local q = f.queue.queue
+    for i = #q, 1, -1 do if q[i].iconID == "a" or (q[i].Type == "ISWalkToTimedAction" and i == 1) then table.remove(q, i) end end
+    f.main:AddItem(a.itemList:get(0)); f.zone.forageIcons.a = nil
+    Spotted.tick()
+    refresh()
+    land(b)
+    Spotted.tick()
+    local chosen = f.ate and f.ate.chosen[1].items
+    assert(chosen and chosen[1] == a.itemList:get(0) and chosen[3] == b.itemList:get(0), "Both real")
 end)
 
 test("crafting, building and vehicle lists never see the list", function()
