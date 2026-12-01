@@ -36,8 +36,8 @@ function Pour.reserved(world,item,policy)
     return protected==true and reason~="Favorite" and reason~="Keep"
 end
 
-local function adjacentFloor(player, object)
-    local square, here=call(object,"getSquare"),call(player,"getSquare")
+local function adjacentFloor(player, object, square)
+    local here=call(player,"getSquare")
     if call(object,"isExistInTheWorld")~=true or not square or not here then return false end
     if square==here then return true end
     local x,y,z=call(square,"getX"),call(square,"getY"),call(square,"getZ")
@@ -46,31 +46,34 @@ local function adjacentFloor(player, object)
         and math.abs(x-px)<=1 and math.abs(y-py)<=1 and call(here,"isBlockedTo",square)==false
 end
 
-local function entryFor(player, item, container, scope, path)
-    local id,fullType = call(item, "getID"), call(item,"getFullType")
-    local object,groundSquare = item,nil
-    if not finite(id) or call(item, "isSealed") ~= false then return nil end
-    local fluid=call(item,"getFluidContainer")
-    if call(container, "getType") == "floor" then
+local function entryFor(player, item, container, id, floor)
+    if not finite(id) then return nil end
+    local object,groundSquare,fluid = item,nil,nil
+    if floor then
         -- True world components transfer in place. Ordinary item-owned
         -- fluid is only eligible through an exact native ground loan.
-        local floorObject=call(item,"getWorldItem")
-        local component=call(floorObject,"getFluidContainer")
-        if call(floorObject,"getItem")~=item or not adjacentFloor(player,floorObject) then return nil end
-        if component and call(component,"getOwner")==floorObject then
-            if call(component,"isMultiTileMoveable")~=false then return nil end
-            object,fluid,groundSquare=floorObject,component,call(floorObject,"getSquare")
-        else return nil end
+        object=call(item,"getWorldItem")
+        fluid=call(object,"getFluidContainer")
+        if not fluid or call(object,"getItem")~=item or call(fluid,"isMultiTileMoveable")~=false then return nil end
+        groundSquare=call(object,"getSquare")
+        if not adjacentFloor(player,object,groundSquare) then return nil end
+    else
+        fluid=call(item,"getFluidContainer")
+        if not fluid or call(fluid,"isMultiTileMoveable")==true then return nil end
     end
-    if not fluid or call(fluid,"isMultiTileMoveable")==true or call(fluid, "getOwner") ~= object
+    if call(item,"isSealed")~=false or call(fluid, "getOwner") ~= object
         or call(fluid, "canPlayerEmpty") ~= true then return nil end
     local capacity, amount, free = call(fluid, "getCapacity"), call(fluid, "getAmount"), call(fluid, "getFreeCapacity")
     if not finite(capacity) or capacity <= 0 or not finite(amount) or amount < 0 or not finite(free) or free < 0 then return nil end
+    return {id=id, item=item, object=object, container=container, fluid=fluid, groundSquare=groundSquare,
+        capacity=capacity, amount=amount, free=free}
+end
+
+local function located(entry,fullType,scope,path)
     local where=path or (scope=="main" and "Main inventory" or scope=="equipped" and "Equipped" or scope=="carried" and "Carried" or "Displayed loot")
-    local label=itemName(item) .. " | " .. where
-    return {id=id, fullType=fullType, item=item, object=object, container=container, scope=scope, fluid=fluid,
-        groundSquare=groundSquare,
-        capacity=capacity, amount=amount, free=free, label=label, place=where}
+    entry.fullType,entry.scope,entry.place=fullType,scope,where
+    entry.label=itemName(entry.item) .. " | " .. where
+    return entry
 end
 
 local function round(n) return Vessels.amount(n, n) or 0 end
@@ -108,6 +111,7 @@ local function scan(player, world, loot, allowLoot)
         local container, scope = current.container, current.scope
         if not containers[container] and call(container,"isLockedToCharacter",player) == false then
             containers[container] = true
+            local floor=call(container,"getType")=="floor"
             local items = call(container, "getItems")
             local rows=count(items)
             if not rows or rows>MAX_ITEMS-countSeen then truncated=true end
@@ -122,14 +126,13 @@ local function scan(player, world, loot, allowLoot)
                         ids[id]=true
                     end
                     local bag = scope~="loot" and call(item,"getInventory") or nil
-                    local vessel = Pour.hasFluid(item)
+                    local entry=entryFor(player,item,container,id,floor)
                     -- Ordinary cargo is neither, and most of an inventory is cargo.
-                    local gear = (vessel or bag) and container == main and Items.equipped(player,item)
-                    local entry = vessel and entryFor(player,item,container,scope or (gear and "equipped" or "main"),current.path)
-                    if entry and (scope~="loot" or (world and (call(container,"getType")=="floor"
+                    local gear = (entry or bag) and container == main and Items.equipped(player,item)
+                    if entry and (scope~="loot" or (world and (floor
                         or (call(item,"isFavorite")~=true and call(world,"protected",item)~=true))
                         and call(world,"consumptionSource",item,container)==true)) then
-                        result[#result+1]=entry
+                        result[#result+1]=located(entry,call(item,"getFullType"),scope or (gear and "equipped" or "main"),current.path)
                     end
                     if bag and not containers[bag] and call(bag,"getContainingItem") == item then
                         if #todo<MAX_CONTAINERS and current.depth<MAX_DEPTH then
@@ -329,17 +332,17 @@ function Pour.current(player, world, entry)
     local item,holder,place=Items.find(player,entry.id,{entry.container})
     if not item or item:getFullType()~=entry.fullType then return nil,"The vessel moved or is gone" end
     holder=holder or place=="ground" and entry.container or nil
+    local scope
     if place=="carried" then
         local main=player:getInventory()
-        local scope=holder==main and (Items.equipped(player,item) and "equipped" or "main") or "carried"
-        local live=entryFor(player,item,holder,scope)
-        if live then return live end
-        return nil,"The vessel cannot be used now"
+        scope=holder==main and (Items.equipped(player,item) and "equipped" or "main") or "carried"
+    else
+        local ok,why=world:consumptionSource(item,holder)
+        if ok~=true then return nil,why or "The vessel is out of reach" end
+        scope="loot"
     end
-    local ok,why=world:consumptionSource(item,holder)
-    if ok~=true then return nil,why or "The vessel is out of reach" end
-    local live=entryFor(player,item,holder,"loot")
-    if live then return live end
+    local live=entryFor(player,item,holder,call(item,"getID"),call(holder,"getType")=="floor")
+    if live then return located(live,entry.fullType,scope) end
     return nil,"The vessel cannot be used now"
 end
 
