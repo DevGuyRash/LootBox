@@ -32,7 +32,7 @@ local function pack(...) return { n = select("#", ...), ... } end
 local state, namesCopy, takeAll
 local originalOf = {} -- copy -> the record's own item it copies
 local retired = {} -- copies let go while a row chosen on them still waits
-local walking = {} -- forage action -> the walk that goes just before it
+local walking -- forage action -> the walk that goes just before it
 
 local function note(icon)
     if not icon or icon.iconClass ~= "forageIcon" or not icon.iconID or type(icon.player) ~= "number" then return end
@@ -382,7 +382,10 @@ function Spotted.forage(character, item, destination)
     asked[id] = now()
     local action = transferLike(ISForageAction:new(character, id, data, target, icon.itemType))
     action.lootBoxSpotted = true
-    if walkThere then walking[action] = walkThere end
+    if walkThere then
+        walking = walking or {}
+        walking[action] = walkThere
+    end
     return action
 end
 
@@ -524,9 +527,12 @@ local function settle(follow)
 end
 
 function Spotted.settlePending()
-    local waiting = deferred
-    deferred = {}
-    for _, run in ipairs(waiting) do Log.guard("Spotted.deferred", run) end
+    if #deferred > 0 then
+        local waiting = deferred
+        deferred = {}
+        for _, run in ipairs(waiting) do Log.guard("Spotted.deferred", run) end
+    end
+    if #pending == 0 then return end
     for index = #pending, 1, -1 do
         local ok, finished = pcall(settle, pending[index])
         if not ok then Log.fault(nil, "Spotted.settle", finished) end
@@ -720,7 +726,7 @@ function Spotted.tick()
     Spotted.settlePending()
     -- A forage action is queued in the same call that makes it; one that was
     -- not by now never will be, so its walk is let go.
-    for action in pairs(walking) do walking[action] = nil end
+    walking = nil
     if now() >= nextLook then
         nextLook = now() + 500
         for index, s in pairs(Spotted.byPlayer) do if moved(index, s) then dirty = true end end
@@ -813,7 +819,7 @@ function Spotted.hook()
     ISTimedActionQueue.add = function(action, ...)
         if namesCopy(action) then hold(action); return nil end
         if waits(action) then return nil end
-        local walkThere = type(action) == "table" and walking[action]
+        local walkThere = walking and type(action) == "table" and walking[action]
         if walkThere then walking[action] = nil; add(walkThere) end
         return add(action, ...)
     end
@@ -827,7 +833,7 @@ function Spotted.hook()
                     if kept == previous then return ISTimedActionQueue.add(action, ...) end
                 end
             end
-            local walkThere = type(action) == "table" and walking[action]
+            local walkThere = walking and type(action) == "table" and walking[action]
             if walkThere then
                 walking[action] = nil
                 if not addAfter(previous, walkThere) then return nil end
