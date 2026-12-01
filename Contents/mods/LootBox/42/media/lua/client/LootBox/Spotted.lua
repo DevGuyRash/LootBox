@@ -81,8 +81,8 @@ local function recognised(player, s, id, record)
 end
 
 -- What the player spotted and recognised and is still there, on this floor
--- and within range, nearest first.
-function Spotted.finds(player)
+-- and within range.
+local function collectFinds(player)
     local m = manager(player)
     if not m or type(m.seenIcons) ~= "table" or type(m.forageIcons) ~= "table" then return {} end
     if player:isDead() or player:getVehicle() then return {} end
@@ -118,11 +118,18 @@ function Spotted.finds(player)
             end
         end
     end
-    table.sort(result, function(a, b)
-        if a.away ~= b.away then return a.away < b.away end
-        return tostring(a.id) < tostring(b.id)
-    end)
     return result
+end
+
+local function nearer(a, b)
+    if a.away ~= b.away then return a.away < b.away end
+    return tostring(a.id) < tostring(b.id)
+end
+
+function Spotted.finds(player)
+    local finds = collectFinds(player)
+    if #finds > 1 then table.sort(finds, nearer) end
+    return finds
 end
 
 -- Each player has a list of their own, as each has a search manager.
@@ -710,22 +717,28 @@ local dirty = false
 local function changed() dirty = true end
 local nextNote, nextLook = 0, 0
 
+local function sameFinds(finds, copies)
+    for _, find in ipairs(finds) do if not copies[find.id] then return false end end
+    local count = 0
+    for _ in pairs(copies) do count = count + 1 end
+    return #finds == count
+end
+
 -- Whether the finds in range are no longer the ones the list shows. Not every
 -- inventory window redraws the loot list as the player walks, so the list
 -- looks for itself.
 local function moved(index, s)
     local player = getSpecificPlayer(index)
     if not player then return false end
-    local shown, count = {}, 0
-    for id in pairs(s.copies) do shown[id] = true; count = count + 1 end
-    local finds, ids = Spotted.finds(player), {}
+    local finds = collectFinds(player)
+    if sameFinds(finds, s.copies) then return false end
+    if #finds > 1 then table.sort(finds, nearer) end
+    local ids = {}
     for _, find in ipairs(finds) do ids[#ids + 1] = tostring(find.id) end
     local wanted = table.concat(ids, ",")
-    local differs = #finds ~= count
-    for _, find in ipairs(finds) do if not shown[find.id] then differs = true end end
     -- Asked once for a given set: a window that does not rebuild its list is
     -- not asked again every half second.
-    if not differs or s.asked == wanted then return false end
+    if s.asked == wanted then return false end
     s.asked = wanted
     return true
 end

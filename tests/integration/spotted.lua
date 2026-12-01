@@ -1018,6 +1018,21 @@ test("walking out of range redraws the list even when the window itself does not
     assert(#f.buttons == 0)
 end)
 
+test("walking between two finds replaces the list even when its size stays the same", function()
+    spot(find("west", 83, 100, 0, "Base.Stone", 1))
+    spot(find("east", 123, 100, 0, "Base.Twigs", 1))
+    refresh()
+    assert(types(f.buttons[1].inventory) == "Base.Stone")
+    f.px, f.now = 106.5, f.now + 1000
+    Spotted.tick()
+    assert(f.loot.refreshes == 1)
+    f.now = f.now + 1000
+    Spotted.tick()
+    assert(f.loot.refreshes == 1)
+    refresh()
+    assert(types(f.buttons[1].inventory) == "Base.Twigs")
+end)
+
 test("spotting or losing a find redraws the loot window once on the next tick", function()
     local record = find("stone", 103, 100, 0, "Base.Stone", 1)
     marker(record, true)
