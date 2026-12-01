@@ -42,14 +42,18 @@ end
 
 local function rectsOf(def)
     local result, list = {}, def:getRects()
+    local minX, minY, maxX, maxY
     for index = 0, list:size() - 1 do
         local rect = list:get(index)
         local x, y, w, h = rect:getX(), rect:getY(), rect:getW(), rect:getH()
         if integer(x) and integer(y) and integer(w) and integer(h) and w > 0 and h > 0 then
-            result[#result + 1] = {x = x, y = y, x2 = x + w, y2 = y + h}
+            local x2, y2 = x + w, y + h
+            result[#result + 1] = {x = x, y = y, x2 = x2, y2 = y2}
+            minX, minY = math.min(minX or x, x), math.min(minY or y, y)
+            maxX, maxY = math.max(maxX or x2, x2), math.max(maxY or y2, y2)
         end
     end
-    return result
+    return result, minX, minY, maxX, maxY
 end
 
 -- The building records that share this one's ground or stand on it, as a basement does.
@@ -76,31 +80,23 @@ local function stacked(grid, first)
     return order, expanded
 end
 
-local function bounds(room)
-    local x, y, x2, y2
-    for _, rect in ipairs(room.rects) do
-        x, y = math.min(x or rect.x, rect.x), math.min(y or rect.y, rect.y)
-        x2, y2 = math.max(x2 or rect.x2, rect.x2), math.max(y2 or rect.y2, rect.y2)
-    end
-    return x, y, x2, y2
-end
-
 -- Also returns the records all of whose rooms were read.
 local function collect(defs)
     local rooms, full = {}, {}
     for _, def in ipairs(defs) do
         pause()
         local list = def:getRooms()
-        full[def] = #rooms + list:size() <= MAX_ROOMS
-        for index = 0, list:size() - 1 do
+        local count = list:size()
+        full[def] = #rooms + count <= MAX_ROOMS
+        for index = 0, count - 1 do
+            if #rooms >= MAX_ROOMS then break end
             local native = list:get(index)
             local z = native and native:getZ()
-            if integer(z) and #rooms < MAX_ROOMS then
+            if integer(z) then
                 local name = native:getName()
+                local rects, x, y, x2, y2 = rectsOf(native)
                 rooms[#rooms + 1] = {def = native, building = def, z = z, name = type(name) == "string" and name or "",
-                    rects = rectsOf(native), area = native:getArea() or 0, index = #rooms + 1}
-                local room = rooms[#rooms]
-                room.x, room.y, room.x2, room.y2 = bounds(room)
+                    rects = rects, x = x, y = y, x2 = x2, y2 = y2, area = native:getArea() or 0, index = #rooms + 1}
             end
         end
     end
@@ -126,23 +122,35 @@ local function overlaps(p, q) return p.x < q.x2 and q.x < p.x2 and p.y < q.y2 an
 -- a door when an opening would not matter.
 local function between(cell, a, b, wantOpen, measureOnly)
     local length, walked, open, unknown, z = 0, false, false, false, a.z
-    local function look(x1, y1, x2, y2)
+    local function edge(x1, y1, x2, y2, dx, dy, span)
+        if span <= 0 then return end
+        length = length + span
         if measureOnly or open or walked and not wantOpen then return end
-        local from, to = cell:getGridSquare(x1, y1, z), cell:getGridSquare(x2, y2, z)
-        if not from or not to then unknown = unknown or unseen(cell, x1, y1) or unseen(cell, x2, y2)
-        elseif from:isDoorTo(to) then walked = true
-        elseif not (from:isWallTo(to) or from:isWindowTo(to)) then walked, open = true, true end
+        for _ = 1, span do
+            local from, to = cell:getGridSquare(x1, y1, z), cell:getGridSquare(x2, y2, z)
+            if not from or not to then unknown = unknown or z == 0 or unseen(cell, x1, y1) or unseen(cell, x2, y2)
+            elseif from:isDoorTo(to) then
+                walked = true
+                if not wantOpen then return end
+            elseif not (from:isWallTo(to) or from:isWindowTo(to)) then
+                walked, open = true, true
+                return
+            end
+            x1, y1, x2, y2 = x1 + dx, y1 + dy, x2 + dx, y2 + dy
+        end
     end
     for _, p in ipairs(a.rects) do
         for _, q in ipairs(b.rects) do
             if overlaps(p, q) then length, walked, open = length + 1, true, true end
             if p.x2 == q.x or q.x2 == p.x then
                 local left, right = p.x2 == q.x and p.x2 - 1 or p.x, p.x2 == q.x and q.x or p.x - 1
-                for y = math.max(p.y, q.y), math.min(p.y2, q.y2) - 1 do length = length + 1; look(left, y, right, y) end
+                local y = math.max(p.y, q.y)
+                edge(left, y, right, y, 0, 1, math.min(p.y2, q.y2) - y)
             end
             if p.y2 == q.y or q.y2 == p.y then
                 local top, bottom = p.y2 == q.y and p.y2 - 1 or p.y, p.y2 == q.y and q.y or p.y - 1
-                for x = math.max(p.x, q.x), math.min(p.x2, q.x2) - 1 do length = length + 1; look(x, top, x, bottom) end
+                local x = math.max(p.x, q.x)
+                edge(x, top, x, bottom, 1, 0, math.min(p.x2, q.x2) - x)
             end
         end
     end
@@ -172,7 +180,7 @@ local function landing(cell, x, y, z, square)
     for _ = 1, 3 do
         local step = cell:getGridSquare(x + dx, y + dy, z)
         if not step then
-            if unseen(cell, x + dx, y + dy) then return nil, nil, true end
+            if z == 0 or unseen(cell, x + dx, y + dy) then return nil, nil, true end
             break
         end
         if not (dy ~= 0 and step:HasStairsNorth() or dx ~= 0 and step:HasStairsWest()) then break end
@@ -200,7 +208,7 @@ local function stairsUp(cell, room, nearby)
             for y = y1 + (3 - (x + y1) % 3) % 3, y2, 3 do
                 pause()
                 local square = cell:getGridSquare(x, y, room.z)
-                if not square then unknown = unknown or unseen(cell, x, y)
+                if not square then unknown = unknown or room.z == 0 or unseen(cell, x, y)
                 elseif square:HasStairs() then
                     local lx, ly, hidden = landing(cell, x, y, room.z, square)
                     unknown = unknown or hidden == true

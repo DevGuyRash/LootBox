@@ -183,6 +183,16 @@ test("two shops in one record, with a wall between them, are two buildings", fun
     equal(there.building.name, "Garden Store")
 end)
 
+test("a sealed room belongs to the shop along its longer wall", function()
+    local m = map()
+    local record = m.record()
+    m.room(record, "gunstore", 0, {0, 0, 3, 2})
+    m.room(record, "storage", 0, {3, 0, 6, 5})
+    m.room(record, "gardenstore", 0, {3, 5, 6, 2}, {13, 5, 1, 2})
+    local here = assert(Places.around(m.player(3, 0, 0)))
+    equal(names(here.building), "gardenstore,storage", "Six tiles adjoin the garden store and two adjoin the gun store")
+end)
+
 test("a wall not yet loaded joins a record's rooms for a moment, then the answer is read again", function()
     local m = twoShops()
     m.loaded = function(x) return x < 5 end
