@@ -11,7 +11,11 @@ local Card = { MIN = 220, MAX = 420, VALUE = 170, GAP = 4, BAR = 3, CACHE_MS = 5
 
 local PAD, COLUMN = 8, 10
 
-local function tone(name) return K.colors[name or "text"] or K.colors.text end
+-- A colour by name, or one the model worked out itself.
+local function tone(name)
+    if type(name) == "table" then return name end
+    return K.colors[name or "text"] or K.colors.text
+end
 
 local function text(tip, value, x, y, color, alpha)
     tip:drawText(value, x, y, color.r, color.g, color.b, alpha or 1, K.FONT)
@@ -35,26 +39,25 @@ local function chips(summary, width)
     return lines
 end
 
-local function rowHeight(row, lines)
-    if lines then return K.LINE * (1 + #lines) end
-    return K.LINE + (row.bar and Card.BAR + 2 or 0)
-end
+local function rowHeight(row) return K.LINE + (row.bar and Card.BAR + 2 or 0) end
 
 -- Sizes every part once, so drawing only places them. A card taller than
 -- maxHeight goes on in a further column, beside the first, so every row stays
--- on screen; a group's name is never left at the foot of a column.
+-- on screen, a long list split between columns line by line; a group's name
+-- or a list's name is never left at the foot of a column.
 function Card.layout(model, maxHeight)
-    local label, value, delta = 0, 0, 0
+    local label, value, delta, entry = 0, 0, 0, 0
     for _, group in ipairs(model.groups) do
         for _, row in ipairs(group.rows) do
             label = math.max(label, K.width(row.label))
             -- A value too wide for its column is written under its name instead.
             local wide = K.width(row.text) > Card.VALUE
-            if not row.wrap and not wide then value = math.max(value, K.width(row.text)) end
+            if not row.wrap and not row.items and not wide then value = math.max(value, K.width(row.text)) end
             if row.delta then delta = math.max(delta, K.width(row.delta)) end
+            for _, item in ipairs(row.items or {}) do entry = math.max(entry, K.width(item.text) + COLUMN) end
         end
     end
-    local columns = label + COLUMN + value + (delta > 0 and COLUMN + delta or 0)
+    local columns = math.max(label + COLUMN + value + (delta > 0 and COLUMN + delta or 0), entry)
     local head = K.width(model.title) + (model.vs and COLUMN + K.width(model.vs) or 0)
     local width = math.max(Card.MIN, math.min(Card.MAX, math.max(columns, head) + PAD * 2))
     local inner = width - PAD * 2
@@ -68,19 +71,41 @@ function Card.layout(model, maxHeight)
     layout.head = top
     local foot = model.folded and model.folded > 0 and K.LINE or 0
     local limit = maxHeight and maxHeight - PAD * 2 - top - foot or math.huge
-    -- Every group name and row in order, then dealt into columns.
+    -- Every group name, row and line in order, then dealt into columns. A
+    -- list is one entry a line and a long value wraps under its name, each
+    -- line its own unit, wrapped again when wider than the column.
     local units = {}
     for _, group in ipairs(model.groups) do
-        units[#units + 1] = { group = group, height = K.LINE + 2 }
+        units[#units + 1] = { group = group, height = K.LINE + 2, keep = true }
         for _, row in ipairs(group.rows) do
-            if row.wrap or K.width(row.text) > Card.VALUE then layout.lines[row] = K.wrap(row.text, inner - COLUMN) end
-            units[#units + 1] = { row = row, height = rowHeight(row, layout.lines[row]) }
+            local lines = nil
+            if row.items then
+                lines = {}
+                for _, item in ipairs(row.items) do
+                    for _, line in ipairs(K.wrap(item.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = item.tone } end
+                end
+            elseif row.wrap or K.width(row.text) > Card.VALUE then
+                lines = {}
+                for _, line in ipairs(K.wrap(row.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = row.valueTone } end
+            end
+            if lines then
+                layout.lines[row] = lines
+                units[#units + 1] = { label = row, height = K.LINE, keep = true }
+                for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
+            else
+                units[#units + 1] = { row = row, height = rowHeight(row) }
+            end
         end
+    end
+    -- What must start a column with the unit after it: a name and what it names.
+    local function needed(index)
+        local unit = units[index]
+        if not unit then return 0 end
+        return unit.height + (unit.keep and needed(index + 1) or 0)
     end
     local dealt, current, used, tallest = {}, {}, 0, 0
     for index, unit in ipairs(units) do
-        local nextHeight = unit.group and units[index + 1] and units[index + 1].height or 0
-        if #current > 0 and used + unit.height + nextHeight > limit then
+        if #current > 0 and used + needed(index) > limit then
             dealt[#dealt + 1], current, used = current, {}, 0
         end
         current[#current + 1] = unit
@@ -97,7 +122,7 @@ end
 -- A bar for how much of the most either item has: filled for this item, an
 -- outline where the item it would replace stands.
 local function bar(tip, row, x, y, width)
-    local fill, line = tone(row.tone or "accent"), K.colors.line
+    local fill, line = tone(row.bar.tone or row.tone or "accent"), K.colors.line
     tip:drawRect(x, y, width, Card.BAR, line.a, line.r, line.g, line.b)
     local mine = math.max(0, math.min(1, row.bar.value or 0))
     if mine > 0 then tip:drawRect(x, y, math.max(1, width * mine), Card.BAR, 0.85, fill.r, fill.g, fill.b) end
@@ -137,7 +162,7 @@ function Card.draw(tip, model, layout)
     tip:drawRectBorder(x, y, layout.width, layout.height, e.a, e.r, e.g, e.b)
     local left, edge = x + PAD, x + layout.column - PAD
     local top = y + PAD
-    text(tip, model.title, left, top, K.colors.text)
+    text(tip, model.title, left, top, K.colors.accent)
     if model.vs then
         if layout.twoLineHead then top = top + K.LINE; text(tip, model.vs, left, top, K.colors.dim)
         else right(tip, model.vs, edge, top, K.colors.dim) end
@@ -161,20 +186,22 @@ function Card.draw(tip, model, layout)
         for _, unit in ipairs(column) do
             if unit.group then
                 local line, name = K.colors.line, unit.group.name
-                text(tip, name, cx, cy + 2, K.colors.faint)
+                text(tip, name, cx, cy + 2, K.colors.dim)
                 local after = cx + K.width(name) + 6
                 if after < cedge then tip:drawRect(after, cy + 2 + math.floor(K.LINE / 2), cedge - after, 1, line.a, line.r, line.g, line.b) end
+            elseif unit.label then
+                local row = unit.label
+                text(tip, K.fit(row.label, layout.inner - (row.delta and layout.delta + COLUMN or 0)), cx, cy, K.colors.dim)
+                -- A value written under its name keeps its change beside the name.
+                if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
+            elseif unit.line then
+                text(tip, K.fit(unit.line.text, layout.inner - COLUMN), cx + COLUMN, cy, tone(unit.line.tone))
             else
-                local row, wrapped = unit.row, layout.lines[unit.row]
-                if wrapped then
-                    text(tip, row.label, cx, cy, K.colors.dim)
-                    for i, line in ipairs(wrapped) do text(tip, line, cx + COLUMN, cy + i * K.LINE, K.colors.text) end
-                else
-                    text(tip, K.fit(row.label, valueRight - cx - layout.value - COLUMN), cx, cy, K.colors.dim)
-                    right(tip, row.text, valueRight, cy, row.dim and K.colors.dim or K.colors.text)
-                    if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
-                    if row.bar then bar(tip, row, cx, cy + K.LINE, layout.inner) end
-                end
+                local row = unit.row
+                text(tip, K.fit(row.label, valueRight - cx - layout.value - COLUMN), cx, cy, K.colors.dim)
+                right(tip, row.text, valueRight, cy, row.valueTone and tone(row.valueTone) or K.colors.text)
+                if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
+                if row.bar then bar(tip, row, cx, cy + K.LINE, layout.inner) end
             end
             cy = cy + unit.height
         end

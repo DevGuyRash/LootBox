@@ -6,7 +6,7 @@
 local Catalog = require "LootBox/ItemCatalog"
 local Slots = require "LootBox/ItemSlots"
 
-local Stats = { SUMMARY = 3, EPSILON = 1e-6 }
+local Stats = { SUMMARY = 3, EPSILON = 1e-6, LIST = 6 }
 
 -- Reads a stat, or nil when the item lacks what it needs or the game refuses.
 local function read(stat, item, ctx)
@@ -43,7 +43,35 @@ end
 local function text(stat, value, item, ctx)
     if value == nil then return "-" end
     if stat.text then return stat.text(value, item, ctx) end
+    if stat.list and type(value) == "table" then
+        local words = {}
+        for _, entry in ipairs(value) do words[#words + 1] = entry.text end
+        return table.concat(words, ", ")
+    end
     return Catalog.format(value, stat.unit)
+end
+
+-- The colour of a value on its own: how worn a worn thing is, and whether a
+-- signed change helps or hurts.
+local function valueTone(stat, value, item, ctx)
+    if stat.tone then return stat.tone(value, item, ctx) end
+    if stat.signed and stat.better and type(value) == "number" and value ~= 0 then
+        return value * stat.better > 0 and "good" or "bad"
+    end
+    return nil
+end
+
+-- How full a bar is reads as health for what wears out or runs down, in the
+-- player's own good and bad colours blended as the game blends its condition
+-- bars (ColorInfo.interp from Core.getBadHighlitedColor to getGoodHighlitedColor).
+function Stats.level(share)
+    local core = getCore and getCore() or nil
+    local good = core and core.getGoodHighlitedColor and core:getGoodHighlitedColor() or nil
+    local bad = core and core.getBadHighlitedColor and core:getBadHighlitedColor() or nil
+    if not good or not bad then return share >= 0.5 and "good" or "bad" end
+    local t = math.max(0, math.min(1, share))
+    local function mix(a, b) return a + (b - a) * t end
+    return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end
 
 -- How much better the change is, as a share, signed so that more is better.
@@ -69,7 +97,8 @@ local function bar(stat, mine, other, item, ctx)
     local top = type(stat.bar) == "function" and stat.bar(item, ctx) or stat.bar
     if top == true then top = math.max(mine, type(other) == "number" and other or 0) end
     if type(top) ~= "number" or top <= 0 then return nil end
-    return { value = mine / top, other = type(other) == "number" and other / top or nil }
+    local share = mine / top
+    return { value = share, other = type(other) == "number" and other / top or nil, tone = stat.health and Stats.level(share) or nil }
 end
 
 -- opts: { all = show unchanged rows too, against = item to compare with }
@@ -113,7 +142,19 @@ function Stats.card(item, chr, opts)
             if compared and not changed and not opts.all and not stat.always then
                 folded = folded + 1
             else
-                local row = { label = stat.label, text = text(stat, value, item, ctx), wrap = stat.wrap }
+                local label = type(stat.label) == "function" and stat.label(item, ctx) or stat.label
+                local row = { label = label, text = text(stat, value, item, ctx), wrap = stat.wrap, valueTone = valueTone(stat, value, item, ctx) }
+                if stat.list and type(value) == "table" then
+                    -- A long list shows its first few until Shift is held.
+                    local items = value
+                    if #items > Stats.LIST and not opts.all then
+                        items = {}
+                        for index = 1, Stats.LIST - 1 do items[index] = value[index] end
+                        folded = folded + #value - #items
+                        items[#items + 1] = { text = "+" .. (#value - #items) .. " more", tone = "faint" }
+                    end
+                    row.items = items
+                end
                 if compared then
                     row.delta = delta(stat, value, otherValue)
                     local g = gain(stat, value, otherValue)
@@ -151,7 +192,10 @@ function Stats.card(item, chr, opts)
             tone = change.gain > 0 and "good" or "bad" }
     end
     local vs = nil
-    if compared then vs = #others > 0 and "vs " .. Slots.names(others) or "vs nothing there now" end
+    if compared then
+        local where = opts.against == nil and Slots.where(item, chr) or nil
+        vs = (#others > 0 and "vs " .. Slots.names(others) or where and "vs nothing" or "vs nothing there now") .. (where and " " .. where or "")
+    end
     return { title = Catalog.name(item), vs = vs, summary = summary, notes = notes, groups = groups,
         folded = folded, compared = compared }
 end

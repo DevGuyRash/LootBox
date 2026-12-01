@@ -520,3 +520,24 @@ Played in an isolated 42.22.2 single-player world, with a fixture giving 33 kind
 | After review fixes | ALICE pack run speed x0.94 and schoolbag x0.97, read from their scripts; sledgehammer swing x1.17 with the heavy bonus; no tree row on what cannot chop |
 
 A Claude review and a GPT review found 18 issues, fixed above. The link index took 24 to 75 ms once at game start; a card took about 3 ms and is made again at most every half second. No LootBox errors in the game logs. Not exercised live: multiplayer, controller, a screen too short for a card (covered by the suite).
+
+## Item card detail and colour (November 30, 2026)
+
+`python3 tools/verify.py --game ...` passes all 78 checks in Lua 5.1 and Kahlua; the `item-card` suite has 34 cases, each expected number worked out by hand from the game method it names. The new ones: a hammer's handle and head (condition, wear per hit and hits each, the head's bar amber at 3 of 10), "Always" for a weapon that always knocks down and the 10% floor for a dull blade, arm strain per hit from `addCombatMuscleStrain` (one-handed, two-handed with skill and a strain modifier, and none when the sandbox turns it off), aim and recoil in seconds, "No magazine" in red and rounds per load compared rather than rounds loaded, fire mode, a scope against the scope in its slot on the gun in hand and against nothing in an empty slot, part changes summarised as amounts, lists one to a line with the held gun first and a long one trimmed until Shift (drawn on the card), weight off you with what it weighs attached or equipped, a torch's hours as a clock and its uses bar amber, "+8 pellets" rather than a share, and food and part values coloured by whether they help.
+
+Played in an isolated 42.22.2 single-player world, with a fixture giving the items from the user's comparison screenshots and setting them up as shown there (a butterfly knife at 80% sharpness, a club hammer at 8/10 handle and 9/10 head, a dull steak knife, a torch at 77 uses, an M16 with a red dot and no magazine in hand), first with NeatUI Framework and Inventory, then without:
+
+| Case | Observed |
+| --- | --- |
+| Sledgehammer swung in the world | The card predicted 3.75921 arm stiffness a hit; the swing added 3.75921 to the right hand |
+| Club Hammer | Handle Condition 8/10, handle wear 4%, 200 hits; Head Condition 9/10, head wear 2%, 450 hits; both bars green |
+| Sledgehammer, steak knife | Critical chance Always, in green; the dull knife 10%, its sharpness bar red |
+| M16 in hand, no magazine | Fire mode Full Auto (or Single); Ammo "Need Magazine to operate." (the game's own words) in red; rounds per load 30; aiming time 0.87 s, recoil 0.43 s; Takes with Red Dot Sight (on) first in green |
+| Double Barrel Shotgun against the M16 | -1% jam chance, +8 pellets, -15 tiles range; Ammo 0/2 in amber with no delta; rounds per load 2 (-28) |
+| x4 Scope with the M16 in hand | vs Red Dot Sight on your M16 Assault Rifle; +0.58 s aiming time, +6 tiles close sight range, +0.2 weight; aiming time +0.29 s in the same seconds as the rifle's 0.87 s; sight range +16 tiles (+6 tiles) in green |
+| Shotgun shells | Fits five shotguns, one to a line |
+| Torch | Light lasts 12h 50m; uses bar blended between the player's bad and good colours, as the game's own Remaining bar beside it; Encumbrance 0.5 (0.15 equipped) |
+| Club Hammer, second pass | Swing Bat (the game's name for its swing); handle and head bars in the player's good colour |
+| Vanilla tooltip | The same card beside the game's own tooltip |
+
+A Claude review and a GPT review found 11 issues, all fixed above with cases: a long list now goes on in the next column line by line and a long name wraps instead of being cut; arm strain counts a two-handed weapon held in one hand as the game does and uses its own `muscleStrainMod`; a part held in the other hand is still set against the one fitted; a part's aim and recoil read in seconds; swing type added; the game's own words for fire mode, no magazine, equipped and unattached; wear bars blended in the player's own good and bad colours as the game blends its bars; the weight note only on what the game notes it for; compared bars keep their green and red; a change written under its name keeps its delta; under a minute no longer reads "0 min". No LootBox errors in the four game logs. Not exercised live: multiplayer, controller, a hotbar-attached item's weight (covered by the suite).
