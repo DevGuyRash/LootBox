@@ -34,10 +34,23 @@ end
 
 -- Everything ---------------------------------------------------------------
 
--- What it weighs where it is: worn or held items weigh less (equipped weight).
+-- What it weighs off the body, contents included (InventoryItem.getUnequippedWeight).
 function F.weight(item)
-    local actual = number(call(item, "getActualWeight")) or number(call(item, "getWeight"))
-    return actual
+    return number(call(item, "getUnequippedWeight")) or number(call(item, "getActualWeight")) or number(call(item, "getWeight"))
+end
+-- What it weighs where it would be carried, as the game's tooltip has it
+-- (InventoryItem.DoTooltip): on a belt or holster at the hotbar's share
+-- (getHotbarEquippedWeight); for what is equipped, a weapon, clothing, a
+-- drainable, a walkie-talkie or a key ring, at the equipped share
+-- (getEquippedWeight); nothing else, which weighs the same anywhere.
+function F.carriedWeight(item)
+    local slot = number(call(item, "getAttachedSlot"))
+    if slot and slot > -1 then return number(call(item, "getHotbarEquippedWeight")), "attached" end
+    local equips = call(item, "isEquipped") == true or instanceof(item, "HandWeapon") or instanceof(item, "Clothing")
+        or instanceof(item, "DrainableComboItem") or tostring(fullType(item) or ""):find("Walkie", 1, true) ~= nil
+        or call(item, "isKeyRing") == true
+    if not equips then return nil end
+    return number(call(item, "getEquippedWeight")), "equipped"
 end
 
 function F.condition(item)
@@ -388,6 +401,7 @@ local function sandbox(name)
     return option and number(option:getValue()) or nil
 end
 F.sandbox = sandbox
+function F.alwaysCrits(item) return isMelee(item) and call(item, "isAlwaysKnockdown") == true end
 function F.critChance(item, ctx)
     local base = get(item, "getCriticalChance")
     if not base then return nil end
@@ -473,6 +487,37 @@ function F.endurance(item, ctx)
     return swing + hit
 end
 
+-- Arm stiffness one swing that lands on one target adds, out of the 100 a body
+-- part can take (IsoGameCharacter.addCombatMuscleStrain, addArmMuscleStrain,
+-- BodyPart.addStiffness): the weapon's weight x 0.15 x its endurance mod x 0.3,
+-- x4, x(targets + 1), x(15 - Strength) / 10, x the weapon's strain
+-- (HandWeapon.muscleStrainMod: 1 - 0.075 per level of its skill, times its
+-- strain modifier), x0.65, x2.5 and the sandbox's muscle strain factor. A
+-- two-handed weapon in both hands strains each arm half as much; in one hand
+-- it adds its weight / 1.5 / 10 before the x4 and is not halved. One not in
+-- hand is counted as the game equips it, in both hands.
+function F.muscleStrain(item, ctx)
+    if not isMelee(item) or call(item, "isUseEndurance") == false then return nil end
+    local factor = sandbox("MuscleStrainFactor") or 1
+    local weight = get(item, "getWeight")
+    if factor <= 0 or not weight then return nil end
+    local chr = ctx.chr
+    local twoHanded = call(item, "isTwoHandWeapon") == true
+    local held = chr and (chr:getPrimaryHandItem() == item or chr:getSecondaryHandItem() == item)
+    local oneHanded = twoHanded and held and not (chr:getPrimaryHandItem() == item and chr:getSecondaryHandItem() == item)
+    local strain = weight * 0.15 * (get(item, "getEnduranceMod") or 1) * 0.3 + (oneHanded and weight / 1.5 / 10 or 0)
+    strain = strain * 4 * 2 * (15 - ctx.perk("Strength")) / 10
+    local mod = chr and get(item, "muscleStrainMod", chr)
+    if not mod then
+        local perk = call(item, "getPerk")
+        local skill = perk and chr and get(chr, "getPerkLevel", perk) or 0
+        mod = (1 - 0.075 * skill) * (get(item, "getStrainModifier") or 1)
+    end
+    strain = strain * mod
+    if twoHanded and not oneHanded then strain = strain * 0.5 end
+    return strain * 0.65 * 2.5 * factor / 100
+end
+
 -- Hits a tree takes (IsoTree.WeaponHit): its health drops by the tree damage,
 -- half again with an axe for an Axe Man, cut to a whole number each hit.
 -- Health is 40 for the smallest trees up to 560 for the largest; a middling
@@ -541,6 +586,11 @@ function F.headCondition(item)
     return get(item, "getHeadCondition")
 end
 function F.headConditionText(value, item) return math.floor(value + 0.5) .. "/" .. math.floor((get(item, "getHeadConditionMax") or value) + 0.5) end
+function F.headWearChance(item, ctx)
+    if not F.headCondition(item) then return nil end
+    local odds = wearOdds(get(item, "getHeadConditionLowerChance"), ctx, item)
+    return odds and 1 / odds or nil
+end
 function F.headHitsLeft(item, ctx)
     local condition = F.headCondition(item)
     local odds = condition and wearOdds(get(item, "getHeadConditionLowerChance"), ctx, item)
@@ -619,23 +669,71 @@ function F.ammo(item)
     if not max or max <= 0 then return nil end
     return (get(item, "getCurrentAmmoCount") or 0) + (call(item, "isRoundChambered") and 1 or 0)
 end
-function F.ammoText(value, item) return math.floor(value) .. "/" .. math.floor(get(item, "getMaxAmmo") or value) end
+-- A gun fed from a magazine with none in it (HandWeapon.isContainsClip).
+function F.needsMagazine(item)
+    return isGun(item) and (call(item, "getMagazineType") or "") ~= "" and call(item, "isContainsClip") == false
+end
+function F.ammoText(value, item)
+    if F.needsMagazine(item) then return getTextOrNull and getTextOrNull("Tooltip_weapon_NoClip") or "No magazine" end
+    return math.floor(value) .. "/" .. math.floor(get(item, "getMaxAmmo") or value)
+end
+-- How many rounds a full load holds: the magazine's for a gun that takes one.
+function F.gunCapacity(item)
+    if not isGun(item) then return nil end
+    local max = get(item, "getMaxAmmo")
+    return max and max > 0 and max or nil
+end
+-- Its fire mode now, then the others it can be switched to
+-- (ISInventoryPaneContextMenu.doChangeFireModeMenu, ContextMenu_FireMode_*).
+function F.fireMode(item)
+    if not isGun(item) then return nil end
+    local mode = call(item, "getFireMode")
+    if not mode or mode == "" then return nil end
+    local function word(name) return getTextOrNull and getTextOrNull("ContextMenu_FireMode_" .. name) or name end
+    local others, modes = {}, call(item, "getFireModePossibilities")
+    for i = 0, (modes and modes:size() or 0) - 1 do
+        local other = modes:get(i)
+        if other ~= mode then others[#others + 1] = word(other) end
+    end
+    return word(mode) .. (#others > 0 and " (or " .. table.concat(others, ", ") .. ")" or "")
+end
 
--- Time to steady the aim, relative: the weapon's aiming time, shorter for
--- the Dextrous and longer for All Thumbs, over how fast Aiming and Marksman
--- steady it (resetAimingDelay, updateAimingDelay).
+-- The aiming and recoil delays count down by 0.625 x GameTime.getMultiplier
+-- each frame (IsoGameCharacter.updateAimingDelay and its recoil countdown),
+-- and getMultiplier is 1.6 a frame at 30 frames a second
+-- (getThirtyFPSMultiplier is getMultiplier / 1.6): 30 a second at normal speed.
+F.DELAY_PER_SECOND = 0.625 * 1.6 * 30
+
+-- Seconds to steady the aim: the weapon's aiming time, shorter for the
+-- Dextrous and longer for All Thumbs (resetAimingDelay), over how fast Aiming
+-- and Marksman steady it (updateAimingDelay).
+local function aimRate(ctx) return F.DELAY_PER_SECOND * (1 + 0.05 * ctx.perk("Aiming") + (trait(ctx.chr, "MARKSMAN") and 0.1 or 0)) end
+local function aimTrait(ctx) return trait(ctx.chr, "DEXTROUS") and 0.8 or trait(ctx.chr, "ALL_THUMBS") and 1.2 or 1 end
 function F.aimingTime(item, ctx)
     if not isGun(item) then return nil end
     local time = get(item, "getAimingTime")
     if not time then return nil end
-    if trait(ctx.chr, "DEXTROUS") then time = time * 0.8 elseif trait(ctx.chr, "ALL_THUMBS") then time = time * 1.2 end
-    return time / (1 + 0.05 * ctx.perk("Aiming") + (trait(ctx.chr, "MARKSMAN") and 0.1 or 0))
+    return time * aimTrait(ctx) / aimRate(ctx)
+end
+-- What a part adds to a gun's aiming time, in the same seconds for this character.
+function F.partAimingTime(item, ctx)
+    if not instanceof(item, "WeaponPart") then return nil end
+    local time = get(item, "getAimingTime")
+    return time and time * aimTrait(ctx) / aimRate(ctx) or nil
+end
+-- What a part adds to a gun's recoil delay, in seconds before the gun's own
+-- Aiming and Strength scaling (HandWeapon.getRecoilDelay(chr)).
+function F.partRecoilDelay(item)
+    if not instanceof(item, "WeaponPart") then return nil end
+    local delay = get(item, "getRecoilDelay")
+    return delay and delay / F.DELAY_PER_SECOND or nil
 end
 
--- Delay after each shot for this character (HandWeapon.getRecoilDelay(chr)).
+-- Seconds before the next shot for this character (HandWeapon.getRecoilDelay(chr)).
 function F.recoilDelay(item, ctx)
     if not isGun(item) then return nil end
-    return (ctx.chr and get(item, "getRecoilDelay", ctx.chr)) or get(item, "getRecoilDelay")
+    local delay = (ctx.chr and get(item, "getRecoilDelay", ctx.chr)) or get(item, "getRecoilDelay")
+    return delay and delay / F.DELAY_PER_SECOND or nil
 end
 
 -- Reloading speed (ISReloadWeaponAction.setReloadSpeed): 0.8 plus 0.1 per
@@ -832,6 +930,16 @@ function F.burnIn(item)
 end
 function F.hunger(item) local v = get(item, "getHungerChange") or get(item, "getBaseHunger"); return v and v * 100 or nil end
 
+-- Weapon parts ----------------------------------------------------------------
+
+-- The slot a part goes in, in the game's words (Tooltip_weapon_Scope and the like).
+function F.partSlot(item)
+    if not instanceof(item, "WeaponPart") then return nil end
+    local slot = call(item, "getPartType")
+    if not slot or slot == "" then return nil end
+    return getTextOrNull and getTextOrNull("Tooltip_weapon_" .. slot) or slot
+end
+
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
 
 -- Hours of light left: one use per ten game minutes while on.
@@ -917,6 +1025,8 @@ local function fits(item, gun)
     end
     return false
 end
+
+F.heldGuns, F.fits = heldGuns, fits
 
 function F.notes(item, ctx)
     local notes, chr = {}, ctx and ctx.chr

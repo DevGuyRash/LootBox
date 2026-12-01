@@ -20,7 +20,14 @@ function getTextOrNull() return nil end
 function getText(key) return key end
 function getSpecificPlayer(index) return f.players[index] end
 function getItemNameFromFullType(fullType) return (fullType:gsub("^Base%.", "")) end
-function getCore() return { getScreenWidth = function() return f.screenW end, getScreenHeight = function() return f.screenH end } end
+-- The player's good and bad highlight colours (Core.getGoodHighlitedColor, getBadHighlitedColor).
+local function colorInfo(r, g, b) return { getR = function() return r end, getG = function() return g end, getB = function() return b end } end
+function getCore() return { getScreenWidth = function() return f.screenW end, getScreenHeight = function() return f.screenH end,
+    getGoodHighlitedColor = function() return colorInfo(0, 1, 0.2) end, getBadHighlitedColor = function() return colorInfo(1, 0, 0) end } end
+local function blend(color, r, g, b)
+    local function close(x, y) return math.abs(x - y) <= 1e-6 end
+    return type(color) == "table" and close(color.r, r) and close(color.g, g) and close(color.b, b)
+end
 function getSandboxOptions()
     return { getOptionByName = function(_, name)
         if f.sandbox[name] == nil then return nil end
@@ -314,7 +321,7 @@ test("a gun says what it fires through its magazine and every part it takes; eac
     local model = Stats.card(pistol, f.chr, {})
     assert(row(model, "Fires").text == "Bullets9mm from a 9mmClip", row(model, "Fires").text)
     local takes = row(model, "Takes")
-    assert(takes.text == "GunLight (on)" and takes.wrap)
+    assert(takes.text == "GunLight (on)" and takes.items[1].tone == "good")
     local revolver = weapon({ isRanged = true, getFullType = "Base.Revolver" })
     assert(row(Stats.card(revolver, f.chr, {}), "Fires").text == "Bullets38")
     local clip = obj({ "InventoryItem" }, { getFullType = "Base.9mmClip", getDisplayName = "M9 Magazine" })
@@ -554,6 +561,179 @@ test("an item with nothing more than its weight or what it burns for gets no car
     local card = obj({ "InventoryItem" }, { getDisplayName = "ID Card", getActualWeight = 0.1 })
     assert(Stats.card(card, f.chr, {}) == nil)
     ISCampingMenu = nil
+end)
+
+test("a hammer's handle and head wear apart: each has its condition, its wear per hit and the hits it lasts", function()
+    f.perks = { SmallBlunt = 2, Maintenance = 1 }
+    local hammer = weapon({ getDisplayName = "Club Hammer", getMinDamage = 0.5, getMaxDamage = 1, getConditionMax = 10, getCondition = 8,
+        getConditionLowerChance = 35, getHeadConditionMax = 10, getHeadCondition = 3, getHeadConditionLowerChance = 60,
+        isOfWeaponCategory = categories("SMALL_BLUNT"), getCriticalChance = 20, getBaseSpeed = 1 })
+    local model = Stats.card(hammer, f.chr, {})
+    -- damageCheck: one in 35 + Maintenance 1 + half of level 1 (rounded down to 0) = 36; head one in 61.
+    local handle = row(model, "Handle condition")
+    -- ColorInfo.interp from bad to good at 0.8: red 1 - 0.8, green 0.8, blue 0.2 x 0.8.
+    assert(handle and handle.text == "8/10" and blend(handle.bar.tone, 0.2, 0.8, 0.16))
+    assert(row(model, "Handle wear per hit").text == "2.8%" and row(model, "Hits until the handle breaks").text == "288")
+    local head = row(model, "Head condition")
+    assert(head.text == "3/10" and blend(head.bar.tone, 0.7, 0.3, 0.06) and near(head.bar.value, 0.3))
+    assert(row(model, "Head wear per hit").text == "1.6%" and row(model, "Hits until the head breaks").text == "183")
+    assert(row(model, "Condition") == nil, "One condition row, called the handle's")
+    -- A weapon without a head keeps the plain names.
+    assert(row(Stats.card(bat(), f.chr, {}), "Condition") ~= nil)
+end)
+
+test("a weapon that always knocks down always crits, as the game rolls it, and a dull blade still crits at the floor", function()
+    local sledge = weapon({ getCriticalChance = 20, isAlwaysKnockdown = true, getMinDamage = 2, getMaxDamage = 3, isOfWeaponCategory = categories("BLUNT"),
+        getSwingAnim = "Heavy" })
+    local crit = row(Stats.card(sledge, f.chr, {}), "Critical chance")
+    assert(row(Stats.card(sledge, f.chr, {}), "Swing").text == "Heavy")
+    assert(crit.text == "Always" and crit.valueTone == "good")
+    -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
+    local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
+    assert(row(Stats.card(dull, f.chr, {}), "Critical chance").text == "10%")
+end)
+
+test("arm strain per hit follows addCombatMuscleStrain, halved for each arm of a two-handed weapon", function()
+    f.perks = { Strength = 5 }
+    local knife = weapon({ getWeight = 0.3, getEnduranceMod = 1, getStrainModifier = 1, getMinDamage = 0.3, getMaxDamage = 0.57 })
+    -- 0.3 x 0.15 x 1 x 0.3 x 4 x 2 = 0.108, x (15 - 5) / 10, x0.65 x2.5 = 0.1755 of 100.
+    assert(near(F.muscleStrain(knife, ctx()), 0.001755))
+    assert(row(Stats.card(knife, f.chr, {}), "Arm strain per hit").text == "0.18%")
+    -- Strength 9, skill 4 in its perk, a 1.5 strain modifier, two-handed: 6 x 0.15 x 0.3 x 8 = 2.16, x0.6, x0.7 x1.5, x0.5, x1.625.
+    f.perks = { Strength = 9, Blunt = 4 }
+    local sledge = weapon({ getWeight = 6, getEnduranceMod = 1, getStrainModifier = 1.5, isTwoHandWeapon = true, getPerk = "Blunt" })
+    assert(near(F.muscleStrain(sledge, ctx()), 2.16 * 0.6 * 0.7 * 1.5 * 0.5 * 1.625 / 100))
+    -- The game's own HandWeapon.muscleStrainMod is used when the weapon has it.
+    sledge.muscleStrainMod = function() return 0.5 end
+    assert(near(F.muscleStrain(sledge, ctx()), 2.16 * 0.6 * 0.5 * 0.5 * 1.625 / 100))
+    -- A two-hander held in one hand: (3 x 0.045 + 3 / 1.5 / 10) x 8 = 2.68, not halved, x1.625 = 4.355.
+    f.perks = { Strength = 5 }
+    local axe2 = weapon({ getWeight = 3, getEnduranceMod = 1, getStrainModifier = 1, isTwoHandWeapon = true })
+    f.primary, f.secondary = axe2, obj({ "InventoryItem" }, {})
+    assert(near(F.muscleStrain(axe2, ctx()), 0.04355))
+    f.secondary = axe2
+    -- In both hands: 3 x 0.045 x 8 = 1.08, halved, x1.625.
+    assert(near(F.muscleStrain(axe2, ctx()), 1.08 * 0.5 * 1.625 / 100))
+    f.sandbox.MuscleStrainFactor = 0
+    assert(F.muscleStrain(sledge, ctx()) == nil, "Turned off in the sandbox, there is none")
+end)
+
+test("a gun's aim and recoil read in seconds, its load by what a magazine holds, and an empty magazine well says so", function()
+    f.perks = { Aiming = 3 }
+    local function list2(...) return list({ ... }) end
+    local rifle = weapon({ isRanged = true, getDisplayName = "M16", getAimingTime = 24, getRecoilDelay = function() return 11 end,
+        getMaxAmmo = 30, getCurrentAmmoCount = 0, isRoundChambered = false, getMagazineType = "Base.556Clip", isContainsClip = false,
+        getFireMode = "Auto", getFireModePossibilities = list2("Auto", "Single"), getConditionMax = 10, getCondition = 10 })
+    -- 24 counted down at 30 a second, 1.15 times faster at Aiming 3: 0.696 s; recoil 11 / 30.
+    assert(near(F.aimingTime(rifle, ctx()), 24 / 30 / 1.15) and row(Stats.card(rifle, f.chr, {}), "Aiming time").text == "0.7 s")
+    assert(row(Stats.card(rifle, f.chr, {}), "Recoil delay").text == "0.37 s")
+    local model = Stats.card(rifle, f.chr, {})
+    local ammo = row(model, "Ammo")
+    assert(ammo.text == "No magazine" and ammo.valueTone == "bad")
+    assert(row(model, "Rounds per load").text == "30")
+    assert(row(model, "Fire mode").text == "Auto (or Single)")
+    -- Against a revolver in hand, rounds loaded now are no reason; what a load holds is.
+    f.primary = weapon({ isRanged = true, getDisplayName = "Revolver", getMaxAmmo = 6, getCurrentAmmoCount = 5, isRoundChambered = false })
+    local against = Stats.card(rifle, f.chr, {})
+    assert(row(against, "Ammo").delta == nil and row(against, "Rounds per load").delta == "+24")
+end)
+
+test("a part is set against the part in its slot on the gun in your hands", function()
+    scripts()
+    local function part(name, slot, sight)
+        return obj({ "InventoryItem", "WeaponPart" }, { getDisplayName = name, getFullType = "Base." .. name, getPartType = slot,
+            getMaxSightRange = sight, getMountOn = function() return list({ "Base.Pistol" }) end })
+    end
+    local red, scope = part("RedDot", "Scope", 4), part("x4Scope", "Scope", 16)
+    local pistol = weapon({ isRanged = true, getDisplayName = "M9 Pistol", getFullType = "Base.Pistol",
+        getWeaponPart = function(_, slot) return slot == "Scope" and red or nil end })
+    f.primary = pistol
+    local model = Stats.card(scope, f.chr, {})
+    assert(model.vs == "vs RedDot on your M9 Pistol", tostring(model.vs))
+    local sight = row(model, "Sight range")
+    assert(sight.text == "+16 tiles" and sight.delta == "+12 tiles" and sight.valueTone == "good")
+    -- A part's change is an amount added to the gun, not a share of the other part's.
+    local said = {}
+    for _, chip in ipairs(model.summary) do said[chip.text] = chip.tone end
+    assert(said["+12 tiles sight range"] == "good")
+    assert(row(model, "Type").text == "Scope")
+    -- Holding the new part in the other hand still sets it against the one fitted.
+    f.secondary = scope
+    assert(Stats.card(scope, f.chr, {}).vs == "vs RedDot on your M9 Pistol")
+    f.secondary = nil
+    -- An empty slot is set against nothing on that gun.
+    pistol.getWeaponPart = function() return nil end
+    assert(Stats.card(scope, f.chr, {}).vs == "vs nothing on your M9 Pistol")
+end)
+
+test("lists are one entry a line, what is yours first, and a long one shows its first few until Shift", function()
+    local names = {}
+    for i = 1, 9 do names[i] = "Gun" .. i end
+    local users = Links.users
+    Links.users = function() return names end
+    local round = obj({ "InventoryItem" }, { getFullType = "Base.Round" })
+    f.primary = weapon({ isRanged = true, getFullType = "Base.Gun7" })
+    local fits = row(Stats.card(round, f.chr, {}), "Fits")
+    -- Stats.LIST is 6: five names and a line for the four more.
+    assert(#fits.items == 6 and fits.items[1].text == "Gun7 (yours)" and fits.items[1].tone == "good")
+    assert(fits.items[6].text == "+4 more" and Stats.card(round, f.chr, {}).folded == 4)
+    assert(#row(Stats.card(round, f.chr, { all = true }), "Fits").items == 9)
+    local tip = tooltip(round)
+    Card.show(tip, 0)
+    assert(shows(tip, "Gun7 (yours)") and shows(tip, "+4 more"))
+    Links.users = users
+end)
+
+test("weight says what it weighs where it would be carried, durations read as a clock, and counts change by amounts", function()
+    local torch = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Flashlight", canEmitLight = true, getLightDistance = 25,
+        getCurrentUses = 77, getMaxUses = 142, isUseWhileEquiped = true, getUnequippedWeight = 1, getAttachedSlot = 2, getHotbarEquippedWeight = 0.7 })
+    local model = Stats.card(torch, f.chr, { all = true })
+    -- 77 uses at one per ten minutes: 770 minutes.
+    assert(row(model, "Light lasts").text == "12h 50m", row(model, "Light lasts").text)
+    -- As the game's tooltip words it for an item on a belt: what it weighs there, then off it.
+    assert(row(model, "Weight").text == "0.7 (1 unattached)")
+    -- 77 of 142 is 0.542: a little more good than bad.
+    assert(blend(row(model, "Uses left").bar.tone, 1 - 77 / 142, 77 / 142, 0.2 * 77 / 142))
+    local knife = weapon({ getUnequippedWeight = 0.3, getEquippedWeight = 0.09, getAttachedSlot = -1, getMinDamage = 1, getMaxDamage = 1 })
+    assert(row(Stats.card(knife, f.chr, {}), "Weight").text == "0.3 (0.09 equipped)")
+    -- Food, nails and the like weigh the same anywhere, so the game gives one figure.
+    local apple = obj({ "InventoryItem", "Food" }, { getUnequippedWeight = 0.2, getEquippedWeight = 0.06, getAttachedSlot = -1, getHungerChange = -0.1 })
+    assert(row(Stats.card(apple, f.chr, { all = true }), "Weight").text == "0.2")
+    -- Under a minute reads in parts of a minute, not "0 min".
+    assert(require("LootBox/ItemCatalog").clock(0.3) == "0.3 min")
+    f.primary = weapon({ isRanged = true, getDisplayName = "Revolver", getProjectileCount = 1 })
+    local shotgun = weapon({ isRanged = true, getDisplayName = "Shotgun", getProjectileCount = 9 })
+    local summary = Stats.card(shotgun, f.chr, {}).summary
+    assert(summary[1].text == "+8 pellets", summary[1].text)
+end)
+
+test("food and part values are coloured by whether they help", function()
+    local apple = obj({ "InventoryItem", "Food" }, { getHungerChange = -0.1, getFoodSicknessChange = 5, getCalories = 95 })
+    local model = Stats.card(apple, f.chr, {})
+    assert(row(model, "Hunger").text == "-10" and row(model, "Hunger").valueTone == "good")
+    assert(row(model, "Sickness").valueTone == "bad" and row(model, "Calories").valueTone == nil)
+    local scope = obj({ "InventoryItem", "WeaponPart" }, { getAimingTime = 10, getRecoilDelay = 3, getMaxSightRange = 16 })
+    local part = Stats.card(scope, f.chr, {})
+    -- In the gun's own seconds: 10 counted down at 30 a second, 3 likewise.
+    assert(row(part, "Aiming time").text == "+0.33 s" and row(part, "Aiming time").valueTone == "bad")
+    assert(row(part, "Recoil delay").text == "+0.1 s" and row(part, "Sight range").valueTone == "good")
+end)
+
+test("a long list goes on in the next column line by line, and a long name wraps rather than being cut", function()
+    local items = {}
+    for i = 1, 100 do items[i] = { text = "Gun " .. i } end
+    items[1] = { text = string.rep("Long", 20) .. " Rifle", tone = "good" }
+    local model = { title = "Round", summary = {}, notes = {}, folded = 0, groups = { { name = "Shooting", rows = {
+        { label = "Fits", text = "", items = items } } } } }
+    local layout = Card.layout(model, 400)
+    assert(layout.height <= 400 and #layout.columns >= 2, layout.height)
+    -- Neither the group's name nor the list's name ends a column.
+    for _, column in ipairs(layout.columns) do assert(not column[#column].group and not column[#column].label) end
+    local lines = 0
+    for _, column in ipairs(layout.columns) do for _, unit in ipairs(column) do if unit.line then lines = lines + 1 end end end
+    -- 84 characters at 6 px in a 420 px card less padding and indent wrap onto two lines.
+    assert(lines == 101 and layout.lines[model.groups[1].rows[1]][1].tone == "good", lines)
+    assert(layout.column == Card.MAX)
 end)
 
 print(passed .. " item card cases passed")

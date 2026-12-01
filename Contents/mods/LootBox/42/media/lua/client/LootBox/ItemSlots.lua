@@ -3,6 +3,7 @@
 -- there and what that location excludes (WornItems.setItem); a held item is
 -- set against what the hands hold of the same kind.
 local Catalog = require "LootBox/ItemCatalog"
+local F = require "LootBox/ItemFormulas"
 
 local Slots = {}
 
@@ -60,9 +61,37 @@ function Slots.displaced(item, chr)
     return result
 end
 
+-- The gun in the character's hands a weapon part would go on, and the part
+-- in that slot now (WeaponPart.getMountOn, HandWeapon.getWeaponPart).
+function Slots.gunFor(part, chr)
+    if not chr or Catalog.kindOf(part) ~= "part" then return nil end
+    for _, gun in ipairs(F.heldGuns(chr)) do
+        if F.fits(part, gun) then
+            local slot = Catalog.call(part, "getPartType")
+            local current = slot and Catalog.call(gun, "getWeaponPart", slot) or nil
+            if current == part then return nil end
+            return gun, current
+        end
+    end
+    return nil
+end
+
+-- Where the item is set against what it would replace, when that is not
+-- obvious: "on your M16".
+function Slots.where(item, chr)
+    local gun = Slots.gunFor(item, chr)
+    return gun and "on your " .. Catalog.name(gun) or nil
+end
+
 -- What the item would replace, best guess first; empty when nothing.
 function Slots.replaced(item, chr)
-    if not chr or Slots.carried(item, chr) then return {} end
+    if not chr then return {} end
+    -- A part goes on the gun in hand whether or not the part is held too.
+    if Catalog.kindOf(item) == "part" then
+        local _, current = Slots.gunFor(item, chr)
+        return current and { current } or {}
+    end
+    if Slots.carried(item, chr) then return {} end
     if Slots.location(item) ~= nil and Catalog.kindOf(item) ~= "melee" and Catalog.kindOf(item) ~= "firearm" then
         return Slots.displaced(item, chr)
     end
@@ -81,8 +110,10 @@ function Slots.replaced(item, chr)
 end
 
 -- True when the item is compared even with nothing in its place: what is worn
--- changes what protects you whether or not something comes off.
+-- changes what protects you whether or not something comes off, and a part
+-- changes the gun in your hands whether or not its slot is filled.
 function Slots.compares(item, chr)
+    if chr ~= nil and Slots.gunFor(item, chr) ~= nil then return true end
     return chr ~= nil and not Slots.carried(item, chr) and Slots.location(item) ~= nil
         and Catalog.kindOf(item) ~= "melee" and Catalog.kindOf(item) ~= "firearm"
 end

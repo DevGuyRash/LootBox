@@ -244,3 +244,7 @@ Claude answered that it had not, listed what was missing and proposed six parts:
 "and whatever other types of items you can think of like fishing rods or idk! You figure it out. Maybe include like tree damage and other useful things too for axes and all that! But all of it from code. There's probably more neither of us have considered"
 
 "I added a few more too! Another thing that has always bothered me is that the guns don't actuallly say the ammo ype when they need a mag first. You have to hover the mag first instead to know what ammo it can take instead of the weapon. SHould be both ways! Same with upgrades. Weapon should also list all upgrades it can handle instead of having to go to each upgrade individually. Seems a bit unintuitive"
+
+"I included some comparison screenshots! I noticed ours is missing some info that theirs isn't and that ours can also represent things a bit better! I really like the UI so far, but how cann we make it even better? and what about other things like handle condition, head condition, sharpness on appropriate items, etc? Look at the images, think about how we can improve things generally too! Remember, dynamic pulling and no hard coding"
+
+"also no color formatting in many places that could use it?"
