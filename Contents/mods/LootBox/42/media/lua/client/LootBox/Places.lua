@@ -478,20 +478,15 @@ local function tileOf(cell, room)
     end
 end
 
--- Where the player stands: {square, x, y, z, start, where, record, key}, or nil and why. Cheap, so it
--- is asked every frame. The key tells one room, or one tile outside, from another; a room's number
--- is a long a Lua number cannot hold exactly, and its text can.
-local function locate(player)
-    local square = call(player, "getCurrentSquare")
+-- The record under this tile and where it falls within it, or nil and why.
+local function locate(square)
     local x, y, z = call(square, "getX"), call(square, "getY"), call(square, "getZ")
     local grid = getWorld and call(getWorld(), "getMetaGrid")
     if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or not grid then return nil, "You are not in the world" end
     local start, where = seed(grid, square, x, y, z)
     local record = start and call(start, "getBuilding")
     if not record then return nil, "Not in or by a building" end
-    local id = where == "inside" and (call(start, "getIDString") or call(start, "getID"))
-    return {grid = grid, square = square, x = x, y = y, z = z, start = start, where = where, record = record,
-        key = id and "room:" .. tostring(id) or where .. ":" .. x .. ":" .. y .. ":" .. z}
+    return record, where, grid, x, y, z, start
 end
 
 -- How the rooms of the records stacked with this one connect. This is the costly part, the same
@@ -578,13 +573,13 @@ local graphs, answers, warming = {}, {}, {}
 
 -- Whether the graph assumed how rooms near this spot connect; there the world soon loads and can say.
 guessed = function(graph, x, y)
-    local spot = x .. ":" .. y
-    if graph.spot == spot then return graph.near end
+    if #graph.assumed == 0 then return false end
+    if graph.spotX == x and graph.spotY == y then return graph.near end
     local near = false
     for _, room in ipairs(graph.assumed) do
         if room.x and room.x - CLOSE <= x and x <= room.x2 + CLOSE and room.y - CLOSE <= y and y <= room.y2 + CLOSE then near = true; break end
     end
-    graph.spot, graph.near = spot, near
+    graph.spotX, graph.spotY, graph.near = x, y, near
     return near
 end
 
@@ -618,25 +613,30 @@ end
 -- is ready at once while their graph lasts: half a minute, or a moment where it assumed what lay
 -- unseen near the player.
 function Places.around(player)
-    local here, why = locate(player)
-    if not here then return nil, why end
-    local graph = fresh(here.record, getTimestampMs(), here.x, here.y)
-    if not graph and warming[player] and warming[player].record == here.record then
+    local square = call(player, "getCurrentSquare")
+    local record, where, grid, x, y, z, start = locate(square)
+    if not record then return nil, where end
+    local graph = fresh(record, getTimestampMs(), x, y)
+    if not graph and warming[player] and warming[player].record == record then
         step(player)
-        graph = fresh(here.record, getTimestampMs(), here.x, here.y)
+        graph = fresh(record, getTimestampMs(), x, y)
     end
     if not graph then
         warming[player] = nil
-        local ok, value = pcall(graphOf, here.grid, here.record)
+        local ok, value = pcall(graphOf, grid, record)
         if not ok then Log.fault(nil, "Places.graph", value); return nil, "This place could not be read" end
         keep(value)
         graph = value
     end
     local known = answers[player]
-    if known and known.graph == graph and known.key == here.key then return known.value, known.why end
+    -- A room's number is a long a Lua number cannot hold exactly, and its text can.
+    local id = where == "inside" and (call(start, "getIDString") or call(start, "getID"))
+    local key = id and "room:" .. tostring(id) or where .. ":" .. x .. ":" .. y .. ":" .. z
+    if known and known.graph == graph and known.key == key then return known.value, known.why end
+    local here = {square = square, x = x, y = y, z = z, start = start, where = where, record = record}
     local ok, value, reason = pcall(answer, graph, here)
     if not ok then Log.fault(nil, "Places.around", value); value, reason = nil, "This place could not be read" end
-    answers[player] = {graph = graph, key = here.key, value = value, why = reason}
+    answers[player] = {graph = graph, key = key, value = value, why = reason}
     return value, reason
 end
 
@@ -649,15 +649,15 @@ function Places.warm(player, budget)
     local now, square = getTimestampMs(), player and player:getCurrentSquare()
     local last = settled[player]
     if not warming[player] and last and last.square == square and now - last.at < 500 and now >= last.at then return end
-    local here = locate(player)
-    if not here or fresh(here.record, now, here.x, here.y) then
+    local record, _, grid, x, y = locate(square)
+    if not record or fresh(record, now, x, y) then
         settled[player] = {square = square, at = now}
         return
     end
     settled[player] = nil
     local job = warming[player]
-    if not job or job.record ~= here.record then
-        job = {record = here.record, thread = coroutine.create(function() return graphOf(here.grid, here.record) end)}
+    if not job or job.record ~= record then
+        job = {record = record, thread = coroutine.create(function() return graphOf(grid, record) end)}
         warming[player] = job
     end
     step(player, budget or 4)
