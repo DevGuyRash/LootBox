@@ -57,17 +57,19 @@ end
 -- 25 tiles of it and drops them a minute after; past that the client's record
 -- is one the server no longer honours.
 local NEAR, GRACE_MS = 25, 55000
-local function nearZone(zone, x, y)
-    return zone ~= nil and forageSystem and forageSystem.zoneIntersects
-        and forageSystem.zoneIntersects(zone, x - NEAR, y - NEAR, 0, NEAR * 2, NEAR * 2) == true
-end
-
 -- The zone the server keeps a find under, which can differ from the zone the
 -- client files it under where zones overlap.
-local function serverZone(s, id)
-    local zones = type(forageData) == "table" and forageData or {}
+local function keepNear(s, id, zones, x, y, nearby)
     local pool = s.poolZone[id]
-    return pool and pool.zone and zones[pool.zone] or s.zoneOf[id] and zones[s.zoneOf[id]] or nil
+    local zone = pool and zones[pool.zone] or zones[s.zoneOf[id]]
+    if not zone then return end
+    local near = nearby[zone]
+    if near == nil then
+        near = (forageSystem and forageSystem.zoneIntersects
+            and forageSystem.zoneIntersects(zone, x - NEAR, y - NEAR, 0, NEAR * 2, NEAR * 2)) == true
+        nearby[zone] = near
+    end
+    if near then s.near[id] = now() end
 end
 
 local function recognised(player, s, id, record)
@@ -87,7 +89,7 @@ function Spotted.finds(player)
     local s = state(player:getPlayerNum())
     for id, icon in pairs(m.forageIcons) do if m.seenIcons[id] then note(icon) end end
     local zones = forageData
-    local x, y, z = player:getX(), player:getY(), math.floor(player:getZ())
+    local x, y, z, nearby
     local result = {}
     -- (Kahlua has no weak tables, so what is gone is let go here.)
     for id, zoneId in pairs(s.zoneOf) do
@@ -95,20 +97,25 @@ function Spotted.finds(player)
         local record = zone and type(zone.forageIcons) == "table" and zone.forageIcons[id]
         local list = record and record.itemList
         local icon = m.forageIcons[id]
-        if record and isClient and isClient() then
+        if record and not x then
+            x, y, z = player:getX(), player:getY(), math.floor(player:getZ())
+            if isClient and isClient() then nearby = {} end
+        end
+        if record and nearby then
             local last = s.near[id]
             if not last or now() - last > GRACE_MS then
                 record = nil
                 s.dropped[id] = zoneId
-            elseif nearZone(serverZone(s, id), x, y) then s.near[id] = now() end
+            else keepNear(s, id, zones, x, y, nearby) end
         end
         if not record then
             s.zoneOf[id], s.known[id], s.near[id], s.poolZone[id] = nil, nil, nil, nil
-        elseif list and list:size() > 0 and math.floor(record.z or 0) == z and not (icon and icon.isBeingRemoved)
-            and recognised(player, s, id, record) then
+        elseif list and math.floor(record.z or 0) == z and not (icon and icon.isBeingRemoved) then
             local dx, dy = (record.x or 0) + 0.5 - x, (record.y or 0) + 0.5 - y
             local away = math.sqrt(dx * dx + dy * dy)
-            if away <= Spotted.RANGE then result[#result + 1] = { id = id, record = record, zone = zone, away = away } end
+            if away <= Spotted.RANGE and list:size() > 0 and recognised(player, s, id, record) then
+                result[#result + 1] = { id = id, record = record, zone = zone, away = away }
+            end
         end
     end
     table.sort(result, function(a, b)
@@ -170,9 +177,10 @@ function Spotted.sync(playerIndex, player)
         if not s.copies[find.id] then
             local items, list = {}, find.record.itemList
             for i = 0, list:size() - 1 do
-                local item = copy(list:get(i))
+                local original = list:get(i)
+                local item = copy(original)
                 if item then
-                    findOf[item], originalOf[item] = find.id, list:get(i)
+                    findOf[item], originalOf[item] = find.id, original
                     items[#items + 1] = item
                     s.container:AddItem(item)
                 end
@@ -748,10 +756,11 @@ function Spotted.tick()
             end
             -- Where the player has been, as the server judges it.
             if player and isClient and isClient() and type(forageData) == "table" then
+                local x, y, nearby
                 for id in pairs(s.zoneOf) do
-                    local zone = serverZone(s, id)
-                    if zone and s.near[id] and now() - s.near[id] <= GRACE_MS and nearZone(zone, player:getX(), player:getY()) then
-                        s.near[id] = now()
+                    if s.near[id] and now() - s.near[id] <= GRACE_MS then
+                        if not nearby then x, y, nearby = player:getX(), player:getY(), {} end
+                        keepNear(s, id, forageData, x, y, nearby)
                     end
                 end
             end

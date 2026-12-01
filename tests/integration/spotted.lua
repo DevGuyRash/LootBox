@@ -966,6 +966,24 @@ test("in multiplayer standing near the find for minutes keeps it", function()
     assert(ids(Spotted.finds(f.player)) == "stone")
 end)
 
+test("finds in overlapping zones expire independently when the player changes zones", function()
+    f.client = true
+    forageData.Big = { id = "Big", forageIcons = {} }
+    spot(find("stone", 103, 100, 0, "Base.Stone", 1))
+    spot(find("twigs", 104, 100, 0, "Base.Twigs", 1))
+    Spotted.pool(f.player, "Big", { twigs = {} })
+    f.nearZones = { Forest1 = true, Big = false }
+    refresh()
+    f.now = f.now + 40000
+    refresh()
+    f.nearZones = { Forest1 = false, Big = true }
+    f.now = f.now + 10000
+    refresh()
+    f.now = f.now + 50000
+    refresh()
+    assert(types(f.buttons[1].inventory) == "Base.Twigs")
+end)
+
 test("copies never reach the radio's boxes or a hotbar slot, and the icon has a menu of its own", function()
     spot(find("battery", 103, 100, 0, "Base.Battery", 1))
     refresh()
