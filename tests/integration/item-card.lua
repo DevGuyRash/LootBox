@@ -532,6 +532,17 @@ test("holding Shift draws the folded rows, and the card is made again only when 
     assert(Card.model(hovered, 0) ~= all)
 end)
 
+test("a rebuilt card reads the current kind of the same weapon", function()
+    local power = 10
+    local item = axe({ getExplosionPower = function() return power end })
+    local armed = Card.model(item, 0)
+    assert(row(armed, "Blast power") and not row(armed, "Hits to fell a tree"))
+    power = 0
+    f.now = f.now + Card.CACHE_MS
+    local disarmed = Card.model(item, 0)
+    assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
+end)
+
 test("a card taller than the screen goes on in a further column, every row on screen", function()
     local rows = {}
     for i = 1, 60 do rows[i] = { label = "Row " .. i, text = tostring(i) } end
