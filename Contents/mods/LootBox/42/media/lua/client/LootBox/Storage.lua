@@ -134,11 +134,13 @@ end
 
 -- The closest of these labels that names the item, or nil when none do.
 local function closest(destination, labels, graph, descriptor)
+    if not labels then return nil end
     local best
-    for _, id in ipairs(labels or {}) do
+    for _, id in ipairs(labels) do
         if wanted(destination, id) and graph:matches(id, descriptor) then
             -- A category given to this one copy says as much as a label for its kind.
             local rank = Labels.has(descriptor.labels, id) and not Labels.itemOf(id) and 2 or Labels.closeness(id)
+            if rank == 1 then return rank end
             if not best or rank < best then best = rank end
         end
     end
@@ -162,14 +164,16 @@ local function score(entry)
         (entry.closeness <= 1 and 0 or entry.similar * 10) + entry.rank
 end
 
-function Storage:storageFor(item, pass, destination)
-    local descriptor, types = self:describe(item), self:similarTypes(pass, item)
+function Storage:storageFor(item, pass, destination, descriptor)
+    if not pass.graph or not pass.storages or not pass.storages[1] then return {} end
+    descriptor = descriptor or self:describe(item)
+    local types = self:similarTypes(pass, item)
     local id = descriptor.fullType .. "|" .. tostring(descriptor.categoryId) .. "|" .. table.concat(descriptor.labels, "|")
-        .. "|" .. table.concat(types, "|") .. "|" .. table.concat(destination and destination.labels or {}, "|")
+        .. "|" .. table.concat(types, "|") .. "|" .. (destination and destination.labels and table.concat(destination.labels, "|") or "")
     local accepted = pass.accepted[id]
     if not accepted then
         accepted = {}
-        for _, storage in ipairs(pass.graph and pass.storages or {}) do
+        for _, storage in ipairs(pass.storages) do
             local rank = closest(destination, storage.labels, pass.graph, descriptor)
             if rank then
                 accepted[#accepted + 1] = {storage = storage, rank = rank, closeness = closeness(rank),
@@ -185,8 +189,9 @@ end
 -- In storage, or in a bag or kit that is. The player's own bags are labelled for what they bring
 -- home: only a label for that item or its kind makes one its place, and loot in one labelled by
 -- category waits there for storage that stays put (a half step looser).
-function Storage:placement(item, destination, graph)
-    local descriptor, container, found = self:describe(item), call(item, "getContainer"), nil
+function Storage:placement(item, destination, graph, descriptor)
+    descriptor = descriptor or self:describe(item)
+    local container, found = call(item, "getContainer"), nil
     for _ = 1, 16 do
         if not container then return found end
         local key = self:key(container)
@@ -203,8 +208,10 @@ end
 function Storage:glance()
     local stamp, known = getTimestampMs(), self.glanced
     if not known or stamp < known.stamp or stamp - known.stamp >= GLANCE_MS or known.graph ~= self.graph then
-        self:pass(function() self:findLabelled() end)
-        known = self:storagePass(self:storages())
+        known = self:pass(function()
+            self:findLabelled()
+            return self:storagePass(self:storages())
+        end)
         known.stamp, self.glanced = stamp, known
     end
     return known
@@ -223,8 +230,10 @@ end
 -- Where it may go from where it lies, best first. What has a place moves on only to a closer one.
 -- Something of the player's own whose place is a bag they carry stays with them.
 function Storage:placesFor(item, pass, destination, mine)
-    local placed, result = self:placement(item, destination, pass.graph), {}
-    for _, entry in ipairs(placed ~= 0 and self:storageFor(item, pass, destination) or {}) do
+    local descriptor = self:describe(item)
+    local placed, result = self:placement(item, destination, pass.graph, descriptor), {}
+    if placed == 0 then return result, placed end
+    for _, entry in ipairs(self:storageFor(item, pass, destination, descriptor)) do
         local own, loose = entry.storage.carried and mine, entry.storage.carried and entry.closeness > 1
         -- Loot waiting in a carried bag goes on to storage that stays put, not to another bag.
         local waiting = placed and placed % 1 ~= 0 and entry.storage.key:sub(1, 4) == "bag:"
@@ -240,11 +249,12 @@ end
 
 function Storage:homes(item)
     local places, placed = self:placesFor(item, self:glance(), nil, self:owns(call(item, "getContainer")))
+    if not placed then return places, false end
     local result = {}
     for _, entry in ipairs(places) do
-        if not placed or entry.storage.container and takes(self, entry.storage, item) then result[#result + 1] = entry end
+        if entry.storage.container and takes(self, entry.storage, item) then result[#result + 1] = entry end
     end
-    return result, placed ~= nil and #result == 0
+    return result, #result == 0
 end
 
 -- The place an item goes: at hand, or else in sight, or else the first that is known. Then
@@ -271,7 +281,7 @@ end
 
 function Storage:atHome(range)
     for _, storage in ipairs(self:glance().storages) do
-        if stays(storage) and storage.tiles <= (range or Storage.HOME_RANGE) then return storage end
+        if storage.tiles <= (range or Storage.HOME_RANGE) and stays(storage) then return storage end
     end
 end
 
