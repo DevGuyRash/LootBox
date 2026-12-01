@@ -1,17 +1,18 @@
-LootBox 0.10.7
+LootBox 0.10.8
 
-Hovering an item now shows a card beside its tooltip: what it does for your character, worked out from the game's own code, and what changes from what it would replace.
+The item card shows more of what matters and uses colour where it says something.
 
 ### What's changed
 
-- Weapons are set against the one in your hands, clothing and bags against what wearing them takes off. Better is green, worse red, the three biggest changes come first, and unchanged rows fold away until you hold Shift. Settings, Storage turns it off.
-- Melee weapons and tools: your hit power with skill, Strength and crits, crit chance, swing speed, stamina per hit, hits to fell a tree and to break a door, wear per hit and hits until it or its head breaks.
-- Guns: hit chance and crit at best range with your Aiming, best range, aiming time, recoil, reload speed with straps or pouches, jam chance and noise. A gun now names the rounds it fires and from which magazine, and every part it takes; rounds, magazines and parts name the guns they fit.
-- Clothing: each body part's bite and scratch protection now and with it on, including what you would lose. Bags: capacity, weight reduction, weight on you, run and combat speed.
-- Also food freshness where it is (a fridge, frozen), skill books (XP boost, time to read, too easy or too hard), fishing rods, line, hooks and bait, lights and radios, seeds once the game would tell you, and fire fuel time. Modded items get the same rows.
+- Weapons with a head show their handle and their head separately: condition, wear per hit and hits until each breaks. Melee weapons also show arm strain per hit, worked out from the game's own formula, and their swing. Crit chance reads "Always" for a weapon that always knocks down, as the game rolls it.
+- Guns show their fire mode and what it switches to, warn when there is no magazine in, and compare by rounds per load rather than rounds loaded. Aiming time and recoil are now in seconds.
+- A gun part is set against the part already in its slot on the gun in your hands ("x4 Scope vs Red Dot Sight on your M16"), with its aim and recoil in the same seconds as the gun's.
+- The parts a gun takes and the guns something fits are listed one to a line, yours or what is fitted first in green; a long list shows its first few until you hold Shift.
+- Condition, sharpness and uses bars blend between your own good and bad colours, as the game's bars do, so they follow its colour-blind settings. Food, book and part values are green where they help and red where they hurt.
+- Durations read like "12h 50m", counts change by amounts ("+8 pellets"), and weight shows what an item weighs equipped or on your belt wherever the game's tooltip does.
 
 ### Verification
 
-78 of 78 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, including 25 new item card cases. Played in test worlds with NeatUI Inventory 1.1.1 and without it, across 33 kinds of item: the card beside both tooltips, Shift unfolding, gun, magazine, round and part links, protection by body part, bag run speed. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
+78 of 78 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, including 34 item card cases. Played in test worlds with NeatUI Inventory and without it, with the items set up as in real play: a real sledgehammer swing added exactly the arm strain the card predicted. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
