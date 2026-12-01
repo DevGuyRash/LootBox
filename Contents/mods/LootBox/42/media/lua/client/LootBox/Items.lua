@@ -36,9 +36,10 @@ end
 function Items.eachNearby(player, visit)
     local here, cell = player:getCurrentSquare(), getCell and getCell()
     if not here or not cell then return nil end
+    local x, y, z = here:getX(), here:getY(), here:getZ()
     for dx = -1, 1 do
         for dy = -1, 1 do
-            local square = cell:getGridSquare(here:getX() + dx, here:getY() + dy, here:getZ())
+            local square = cell:getGridSquare(x + dx, y + dy, z)
             local list = square and square:getWorldObjects()
             for index = 0, (list and list:size() or 0) - 1 do
                 local object = list:get(index)
@@ -83,11 +84,15 @@ Watch.__index = Watch
 --   ready  ready(item): the survivor is what we wanted
 --   makes  makes(item): false, or how well a new item fits (true or a number)
 function Items.watch(player, opts)
-    local watch = setmetatable({ player = player, known = {}, interaction = opts.interaction, ready = opts.ready, makes = opts.makes,
+    local watch = setmetatable({ player = player, interaction = opts.interaction, ready = opts.ready, makes = opts.makes,
         id = opts.item and opts.item:getID() }, Watch)
-    local function remember(item) watch.known[item:getID()] = true end
-    Items.eachCarried(player, remember)
-    Items.eachNearby(player, remember)
+    if watch.makes then
+        local known = {}
+        watch.known = known
+        local function remember(item) known[item:getID()] = true end
+        Items.eachCarried(player, remember)
+        Items.eachNearby(player, remember)
+    end
     return watch
 end
 
