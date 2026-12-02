@@ -6,7 +6,10 @@ local Labels = { REST = "rest:", FIRST = "first", LAST = "last", NAME = 28 }
 function Labels.ofType(fullType) return "type:" .. fullType end
 function Labels.ofItem(id, fullType) return "item:" .. tostring(id) .. ":" .. fullType end
 
-function Labels.typeOf(id) return type(id) == "string" and id:match("^type:(.+)$") or nil end
+function Labels.typeOf(id)
+    if type(id) == "string" and #id > 5 and id:sub(1, 5) == "type:" then return id:sub(6) end
+    return nil
+end
 
 -- The item ID and type a label names.
 function Labels.itemOf(id)
@@ -21,14 +24,14 @@ function Labels.direct(id)
 end
 
 function Labels.closeness(id)
-    if Labels.itemOf(id) then return 1 end
-    if Labels.typeOf(id) then return 2 end
     if id == Labels.REST then return 5 end
+    local prefix = id:sub(1, 5)
+    if prefix == "item:" then return Labels.itemOf(id) and 1 or 4 end
+    if prefix == "type:" then return #id > 5 and 2 or 4 end
     return id:sub(1, 7) == "custom:" and 3 or 4
 end
 
--- Kahlua has no next().
-function Labels.none(map)
+Labels.none = table.isempty or function(map)
     for _ in pairs(map) do return false end
     return true
 end
