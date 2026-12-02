@@ -64,17 +64,18 @@ end
 -- that exact item is still theirs to take.
 local function guardFor(instance, kind, read)
     local p, world = instance.player, instance.world
+    local function allowed(item, source, plan)
+        local opts, err = read()
+        if err or not opts or not free(instance) or not safe(p) then return false end
+        if kind == "food" and not opts.autoConsumeCarried then return false end
+        if kind == "fluid" and (not (opts.autoDrinkEquipped or opts.autoConsumeCarried) or not waterEnabled(p)) then return false end
+        if not item then return true end
+        -- What automatic intake itself opened is in the main inventory, whatever opened it.
+        if item:getContainer() ~= p:getInventory() and not Inventory.sourceAccessible(p, opts, world, source) then return false end
+        return Inventory.eligible(p, opts, kind, world, item, plan)
+    end
     return function(item, source, plan)
-        local ok, result = pcall(function()
-            local opts, err = read()
-            if err or not opts or not free(instance) or not safe(p) then return false end
-            if kind == "food" and not opts.autoConsumeCarried then return false end
-            if kind == "fluid" and (not (opts.autoDrinkEquipped or opts.autoConsumeCarried) or not waterEnabled(p)) then return false end
-            if not item then return true end
-            -- What automatic intake itself opened is in the main inventory, whatever opened it.
-            if item:getContainer() ~= p:getInventory() and not Inventory.sourceAccessible(p, opts, world, source) then return false end
-            return Inventory.eligible(p, opts, kind, world, item, plan)
-        end)
+        local ok, result = pcall(allowed, item, source, plan)
         if not ok then Log.fault(nil, "AutoNeeds.guard", result) end
         return ok and result == true
     end
@@ -154,14 +155,13 @@ local function step(instance, opts, read, now)
         and not start(instance,s,opts,read,"food",hunger,now) then s.notBefore = now + COOLDOWN end
 end
 
+local function stillIdle(player) return safe(player) and not player:hasTimedActions() end
+
 function Auto.interruptObservation(instance)
     local s = instance and instance.autoNeeds
     if not s or not s.stock then return end
-    local ok, stillIdle = pcall(function()
-        local p = instance.player
-        return safe(p) and not p:hasTimedActions()
-    end)
-    if not ok or not stillIdle then s.stock = nil end
+    local ok, idle = pcall(stillIdle, instance.player)
+    if not ok or not idle then s.stock = nil end
 end
 
 function Auto.step(instance, options, readOptions, now)

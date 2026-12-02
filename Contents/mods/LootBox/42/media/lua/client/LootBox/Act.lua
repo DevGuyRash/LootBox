@@ -78,8 +78,9 @@ end
 
 function Act.holding(player) return spared[player] ~= nil end
 
-local function waiting(self)
-    for _, entry in ipairs(spared[self.player] or {}) do if self.owned[entry] then return true end end
+local function containsOwned(owned, actions)
+    if not actions then return false end
+    for _, entry in ipairs(actions) do if owned[entry] then return true end end
     return false
 end
 
@@ -214,9 +215,7 @@ end
 -- nil while any of it is queued, then true, or false and the reason.
 function Act:poll()
     local queue = queueOf(self.player)
-    local busy = waiting(self)
-    for action in pairs(self.owned) do if queued(queue, action) then busy = true; break end end
-    if busy then
+    if containsOwned(self.owned, queue.queue) or containsOwned(self.owned, spared[self.player]) then
         if self.performed then
             -- Follow-ups are the game's own; do not wait on them for ever.
             if Clock.now() - self.performedAt < self.limit then return nil end

@@ -119,10 +119,10 @@ function Facts:countMatching(container, filter)
 end
 
 -- One menu asks many of these questions at once, so a snapshot answers them all for a moment.
-local function carriedItems(self)
+local function carriedSnapshot(self)
     local stamp = getTimestampMs and getTimestampMs()
     local snapshot = self.carriedSnapshot
-    if stamp and snapshot and stamp >= snapshot.stamp and stamp - snapshot.stamp < SNAPSHOT_MS then return snapshot.entries end
+    if stamp and snapshot and stamp >= snapshot.stamp and stamp - snapshot.stamp < SNAPSHOT_MS then return snapshot end
     local entries, seen, cursor = {}, {}, 1
     local pending = {{container = call(self.player, "getInventory"), within = {}}}
     while pending[cursor] do
@@ -139,20 +139,36 @@ local function carriedItems(self)
             if inside then pending[#pending + 1] = {container = inside, within = within} end
         end
     end
-    if stamp then self.carriedSnapshot = {stamp = stamp, entries = entries} end
-    return entries
+    snapshot = {stamp = stamp, entries = entries, containers = seen}
+    if stamp then self.carriedSnapshot = snapshot end
+    return snapshot
 end
 
 local function countCarried(self, exclude, matches)
     local total = 0
-    for _, entry in ipairs(carriedItems(self)) do
+    for _, entry in ipairs(carriedSnapshot(self).entries) do
         if not (exclude and entry.within[exclude]) and matches(entry.descriptor) then total = total + 1 end
     end
     return total
 end
 
 function Facts:countCarried(fullType, exclude)
-    return countCarried(self, exclude, function(descriptor) return fullType == nil or descriptor.fullType == fullType end)
+    local snapshot = carriedSnapshot(self)
+    if exclude and not snapshot.containers[exclude] then exclude = nil end
+    if fullType == nil and not exclude then return #snapshot.entries end
+    if not snapshot.types or snapshot.exclude ~= exclude then
+        local types, count = {}, 0
+        for _, entry in ipairs(snapshot.entries) do
+            if not exclude or not entry.within[exclude] then
+                local kind = entry.descriptor.fullType
+                types[kind] = (types[kind] or 0) + 1
+                count = count + 1
+            end
+        end
+        snapshot.types, snapshot.count, snapshot.exclude = types, count, exclude
+    end
+    if fullType == nil then return snapshot.count end
+    return snapshot.types[fullType] or 0
 end
 
 function Facts:countCarriedCategory(id, exclude)
@@ -163,8 +179,9 @@ function Facts:countCarriedCategory(id, exclude)
 end
 
 function Facts:countCarriedFilter(filter)
+    if filter.all == true then return #carriedSnapshot(self).entries end
     return countCarried(self, nil, function(descriptor)
-        return filter.all == true or self.graph ~= nil and self.graph:matchesFilter(filter, descriptor)
+        return self.graph ~= nil and self.graph:matchesFilter(filter, descriptor)
     end)
 end
 
