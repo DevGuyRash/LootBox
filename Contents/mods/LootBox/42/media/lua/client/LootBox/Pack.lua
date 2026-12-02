@@ -31,6 +31,10 @@ local function space(p, s, from, to)
     return least
 end
 
+local function addRoom(nodes, room, node, weight)
+    while node ~= 1 do room[node], node = room[node] + weight, nodes[node].parent end
+end
+
 local function shift(p, s, index, from, to, count)
     local lot, at = p.lots[index], s.at[index]
     local start, weight = lot.start, lot.weight * count
@@ -44,8 +48,8 @@ local function shift(p, s, index, from, to, count)
         if places[from] == 0 then s.spread = s.spread - 1 end
         if places[to] == count then s.spread = s.spread + 1 end
     end
-    while from ~= 1 do s.room[from], from = s.room[from] + weight, p.nodes[from].parent end
-    while to ~= 1 do s.room[to], to = s.room[to] - weight, p.nodes[to].parent end
+    if from ~= 1 then addRoom(p.nodes, s.room, from, weight) end
+    if to ~= 1 then addRoom(p.nodes, s.room, to, -weight) end
 end
 
 local function begin(p)
@@ -195,8 +199,9 @@ local function gather(p, s)
     local function try(index, from, to, count)
         local lot, at = p.lots[index], s.at[index]
         local weight = lot.weight * count
-        local need = weight - space(p, s, from, to)
-        if count <= 0 or need <= 0 then return end
+        local room = space(p, s, from, to)
+        local need = weight - room
+        if need <= 0 then return end
         for other, swap in ipairs(p.lots) do
             local there = s.at[other][to] or 0
             if other ~= index and there > 0 and swap.weight > 0 and swap.fits[from] then
@@ -204,7 +209,7 @@ local function gather(p, s)
                     local net = weight - swap.weight * back
                     if back <= there and back == math.floor(back) and at[from] >= count
                         and (lot.cost[to] - lot.cost[from]) * count <= (swap.cost[to] - swap.cost[from]) * back
-                        and net <= space(p, s, from, to) and -net <= space(p, s, to, from) then
+                        and net <= room and -net <= space(p, s, to, from) then
                         p.work = p.work - 1
                         local cost, spread, moves = s.cost, s.spread, s.moves
                         shift(p, s, index, from, to, count)
@@ -226,7 +231,7 @@ local function gather(p, s)
                     local missing = math.min(here, (lot.start[to] or 0) - (at[to] or 0))
                     if missing > 0 or joins(s, lot, to) then
                         try(index, from, to, here)
-                        if missing ~= here then try(index, from, to, missing) end
+                        if missing > 0 and missing ~= here then try(index, from, to, missing) end
                     end
                 end
             end
@@ -298,9 +303,9 @@ local function exact(p, best)
             -- Things alike go in one order only.
             if (lot.fits[node] or node == 1 and (lot.start[1] or 0) > 0) and lot.weight <= space(p, s, 1, node) then
                 at[piece] = node
-                if node ~= 1 then shift(p, s, index, 1, node, 1) end
+                if node ~= 1 then addRoom(p.nodes, s.room, node, -lot.weight) end
                 place(piece + 1, cost + lot.cost[node], left - lot.weight, pieces[piece + 1] == index and rank or 1)
-                if node ~= 1 then shift(p, s, index, node, 1, 1) end
+                if node ~= 1 then addRoom(p.nodes, s.room, node, lot.weight) end
             end
         end
     end

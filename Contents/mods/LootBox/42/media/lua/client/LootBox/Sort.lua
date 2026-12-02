@@ -28,6 +28,7 @@ local function merge(entries)
 end
 
 return function(list, key)
+    if list[1] == nil or (not key and list[2] == nil) then return list end
     local entries = {}
     for index, value in ipairs(list) do
         local a, b, c

@@ -159,10 +159,12 @@ function Condense.new(world, options)
 end
 
 function Condense:preview()
-    local steps = {}
+    local steps, names = {}, {}
     for _, step in ipairs(self.steps) do
-        steps[#steps + 1] = {itemName = step.item.name, from = self.world:name(self.nodes[step.source].ref),
-            to = self.world:name(self.nodes[step.destination].ref), temporary = step.parked == true}
+        local from, to = step.source, step.destination
+        names[from] = names[from] or self.world:name(self.nodes[from].ref)
+        names[to] = names[to] or self.world:name(self.nodes[to].ref)
+        steps[#steps + 1] = {itemName = step.item.name, from = names[from], to = names[to], temporary = step.parked == true}
     end
     return {steps = steps, eligible = self.eligible, bagCount = self.bagCount, beforeWeight = self.beforeWeight,
         mode = self.options.rebalance and "rebalance" or "pack", estimatedSaving = math.max(0, self.saving), reason = self.reason}
