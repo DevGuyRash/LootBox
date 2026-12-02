@@ -438,12 +438,12 @@ local function allRows(s, what, label, carried, total, picked, source, target)
     return rows
 end
 
-local function sumOpen(s, count)
+local function sumOpen(s, source, sourceFacts, count)
     if not s.openFacts then
         s.openFacts = {}
         for _, entry in ipairs(openContainers(s.playerIndex)) do
             if entry.pane == "loot" and not s.world:owns(entry.container) then
-                local facts = s.world:containerFacts(entry.container)
+                local facts = entry.container == source and sourceFacts or s.world:containerFacts(entry.container)
                 if facts and not facts.locked then s.openFacts[#s.openFacts + 1] = facts end
             end
         end
@@ -455,17 +455,21 @@ end
 
 -- storageOnly: the rows about where it belongs, keeping and categories alone.
 local function itemRows(host, s, items, item, storageOnly)
+    local types, order, picked = {}, {}, #items
+    for _, entry in ipairs(items) do
+        local fullType = entry:getFullType()
+        if not types[fullType] then types[fullType] = true; order[#order + 1] = fullType end
+    end
+    if storageOnly then
+        s.world:pass(function() StorageMenu.item(host, s, items, item, order, tools) end)
+        return
+    end
     local source = item:getContainer()
     local carried = s.world:owns(source)
     local viewed = s.app:currentContainer()
     local target = carried and storage(viewed) and not s.world:owns(viewed) and call(viewed, "isLockedToCharacter", s.player) ~= true and viewed or nil
     local facts = not carried and s.world:containerFacts(source) or nil
     local descriptor, clicked = s.world:describe(item), Log.item(item, s.player)
-    local types, order, picked = {}, {}, #items
-    for _, entry in ipairs(items) do
-        local fullType = entry:getFullType()
-        if not types[fullType] then types[fullType] = true; order[#order + 1] = fullType end
-    end
     local function ofTypes(list)
         local total, mine, everywhere = 0, 0, 0
         for _, fullType in ipairs(list) do
@@ -473,12 +477,8 @@ local function itemRows(host, s, items, item, storageOnly)
             mine = mine + held
             total = total + (carried and held or (facts and facts.types and facts.types[fullType] or 0))
         end
-        if not carried then everywhere = sumOpen(s, function(f) local n = 0; for _, t in ipairs(list) do n = n + (f.types and f.types[t] or 0) end return n end) end
+        if not carried then everywhere = sumOpen(s, source, facts, function(f) local n = 0; for _, t in ipairs(list) do n = n + (f.types and f.types[t] or 0) end return n end) end
         return total, mine, everywhere
-    end
-    if storageOnly then
-        s.world:pass(function() StorageMenu.item(host, s, items, item, order, tools) end)
-        return
     end
     local total, mine, everywhere = ofTypes(order)
     local label = #order == 1 and tostring(item:getName()) or (#order .. " selected types")
@@ -486,7 +486,7 @@ local function itemRows(host, s, items, item, storageOnly)
     if home and (not home.container or home.carried) then home = nil end
     group(host, "all", "All " .. label .. " (" .. total .. ")",
         allRows(s, { filter = { ids = {}, types = order, all = false }, clicked = clicked, mine = mine, everywhere = everywhere, kind = facts and facts.kind,
-                home = home, homes = carried and s.world:storageAccepts(descriptor) and #order > 1 },
+                home = home, homes = carried and #order > 1 and s.world:storageAccepts(descriptor) },
             label .. " (" .. total .. ")", carried, total, picked, source, target), item)
 
     if #order == 1 and s.preferences.categoryShortcuts then
@@ -500,7 +500,7 @@ local function itemRows(host, s, items, item, storageOnly)
             local amount = carried and held or here
             if amount > total then
                 local name = App.categoryName(entry.id)
-                local open = carried and 0 or sumOpen(s, function(f) return f.categories and f.categories[entry.id] or 0 end)
+                local open = carried and 0 or sumOpen(s, source, facts, function(f) return f.categories and f.categories[entry.id] or 0 end)
                 group(host, "category", "All " .. name .. " (" .. amount .. ")",
                     allRows(s, { filter = oneCategory(entry.id), clicked = clicked, mine = held, everywhere = open, kind = facts and facts.kind,
                             homes = carried and s.world:storageAccepts(descriptor) },

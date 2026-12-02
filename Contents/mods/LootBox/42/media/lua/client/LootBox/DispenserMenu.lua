@@ -39,7 +39,7 @@ end
 function Menu.nearby(index,app) return Log.guard("DispenserMenu.nearby",captureChoices,index,app) or {} end
 function Menu.targets(choices,source,world)
     local result={}
-    if source and source.scope~="loot" and source.pourSignature and not Inventory.reserved(world,source.item) then
+    if source and source.scope~="loot" and source.pourSignature and choices[1] and not Inventory.reserved(world,source.item) then
         for _,choice in ipairs(choices) do
             if Log.guard("Dispenser.canFill",Feature.canFill,source,choice.bottle) then result[#result+1]=choice end
         end
@@ -74,17 +74,18 @@ end
 -- What one bottle can be filled from: every source of one liquid at once, or one.
 local function donorRows(ctx,anchor,bottle,donors,truncated)
     local rows,liquids={},{}
+    local groupDonors=anchor.kind=="mounted" and not truncated
     for _,e in ipairs(donors) do
         local how=relation(e,bottle)
         local liquid=Inventory.liquid(e.fluid)
-        local title=Inventory.vesselName(e)
-        if liquid then title=title.." ("..liquid..")" end
-        title=title..", "..litres(e.amount,e.capacity)
+        local kind=Inventory.vesselName(e)
+        if liquid then kind=kind.." ("..liquid..")" end
+        local title=kind..", "..litres(e.amount,e.capacity)
         if how=="mixes" then title=title.." (mixes with "..(contents(bottle.state) or "other liquid")..")" end
-        rows[#rows+1]={title=title,kind=Inventory.vesselName(e)..(liquid and " ("..liquid..")" or ""),place=e.place,item=e.item,
+        rows[#rows+1]={title=title,kind=kind,place=e.place,item=e.item,
             tip="From "..e.label..". Takes the bottle, pours and fits the same bottle again.",
             start=start(ctx,anchor,e,bottle)}
-        if how~="mixes" and not truncated then
+        if groupDonors and how~="mixes" then
             local group
             for _,known in ipairs(liquids) do if Inventory.sameLiquid(known.mix,e.pourSignature) then group=known;break end end
             if not group then group={mix=e.pourSignature,name=liquid or "liquid",sources={}};liquids[#liquids+1]=group end
@@ -94,7 +95,7 @@ local function donorRows(ctx,anchor,bottle,donors,truncated)
     Rows.disambiguate(rows)
     for index=#liquids,1,-1 do
         local group=liquids[index]
-        if #group.sources>1 and anchor.kind=="mounted" then
+        if #group.sources>1 then
             table.insert(rows,1,{title="Fill from all "..group.name.." ("..#group.sources..")",texture=TANK,
                 tip="Takes the bottle once and pours these in order until it is full, then fits it again.",
                 start=start(ctx,anchor,group.sources,bottle)})

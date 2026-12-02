@@ -18,12 +18,17 @@ local function call(object, method, ...)
     if ok then return value end
 end
 
+local function labelKey(s, container)
+    if not container or call(container, "getType") == "floor" or container == s.player:getInventory()
+        or call(container, "isLockedToCharacter", s.player) == true then return end
+    local parent = call(container, "getParent")
+    if parent and instanceof(parent, "IsoDeadBody") or s.world:isTrash(container) then return end
+    return s.world:key(container)
+end
+
 -- Whether a container can be labelled at all.
 function Menu.labelable(s, container)
-    if not container or call(container, "getType") == "floor" or container == s.player:getInventory()
-        or call(container, "isLockedToCharacter", s.player) == true then return false end
-    local parent = call(container, "getParent")
-    return not (parent and instanceof(parent, "IsoDeadBody")) and not s.world:isTrash(container) and s.world:key(container) ~= nil
+    return labelKey(s, container) ~= nil
 end
 
 -- An item has one place, so its mark is not copied to a second one.
@@ -149,10 +154,12 @@ end
 local function places(s, tools)
     if s.places then return s.places end
     local open, seen, others = {}, {}, {}
+    local entries = tools.openContainers(s.playerIndex)
     for _, pane in ipairs({ "loot", "inventory" }) do
-        for _, entry in ipairs(tools.openContainers(s.playerIndex)) do
-            if entry.pane == pane and Menu.labelable(s, entry.container) then
-                seen[s.world:key(entry.container)] = true
+        for _, entry in ipairs(entries) do
+            local key = entry.pane == pane and labelKey(s, entry.container)
+            if key then
+                seen[key] = true
                 open[#open + 1] = { container = entry.container, target = entry.container }
             end
         end
@@ -186,20 +193,19 @@ local function placeRows(host, s, tools, item, has, set)
         local container = place.container
         return not container or call(container, "isItemAllowed", item) ~= false and call(container, "isInside", item) ~= true
     end
-    local function add(icon, place)
-        local on = has(place.target)
+    local function add(icon, place, on)
         highlight(host:check(icon, place.name, on, function() set(place, not on) end), s, place.container)
     end
     local count = 0
     for _, place in ipairs(listed.open) do
         -- A ticked one is always listed, so that it can be unticked.
-        if has(place.target) then add("put", place)
-        elseif count < MAX_OPEN and takes(place) then count = count + 1; add("put", place) end
+        if has(place.target) then add("put", place, true)
+        elseif count < MAX_OPEN and takes(place) then count = count + 1; add("put", place, false) end
     end
     count = 0
     for _, place in ipairs(listed.others) do
-        if has(place.target) then add("belongs", place)
-        elseif count < MAX_OTHER and takes(place) then count = count + 1; add("belongs", place) end
+        if has(place.target) then add("belongs", place, true)
+        elseif count < MAX_OTHER and takes(place) then count = count + 1; add("belongs", place, false) end
     end
 end
 
