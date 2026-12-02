@@ -84,10 +84,20 @@ function GameWindows.menuKeyPress(menu, key)
     return true
 end
 -- Every menu the game shows comes from these two: the player's menu and its
--- submenus. With the option off they do not ask for keys, as the game made them;
--- the player's menu is made once, so turning the option off takes effect here too.
+-- submenus. Only a menu LootBox made ask for keys is set back when the option is
+-- off; the player's menu is made once, so turning it off takes effect here too,
+-- and a menu another mod made ask for keys keeps asking.
 function GameWindows.wantsKeys(menu)
-    if menu then menu:setWantKeyEvents(App.preference("escapeClosesMenus") ~= false) end
+    if not menu then return menu end
+    if App.preference("escapeClosesMenus") ~= false then
+        if menu.wantKeyEvents ~= true then
+            menu.lootBoxKeys = true
+            menu:setWantKeyEvents(true)
+        end
+    elseif menu.lootBoxKeys then
+        menu.lootBoxKeys = nil
+        menu:setWantKeyEvents(false)
+    end
     return menu
 end
 

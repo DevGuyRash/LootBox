@@ -417,6 +417,9 @@ test("with the option off menus are left as the game made them", function()
     assert(show(0).wantKeyEvents == true, "Turned on, the same menu asks again")
     App.preferences.escapeClosesMenus = false
     assert(show(0).wantKeyEvents == false, "Turned off during play, the menu the game made once stops asking")
+    local other = show(0)
+    other:setWantKeyEvents(true)
+    assert(show(0).wantKeyEvents == true, "A menu another mod made ask for keys keeps asking")
 end)
 
 test("other keys, the option off and a controller player's menu leave keys to the game", function()

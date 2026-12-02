@@ -559,7 +559,7 @@ test("a spent Escape stays held until the key comes up, separately from the grac
     clock = 92500; App.escapeHoldTick()
     assert(App.escapeHeld(0) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
     held = false; App.escapeHoldTick()
-    assert(not App.escapeHeld(0), "Released, even with the game paused, which stops the ordinary tick")
+    assert(not App.escapeHeld(0), "Released")
     held = true; App.spendEscape(0); App.reset()
     assert(not App.escapeHeld(0), "Leaving the world forgets it")
     Keyboard, getCore, isKeyDown = nil, nil, nil
