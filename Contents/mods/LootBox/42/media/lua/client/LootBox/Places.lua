@@ -127,8 +127,9 @@ local function between(cell, a, b, wantOpen, measureOnly)
         length = length + span
         if measureOnly or open or walked and not wantOpen then return end
         for _ = 1, span do
-            local from, to = cell:getGridSquare(x1, y1, z), cell:getGridSquare(x2, y2, z)
-            if not from or not to then unknown = unknown or z == 0 or unseen(cell, x1, y1) or unseen(cell, x2, y2)
+            local from = cell:getGridSquare(x1, y1, z)
+            local to = from and cell:getGridSquare(x2, y2, z)
+            if not to then unknown = unknown or z == 0 or unseen(cell, x1, y1) or unseen(cell, x2, y2)
             elseif from:isDoorTo(to) then
                 walked = true
                 if not wantOpen then return end
@@ -231,9 +232,9 @@ end
 
 -- The rooms one can walk between, as groups, before small sealed-off pieces join their surroundings.
 -- Rooms of one floor by 16-tile cells, so a room meets only the rooms near it.
-local CELL = 16
+local CELL, empty = 16, {}
 local function index(list)
-    local cells = {}
+    local cells, seen, query = {}, {}, 0
     for _, room in ipairs(list) do
         if room.x then
             for cx = math.floor((room.x - 1) / CELL), math.floor(room.x2 / CELL) do
@@ -245,14 +246,14 @@ local function index(list)
             end
         end
     end
-    return function(room, visit)
-        local seen = {}
+    return function(room, after, visit)
+        query = query + 1
         for cx = math.floor((room.x - 1) / CELL), math.floor(room.x2 / CELL) do
             for cy = math.floor((room.y - 1) / CELL), math.floor(room.y2 / CELL) do
-                for _, other in ipairs(cells[cx * 100000 + cy] or {}) do
-                    if not seen[other] and other.x <= room.x2 and room.x <= other.x2 and other.y <= room.y2 and room.y <= other.y2 then
-                        seen[other] = true
-                        visit(other)
+                for _, other in ipairs(cells[cx * 100000 + cy] or empty) do
+                    if other.index > after and seen[other.index] ~= query then
+                        seen[other.index] = query
+                        if other.x <= room.x2 and room.x <= other.x2 and other.y <= room.y2 and room.y <= other.y2 then visit(other) end
                     end
                 end
             end
@@ -274,8 +275,7 @@ local function connect(rooms, cell)
     for _, a in ipairs(rooms) do
         pause()
         if a.x then
-            near[a.z](a, function(b)
-                if b.index <= a.index then return end
+            near[a.z](a, a.index, function(b)
                 -- Whether it is open matters only between rooms of one kind, which become one room;
                 -- rooms already known to be joined need no more than the length of their wall.
                 local same = a.name == b.name
@@ -295,7 +295,7 @@ local function connect(rooms, cell)
         pause()
         if byZ[room.z + 1] and room.x then
             local nearby, partners, apart = {}, {}, false
-            near[room.z + 1](room, function(other)
+            near[room.z + 1](room, 0, function(other)
                 nearby[#nearby + 1] = other
                 apart = apart or find(room.index) ~= find(other.index)
                 if sharesGround(room, other) then

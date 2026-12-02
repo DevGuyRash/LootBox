@@ -1472,6 +1472,20 @@ case("a fixture that moves up takes its labels, name and order along", function(
     assert(f.state.containerLabels[key] == nil and f.state.storage[key] == nil)
 end)
 
+case("listing storage follows a moved crate's labels without showing the removed crate", function(f)
+    local tile = f.square(4, 0)
+    local lower, upper = f.crate(tile, "crate"), f.crate(tile, "crate")
+    f.world:_observe(lower); f.world:_observe(upper)
+    local lowerKey = assert(f.world:key(lower))
+    labelled(f, upper, "native:Food")
+    table.remove(tile.objects, 1)
+    local storages = f.world:storages()
+    assert(#storages == 1 and storages[1].key == lowerKey and storages[1].labels[1] == "native:Food")
+    assert(storages[1].container == nil)
+    f.world:_observe(upper)
+    assert(f.world:storages()[1].container == upper)
+end)
+
 case("a name given in the game is shown and remembered, and the plain name is no name", function(f)
     local crate = labelled(f, f.crate(f.square(4, 0), "crate"), "native:Food")
     function crate:getCustomName() return self.custom end

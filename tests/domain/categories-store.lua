@@ -225,6 +225,18 @@ case("Documents written before plain text was stored as it is stay readable", fu
     same(assert(Store.decode(old)), {count = 3.5, keep = {["12"] = true}, labels = {["world:1:2:0:3:crate:0:crate"] = {"native:Food", "custom:1"}}})
 end)
 
+case("A large saved value retains its Adler-32 checksum", function()
+    local name = string.rep("Z", 8192)
+    local document = "LBD1|a159457f|m1:r4:namer8192:" .. name
+    equal(assert(Store.encode({name = name})), document)
+    equal(assert(Store.decode(document)).name, name)
+end)
+
+case("A false value still occupies its key in a saved table", function()
+    local value, err = Store.decode("LBD1|1c8b043d|m2:r1:anr1:ay")
+    assert(not value and err:find("Duplicate saved table key", 1, true))
+end)
+
 case("Plain text is stored once per character, and any text survives", function()
     local key = "world:10234:9876:0:#0:furniture_storage_01_12:0:crate"
     local text = assert(Store.encode({[key] = {"native:Food"}}))

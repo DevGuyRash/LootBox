@@ -23,14 +23,16 @@ local Sort = require "LootBox/Sort"
 local GLANCE_MS = 1000
 local Storage = {HOME_RANGE = 20}
 
-local function eachKey(state, visit)
-    local keys, seen = {}, {}
-    for _, field in ipairs({"containerLabels", "storage"}) do
-        for key in pairs(state[field] or {}) do
-            if not seen[key] and key:sub(1, 7) ~= "player:" then seen[key] = true; keys[#keys + 1] = key end
-        end
+local function storageKeys(state)
+    local keys, labels = {}, state.containerLabels
+    for key in pairs(labels) do
+        if key:sub(1, 7) ~= "player:" then keys[#keys + 1] = key end
     end
-    for _, key in ipairs(Sort(keys)) do visit(key) end
+    for key in pairs(state.storage) do
+        if labels[key] == nil and key:sub(1, 7) ~= "player:" then keys[#keys + 1] = key end
+    end
+    if #keys > 1 then Sort(keys) end
+    return keys
 end
 
 local function pointOf(key)
@@ -55,13 +57,15 @@ local function fixture(container)
         and not call(container, "getVehiclePart") and not instanceof(parent, "IsoGameCharacter") and not instanceof(parent, "IsoDeadBody")
 end
 
+local function fixtureName(container)
+    local name = call(container, "getCustomName")
+    return type(name) == "string" and name ~= "" and name ~= Storage.plainName(container) and name or nil
+end
+
 -- The name the player gave a container, if any.
 function Storage:givenName(container)
     if not container or call(container, "getType") == "floor" then return nil end
-    if fixture(container) then
-        local name = call(container, "getCustomName")
-        return type(name) == "string" and name ~= "" and name ~= Storage.plainName(container) and name or nil
-    end
+    if fixture(container) then return fixtureName(container) end
     if Labels.none(self.state.storage) or call(container, "getContainingItem") then return nil end
     local key = self:key(container)
     return key and self.state.storage[key] and self.state.storage[key].name or nil
@@ -85,22 +89,25 @@ end
 
 function Storage:storages()
     return self:pass(function()
-        local result, here = {}, squarePoint(call(self.player, "getCurrentSquare"))
+        local keys = storageKeys(self.state)
+        if #keys == 0 then return {} end
+        local result, checked, here = {}, {}, squarePoint(call(self.player, "getCurrentSquare"))
         local function live(key)
             local container = self.endpoints[key]
-            return container and self:valid(container) and container or nil
+            if container and checked[key] ~= container then
+                if not self:valid(container) or self:key(container) ~= key then return nil end
+                checked[key] = container
+            end
+            return container
         end
         -- Asking a container for its key lets one that was moved up take its labels along.
-        eachKey(self.state, function(key)
+        for _, key in ipairs(keys) do live(key) end
+        for _, key in ipairs(storageKeys(self.state)) do
+            local details = self.state.storage[key] or {}
             local container = live(key)
-            if container then self:key(container) end
-        end)
-        eachKey(self.state, function(key)
-            local container, details = live(key), self.state.storage[key] or {}
-            if container and self:key(container) ~= key then container = nil end
             local given = details.name
             if container and fixture(container) then
-                given = self:givenName(container)
+                given = fixtureName(container)
                 -- Remembered for when it is out of sight.
                 if given ~= details.name and (Labels.details({name = given}) or {}).name ~= details.name then
                     details = Labels.details({name = given, order = details.order}) or {}
@@ -118,8 +125,9 @@ function Storage:storages()
             -- A floor away is further than it looks on the map.
             entry.away = entry.tiles + (here and point and not entry.carried and math.abs(here.z - point.z) * 10 or 0)
             result[#result + 1] = entry
-        end)
-        return Sort(result, function(entry) return entry.away, entry.key end)
+        end
+        if #result > 1 then Sort(result, function(entry) return entry.away, entry.key end) end
+        return result
     end)
 end
 
@@ -181,7 +189,8 @@ function Storage:storageFor(item, pass, destination, descriptor)
             end
         end
         -- storages() is nearest first, and equals keep their order.
-        pass.accepted[id] = Sort(accepted, score)
+        if #accepted > 1 then Sort(accepted, score) end
+        pass.accepted[id] = accepted
     end
     return accepted
 end
@@ -229,8 +238,8 @@ end
 
 -- Where it may go from where it lies, best first. What has a place moves on only to a closer one.
 -- Something of the player's own whose place is a bag they carry stays with them.
-function Storage:placesFor(item, pass, destination, mine)
-    local descriptor = self:describe(item)
+function Storage:placesFor(item, pass, destination, mine, descriptor)
+    descriptor = descriptor or self:describe(item)
     local placed, result = self:placement(item, destination, pass.graph, descriptor), {}
     if placed == 0 then return result, placed end
     for _, entry in ipairs(self:storageFor(item, pass, destination, descriptor)) do
@@ -247,8 +256,8 @@ function Storage:placesFor(item, pass, destination, mine)
     return result, placed
 end
 
-function Storage:homes(item)
-    local places, placed = self:placesFor(item, self:glance(), nil, self:owns(call(item, "getContainer")))
+function Storage:homes(item, descriptor)
+    local places, placed = self:placesFor(item, self:glance(), nil, self:owns(call(item, "getContainer")), descriptor)
     if not placed then return places, false end
     local result = {}
     for _, entry in ipairs(places) do
@@ -267,7 +276,10 @@ function Storage:home(item)
         if storage.carried and #homes == 1 then return storage, placed end
         if takes(self, storage, item) then
             local value = not storage.container and 3 or storage.tiles <= Storage.HOME_RANGE and 1 or 2
-            if not score or value < score then best, score = storage, value end
+            if not score or value < score then
+                best, score = storage, value
+                if value == 1 then break end
+            end
         end
     end
     return best, placed, not best and homes[1] and homes[1].storage or nil
@@ -321,7 +333,7 @@ function Storage:putAway(fixed, only)
         for _, record in ipairs(self:records(call(self.player, "getInventory"), true)) do
             local item = record.item
             local weight = (not only or only[tostring(call(item, "getID"))]) and not self:protected(item) and (call(item, "getUnequippedWeight") or 0)
-            for _, home in ipairs(weight and self:homes(item) or {}) do
+            for _, home in ipairs(weight and self:homes(item, record.descriptor) or {}) do
                 local container = home.storage.container
                 if self:atHand(home.storage, near) and takes(self, home.storage, item) then
                     local used = (call(container, "getCapacityWeight") or 0) + (promised[container] or 0)
@@ -350,8 +362,8 @@ function Storage:_fitting(container)
         local item = record.item
         if record.source ~= container and call(container, "isInside", item) ~= true and not self:protected(item)
             and call(container, "isItemAllowed", item) ~= false then
-            local rank = closest(nil, labels, self.graph, self:describe(item))
-            local first = rank == REST and self:storageFor(item, self:glance())[1]
+            local rank = closest(nil, labels, self.graph, record.descriptor)
+            local first = rank == REST and self:storageFor(item, self:glance(), nil, record.descriptor)[1]
             if rank and not (first and first.closeness < 3) then result[#result + 1] = item end
         end
     end
@@ -363,7 +375,7 @@ function Storage:contentsHaveHomes(container)
     return self:pass(function()
         for _, record in ipairs(self:records(container, false)) do
             if not self:protected(record.item) then
-                for _, home in ipairs(self:homes(record.item)) do if home.storage.container then return true end end
+                for _, home in ipairs(self:homes(record.item, record.descriptor)) do if home.storage.container then return true end end
             end
         end
         return false
