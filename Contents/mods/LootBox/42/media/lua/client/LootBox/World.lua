@@ -39,7 +39,8 @@ end
 
 local function copy(array)
     local result = {}
-    for _, value in ipairs(array or {}) do result[#result + 1] = value end
+    if not array then return result end
+    for _, value in ipairs(array) do result[#result + 1] = value end
     return result
 end
 
@@ -160,8 +161,6 @@ local function distanceFrom(player)
         return dx * dx + dy * dy + dz * dz * 100
     end
 end
-
-local function distance(player, square) return distanceFrom(player)(square) end
 
 local function byDistance(self, containers)
     local away = distanceFrom(self.player)
@@ -288,9 +287,14 @@ function World:owns(container)
 end
 
 function World:canAccess(container)
-    local square = call(container, "getType") == "floor" and call(self.player, "getCurrentSquare") or self:square(container)
-    return self:valid(container) and (self:owns(container) or (square ~= nil and permitted(self.player, square)))
-        and call(container, "isLockedToCharacter", self.player) ~= true
+    local valid = self:valid(container)
+    if not valid then return valid end
+    local allowed = self:owns(container)
+    if not allowed then
+        local square = call(container, "getType") == "floor" and call(self.player, "getCurrentSquare") or self:square(container)
+        allowed = square ~= nil and permitted(self.player, square)
+    end
+    return allowed and call(container, "isLockedToCharacter", self.player) ~= true
 end
 
 local function directMember(container, item)
@@ -523,19 +527,23 @@ function World:safeStagingContainers()
     return byDistance(self, result)
 end
 
+local function sourceSquare(container, parent)
+    return call(container, "getSourceGrid") or call(container, "getSquare") or call(parent or call(container, "getParent"), "getSquare")
+end
+
 function World:square(container)
-    local visited = {}
-    while container and not visited[container] do
-        visited[container] = true
+    local visited
+    while container and not (visited and visited[container]) do
         if self:owns(container) then return call(self.player, "getCurrentSquare") or call(self.player, "getSquare") end
         local item = call(container, "getContainingItem")
         if item then
             local square = call(call(item, "getWorldItem"), "getSquare") or call(item, "getSquare")
             if square then return square end
+            visited = visited or {}
+            visited[container] = true
             container = call(item, "getContainer")
         else
-            return call(container, "getSourceGrid") or call(container, "getSquare")
-                or call(call(container, "getParent"), "getSquare")
+            return sourceSquare(container)
         end
     end
 end
@@ -567,8 +575,9 @@ function World:valid(container)
             and call(vehicle, "getPartByIndex", call(part, "getIndex")) == part
     end
     local parent = call(container, "getParent")
-    local square = self:square(container)
-    if not parent or not loaded(square) then return false end
+    if not parent then return false end
+    local square = sourceSquare(container, parent)
+    if not loaded(square) then return false end
     local slot = call(parent, "getContainerIndex", container)
     if slot == nil or slot < 0 or call(parent, "getContainerByIndex", slot) ~= container then return false end
     if instance(parent, "IsoDeadBody") then return (call(parent, "getStaticMovingObjectIndex") or -1) >= 0 end
@@ -598,7 +607,8 @@ function World:_rawKey(container)
         if resolved ~= vehicle then return nil, err end
         return "vehicle:" .. tostring(keyId) .. ":" .. script .. ":" .. tostring(call(part, "getId"))
     end
-    if call(container, "getType") == "floor" then return nil, "Floor locations cannot carry container labels" end
+    local kind = call(container, "getType")
+    if kind == "floor" then return nil, "Floor locations cannot carry container labels" end
     local parent = call(container, "getParent")
     local square = self:square(container)
     local point = squareId(square)
@@ -608,7 +618,7 @@ function World:_rawKey(container)
     if slot == nil or index == nil or slot < 0 or index < 0 then return nil, "Container is no longer in the world" end
     local sprite = spriteName(parent)
     return (corpse and "corpse:" or "world:") .. point .. ":#" .. rankOf(objectsOf(square, corpse), parent, sprite) .. ":" .. sprite
-        .. ":" .. tostring(slot) .. ":" .. tostring(call(container, "getType"))
+        .. ":" .. tostring(slot) .. ":" .. tostring(kind)
 end
 
 function World:key(container)
@@ -649,10 +659,10 @@ function World:name(container)
     return Storage.plainName(container)
 end
 
-function World:describe(item)
-    local id = self:itemId(item)
+function World:describe(item, id)
+    id = id or self:itemId(item)
     return {fullType = tostring(call(item, "getFullType") or ""), categoryId = Catalog.categoryId(item),
-        labels = copy(id and self.state.itemLabels[id] or {})}
+        labels = copy(id and self.state.itemLabels[id])}
 end
 
 local function guarded(self, item, options)
@@ -741,37 +751,40 @@ function World:_observeVehicle(vehicle)
     if id == nil then return end
     self.vehicles[tostring(id)] = vehicle
     local previous = self.state.vehicle
+    if type(previous) ~= "table" then return end
     local keyId, script = vehicleIdentity(vehicle)
-    if type(previous) == "table" and previous.keyId == keyId and previous.script == script then self:vehicle() end
+    if previous.keyId == keyId and previous.script == script then self:vehicle() end
 end
 
-function World:_observe(container)
+function World:_observe(container, observedVehicle)
     if not self:valid(container) or container == call(self.player, "getInventory") then return end
     local key = self:key(container)
     if not key then return end
     local parent = call(container, "getParent")
     local square = self:square(container)
     local previous = self.anchors[key]
-    if previous and previous.square == square and previous.parent ~= parent and key:sub(1, 8) ~= "vehicle:" then
-        if Labels.clear(self.state, key) then self.dirty = true end
+    if not previous or previous.square ~= square or previous.parent ~= parent then
+        if previous and previous.square == square and key:sub(1, 8) ~= "vehicle:" then
+            if Labels.clear(self.state, key) then self.dirty = true end
+        end
+        self.anchors[key] = {parent = parent, square = square}
     end
-    self.anchors[key] = {parent = parent, square = square}
     self.endpoints[key] = container
     local part = call(container, "getVehiclePart")
     if part then
         local vehicle = call(part, "getVehicle")
-        if vehicle then self:_observeVehicle(vehicle) end
+        if vehicle and vehicle ~= observedVehicle then self:_observeVehicle(vehicle) end
     end
 end
 
-function World:_containers(square, observe)
-    local result, seen = {}, {}
-    if not square or not permitted(self.player, square) then return result end
-    local function add(container)
-        if container and not seen[container] and call(container, "isLockedToCharacter", self.player) ~= true then
+local function readContainers(self, square, observe, result)
+    local seen
+    local function add(container, observedVehicle)
+        if container and not (seen and seen[container]) and call(container, "isLockedToCharacter", self.player) ~= true then
+            seen = seen or {}
             seen[container] = true
-            result[#result + 1] = container
-            if observe then self:_observe(container) end
+            if result then result[#result + 1] = container end
+            if observe then self:_observe(container, observedVehicle) end
         end
     end
     local objects = call(square, "getObjects")
@@ -786,7 +799,9 @@ function World:_containers(square, observe)
         local object = at(moving, index)
         if instance(object, "BaseVehicle") then
             if observe then self:_observeVehicle(object) end
-            for slot = 0, (call(object, "getPartCount") or 0) - 1 do add(call(call(object, "getPartByIndex", slot), "getItemContainer")) end
+            for slot = 0, (call(object, "getPartCount") or 0) - 1 do
+                add(call(call(object, "getPartByIndex", slot), "getItemContainer"), object)
+            end
         end
     end
     local ground = call(square, "getWorldObjects")
@@ -794,7 +809,18 @@ function World:_containers(square, observe)
         local item = call(at(ground, index), "getItem")
         if isBag(item) then add(call(item, "getInventory")) end
     end
+end
+
+function World:_containers(square, observe)
+    local result = {}
+    if square and permitted(self.player, square) then readContainers(self, square, observe, result) end
     return result
+end
+
+local function observeSeen(self, square, playerNum)
+    if square and call(square, "isSeen", playerNum) == true and permitted(self.player, square) then
+        readContainers(self, square, true)
+    end
 end
 
 function World:_scope(request)
@@ -821,8 +847,8 @@ function World:_scope(request)
     return Sort(squares, distanceFrom(self.player))
 end
 
-function World:records(container, includeBags)
-    local result, visited, seen, pending = {}, {}, {}, {container}
+local function readContents(self, container, includeBags, collect)
+    local visited, seen, pending = {}, {}, {container}
     local cursor = 1
     while cursor <= #pending do
         local source = pending[cursor]
@@ -836,14 +862,22 @@ function World:records(container, includeBags)
                 if item and not seen[id or item] then
                     from = from or self:name(source)
                     seen[id or item] = true
-                    result[#result + 1] = {item = item, source = source, descriptor = self:describe(item),
-                        groundSquare = call(call(item, "getWorldItem"), "getSquare"),
-                        itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = from}
+                    if collect then
+                        collect({item = item, source = source, descriptor = self:describe(item, id),
+                            groundSquare = call(call(item, "getWorldItem"), "getSquare"),
+                            itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = from}, id or item)
+                    end
                     if includeBags and isBag(item) then pending[#pending + 1] = call(item, "getInventory") end
                 end
             end
         end
     end
+    return pending
+end
+
+function World:records(container, includeBags)
+    local result = {}
+    readContents(self, container, includeBags, function(record) result[#result + 1] = record end)
     return result
 end
 
@@ -907,19 +941,27 @@ function World:_scan(request, squares)
     local result = {items = {}, sources = {}, warnings = {}}
     local seen, itemSeen = {}, {}
     local labeled = request.scope == "labeled" or (request.sourceLabels ~= nil and #request.sourceLabels > 0)
-    local floor = ISInventoryPage and ISInventoryPage.GetFloorContainer
-        and ISInventoryPage.GetFloorContainer(call(self.player, "getPlayerNum")) or nil
+    local playerNum = call(self.player, "getPlayerNum")
+    local floor = ISInventoryPage and ISInventoryPage.GetFloorContainer and ISInventoryPage.GetFloorContainer(playerNum) or nil
     local function ground(square)
         local objects = call(square, "getWorldObjects")
         for index = 0, size(objects) - 1 do
             local item = call(at(objects, index), "getItem")
-            local key = item and (self:itemId(item) or item)
+            local id = item and self:itemId(item)
+            local key = id or item
             if key and not itemSeen[key] then
                 itemSeen[key] = true
-                result.items[#result.items + 1] = {item = item, source = floor, descriptor = self:describe(item), groundSquare = square,
+                result.items[#result.items + 1] = {item = item, source = floor, descriptor = self:describe(item, id), groundSquare = square,
                     itemName = tostring(call(item, "getName") or call(item, "getFullType") or "Item"), from = "Floor"}
             end
         end
+    end
+    local function collect(record, key)
+        if itemSeen[key] then return end
+        itemSeen[key] = true
+        if record.groundSquare and not permitted(self.player, record.groundSquare) then
+            result.warnings[#result.warnings + 1] = "Safehouse permissions do not allow this floor item: " .. record.itemName
+        else result.items[#result.items + 1] = record end
     end
     local function source(container)
         if not container or seen[container] or not self:valid(container) or not self:sourceMatches(container, request) then return end
@@ -935,15 +977,7 @@ function World:_scan(request, squares)
             result.warnings[#result.warnings + 1] = self:name(container) .. " needs native exploration after approach"
             return
         end
-        for _, record in ipairs(self:records(container, request.includeBags == true and request.scope ~= "lootPane")) do
-            local key = self:itemId(record.item) or record.item
-            if not itemSeen[key] then
-                itemSeen[key] = true
-                if record.groundSquare and not permitted(self.player, record.groundSquare) then
-                    result.warnings[#result.warnings + 1] = "Safehouse permissions do not allow this floor item: " .. record.itemName
-                else result.items[#result.items + 1] = record end
-            end
-        end
+        readContents(self, container, request.includeBags == true and request.scope ~= "lootPane", collect)
     end
     if request.scope == "inventory" or request.scope == nil or (request.includeInventory and request.scope ~= "lootPane") then source(call(self.player, "getInventory")) end
     if request.scope == "container" then
@@ -986,7 +1020,7 @@ function World:_scan(request, squares)
     end
     for _, square in ipairs(squares) do
         if permitted(self.player, square) then
-            local observed = call(square, "isSeen", call(self.player, "getPlayerNum")) == true
+            local observed = call(square, "isSeen", playerNum) == true
             local containers = self:_containers(square, observed)
             if request.scope ~= "reach" then
                 for _, container in ipairs(containers) do
@@ -1109,8 +1143,9 @@ end
 function World:sectionTarget(section)
     local best, score
     local cx, cy = (section.x1 + section.x2 - 1) / 2, (section.y1 + section.y2 - 1) / 2
+    local cell = getCell()
     for y = section.y1, section.y2 - 1 do for x = section.x1, section.x2 - 1 do
-        local square = getCell():getGridSquare(x, y, section.z)
+        local square = cell:getGridSquare(x, y, section.z)
         if square and (not section.room or call(call(square, "getRoom"), "getRoomDef") == section.room)
             and permitted(self.player, square) and call(square, "getFloor") and call(square, "isFree", false) then
             local value = (x - cx) ^ 2 + (y - cy) ^ 2
@@ -1132,8 +1167,10 @@ function World:walkTargets(point, visited, place)
     local direct = cell:getGridSquare(point.x, point.y, point.z)
     if direct then
         if not permitted(self.player, direct) then return nil, "Permission does not allow this destination" end
-        local owner = call(call(call(direct, "getRoom"), "getRoomDef"), "getBuilding")
-        if buildings and not (owner and buildings[owner]) then return nil, "The survey waypoint is outside the place being searched" end
+        if buildings then
+            local owner = call(call(call(direct, "getRoom"), "getRoomDef"), "getBuilding")
+            if not (owner and buildings[owner]) then return nil, "The survey waypoint is outside the place being searched" end
+        end
         return {point}, true
     end
     local z = point.z
@@ -1142,14 +1179,15 @@ function World:walkTargets(point, visited, place)
     local before = (point.x - current.x) ^ 2 + (point.y - current.y) ^ 2
     -- Returns whether the tile was loaded and worth a closer look.
     local function consider(x, y, level, owned)
-        local id = x .. ":" .. y .. ":" .. level
         local remaining = (point.x - x) ^ 2 + (point.y - y) ^ 2
-        if visited[id] or level == current.z and remaining + 9 >= before then return false end
+        if level == current.z and remaining + 9 >= before or visited[x .. ":" .. y .. ":" .. level] then return false end
         local square = cell:getGridSquare(x, y, level)
         if not square then return false end
-        local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
-        if (owned or not buildings or owner and buildings[owner] or (level == 0 and owner == nil)) and permitted(self.player, square)
-            and call(square, "getFloor") and call(square, "isFree", false) then
+        if buildings and not owned then
+            local owner = call(call(call(square, "getRoom"), "getRoomDef"), "getBuilding")
+            if not (owner and buildings[owner] or level == 0 and owner == nil) then return true end
+        end
+        if permitted(self.player, square) and call(square, "getFloor") and call(square, "isFree", false) then
             local dx, dy = x - current.x, y - current.y
             candidates[#candidates + 1] = {x = x, y = y, z = level, score = remaining + (dx * dx + dy * dy) * 0.05}
         end
@@ -1232,7 +1270,7 @@ function World:_section(section)
             if square and permitted(self.player, square) then squares[#squares + 1] = square
             elseif square then denied = denied + 1
             -- Open air above a loaded tile is not a place.
-            elseif room or not cell:getGridSquare(x, y, 0) then missing = missing + 1 end
+            elseif room or section.z == 0 or not cell:getGridSquare(x, y, 0) then missing = missing + 1 end
         end
     end end
     return squares, missing, denied
@@ -1268,35 +1306,36 @@ end
 function World:_discover()
     local current = call(self.player, "getCurrentSquare") or call(self.player, "getSquare")
     if not current then return end
-    local cell = getCell()
-    local x, y, z = call(current, "getX"), call(current, "getY"), call(current, "getZ")
+    local cell, playerNum = getCell(), call(self.player, "getPlayerNum")
+    local x, y = call(current, "getX"), call(current, "getY")
     for _, level in ipairs(self:discoveryLevels()) do
     for dy = -DISCOVERY_RADIUS, DISCOVERY_RADIUS do for dx = -DISCOVERY_RADIUS, DISCOVERY_RADIUS do
         local square = cell:getGridSquare(x + dx, y + dy, level)
-        if square and call(square, "isSeen", call(self.player, "getPlayerNum")) == true then self:_containers(square, true) end
+        observeSeen(self, square, playerNum)
     end end
     end
+    local away
     for _, vehicle in ipairs(liveVehicles() or {}) do
         local square = call(vehicle, "getSquare")
-        if permitted(self.player, square) and call(square, "isSeen", call(self.player, "getPlayerNum")) == true then
-            local nearby = distance(self.player, square) <= DISCOVERY_RADIUS * DISCOVERY_RADIUS
+        if permitted(self.player, square) and call(square, "isSeen", playerNum) == true then
+            away = away or distanceFrom(self.player)
+            local nearby = away(square) <= DISCOVERY_RADIUS * DISCOVERY_RADIUS
             if nearby then self:_observeVehicle(vehicle) end
             for index = 0, (call(vehicle, "getPartCount") or 0) - 1 do
                 local container = call(call(vehicle, "getPartByIndex", index), "getItemContainer")
                 local key = container and self:_rawKey(container)
-                if key and (nearby or self.state.containerLabels[key] ~= nil) then self:_observe(container) end
+                if key and (nearby or self.state.containerLabels[key] ~= nil) then self:_observe(container, nearby and vehicle) end
             end
         end
     end
-    self:findLabelled()
-    for _, record in ipairs(self:records(call(self.player, "getInventory"), true)) do
-        if isBag(record.item) then self:_observe(call(record.item, "getInventory")) end
-    end
+    self:findLabelled(playerNum)
+    local carried = readContents(self, call(self.player, "getInventory"), true)
+    for index = 2, #carried do self:_observe(carried[index]) end
     self:prune()
 end
 
 -- The labelled fixtures in the loaded world, wherever they are.
-function World:findLabelled()
+function World:findLabelled(playerNum)
     local labeledSquares, cell = {}, getCell()
     local keys = {}
     for _, field in ipairs({"containerLabels", "storage"}) do for key in pairs(self.state[field]) do keys[#keys + 1] = key end end
@@ -1308,7 +1347,8 @@ function World:findLabelled()
             if not labeledSquares[id] then
                 labeledSquares[id] = true
                 local square = cell:getGridSquare(x, y, floor)
-                if square and call(square, "isSeen", call(self.player, "getPlayerNum")) == true then self:_containers(square, true) end
+                playerNum = playerNum or call(self.player, "getPlayerNum")
+                observeSeen(self, square, playerNum)
             end
         end
     end
@@ -1405,16 +1445,14 @@ function World:_observeNearby()
     local changed = self.dirty == true
     self.dirty = false
     local current = call(self.player, "getCurrentSquare") or call(self.player, "getSquare")
-    local tile = squareId(current)
-    if not tile or tile == self.observedTile then return changed end
-    self.observedTile = tile
-    local cell = getCell()
     local x, y, z = call(current, "getX"), call(current, "getY"), call(current, "getZ")
+    if not x or not y or not z or (x == self.observedX and y == self.observedY and z == self.observedZ) then return changed end
+    self.observedX, self.observedY, self.observedZ = x, y, z
+    local cell, playerNum = getCell(), call(self.player, "getPlayerNum")
     for dy = -1, 1 do for dx = -1, 1 do
         local square = cell:getGridSquare(x + dx, y + dy, z)
-        if square and (square == current or call(current, "canReachTo", square))
-            and call(square, "isSeen", call(self.player, "getPlayerNum")) == true and permitted(self.player, square) then
-            self:_containers(square, true)
+        if square and (square == current or call(current, "canReachTo", square)) then
+            observeSeen(self, square, playerNum)
         end
     end end
     self:lookForBins(SIGHT, {z}, true)
@@ -1499,13 +1537,16 @@ function World:matchingTargets(mode, records)
         local map = itemTypes(container)
         return map, not map and "The game's matching-transfer rules could not read this container" or nil
     end
+    local accessible = {}
     for _, record in ipairs(records or {}) do
-        if record.item and self:canAccess(record.source) and not self:protected(record.item) then
+        local source = record.source
+        if record.item and source and accessible[source] == nil then accessible[source] = self:canAccess(source) or false end
+        if record.item and accessible[source] and not self:protected(record.item) then
             eligible[record.item] = true
-            if not sourceMaps[record.source] then
-                local map, err = itemMap(record.source)
+            if not sourceMaps[source] then
+                local map, err = itemMap(source)
                 if not map then return nil, err end
-                sourceMaps[record.source] = map
+                sourceMaps[source] = map
             end
         end
     end
@@ -1524,13 +1565,21 @@ function World:matchingTargets(mode, records)
     end
     if mode == "displayed" then add(loot.inventoryPane.inventory)
     else for _, button in ipairs(loot.backpacks or {}) do add(button.inventory) end end
-    local result = {}
+    local result, resolved = {}, {}
     for _, container in ipairs(containers) do
         local map, err = itemMap(container)
         if not map then return nil, err end
         local types = {}
-        for fullType in pairs(map) do
-            for item in pairs(aliases[fullType] or {}) do types[tostring(item:getFullType())] = true end
+        for alias in pairs(map) do
+            if aliases[alias] then
+                local kinds = resolved[alias]
+                if not kinds then
+                    kinds = {}
+                    for item in pairs(aliases[alias]) do kinds[tostring(item:getFullType())] = true end
+                    resolved[alias] = kinds
+                end
+                for fullType in pairs(kinds) do types[fullType] = true end
+            end
         end
         local floor = call(container, "getType") == "floor"
         local anchor = not floor and self:sourceAnchor(container) or nil
@@ -1550,12 +1599,17 @@ function World:matchingPresence()
     if not loot or not loot.inventoryPane then return answer end
     local maps, wanted, unreadable = {}, {displayed = {}, nearby = {}}, {}
     local function target(mode, container)
-        if not container or self:owns(container) or not self:canAccess(container) then return end
-        if self.recovery and self.recovery:isReservedContainer(container) then return end
-        if maps[container] == nil then maps[container] = itemTypes(container) or false end
-        if not maps[container] then unreadable[mode] = true; return end
-        if call(container, "getType") ~= "floor" and not self:sourceAnchor(container) then return end
-        for fullType in pairs(maps[container]) do wanted[mode][fullType] = true end
+        if not container then return end
+        local map = maps[container]
+        if map == nil then
+            if self:owns(container) or not self:canAccess(container) then return end
+            if self.recovery and self.recovery:isReservedContainer(container) then return end
+            map = itemTypes(container) or false
+            if map and call(container, "getType") ~= "floor" and not self:sourceAnchor(container) then map = {} end
+            maps[container] = map
+        end
+        if not map then unreadable[mode] = true; return end
+        for fullType in pairs(map) do wanted[mode][fullType] = true end
     end
     target("displayed", loot.inventoryPane.inventory)
     for _, button in ipairs(loot.backpacks or {}) do target("nearby", button.inventory) end
@@ -1570,7 +1624,7 @@ function World:matchingPresence()
         cursor = cursor + 1
         if not visited[container] then
             visited[container] = true
-            local map = {}
+            local map
             if self:canAccess(container) then
                 map = itemTypes(container)
                 -- An unreadable bag of one's own: the full answers say what that means.
@@ -1579,13 +1633,14 @@ function World:matchingPresence()
                     return answer
                 end
             end
-            for fullType, items in pairs(map) do
+            for fullType, items in pairs(map or {}) do
                 local displayed, nearby = open.displayed and wanted.displayed[fullType], open.nearby and wanted.nearby[fullType]
                 if displayed or nearby then
                     for _, item in ipairs(items) do
                         if not self:protected(item) then
                             if displayed then answer.displayed, open.displayed = true, nil end
                             if nearby then answer.nearby, open.nearby = true, nil end
+                            if not open.displayed and not open.nearby then return answer end
                             break
                         end
                     end
@@ -1619,16 +1674,15 @@ function World:matchingRecords(mode, ordered)
     local targets
     targets, err = self:matchingTargets(mode, ordered)
     if not targets then return nil, nil, err end
-    local records, seen = {}, {}
+    local records, seen, wanted = {}, {}, {}
+    if #targets == 0 then return records, targets end
+    for _, target in ipairs(targets) do
+        for fullType in pairs(target.types) do wanted[fullType] = true end
+    end
     for _, record in ipairs(ordered) do
-        if not seen[record.item] and not self:protected(record.item) then
-            for _, target in ipairs(targets) do
-                if target.types[tostring(record.item:getFullType())] then
-                    seen[record.item] = true
-                    records[#records + 1] = record
-                    break
-                end
-            end
+        if not seen[record.item] and not self:protected(record.item) and wanted[tostring(record.item:getFullType())] then
+            seen[record.item] = true
+            records[#records + 1] = record
         end
     end
     return records, targets
@@ -1715,21 +1769,15 @@ function World:smartLootRecords(mode, container, allContainers)
     local sources, err = self:smartLootSources(container, allContainers == true)
     if not sources then return nil, err end
     local records, seenItems = {}, {}
-    for _, source in ipairs(sources) do
-        for _, record in ipairs(self:records(source, false)) do
-            local id = self:itemId(record.item) or record.item
-            if not seenItems[id] then seenItems[id] = true; records[#records + 1] = record end
-        end
+    local function collect(record, id)
+        if not seenItems[id] then seenItems[id] = true; records[#records + 1] = record end
     end
+    for _, source in ipairs(sources) do readContents(self, source, false, collect) end
     if mode == "matching" then
         local rules = ISInventoryWindowControlHandler_TransferSameType
         if not rules or type(rules.getItemsTable) ~= "function" then return nil, "The game's matching-transfer rules are unavailable" end
         local carried, seen, selected = {}, {}, {}
-        local inventory = self.player:getInventory()
-        local containers = {inventory}
-        for _, record in ipairs(self:records(inventory, true)) do
-            if isBag(record.item) then containers[#containers + 1] = call(record.item, "getInventory") end
-        end
+        local containers = readContents(self, self.player:getInventory(), true)
         for _, source in ipairs(containers) do
             if not seen[source] then
                 seen[source] = true
