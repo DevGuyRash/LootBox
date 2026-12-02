@@ -368,6 +368,17 @@ assert(Items.find(player, 999999) == nil)
 bag.inside:put(bag) -- a bag inside itself must not hang the search
 assert(Items.find(player, 999999) == nil)
 
+-- The lookup budget is shared by the main inventory and all its bags.
+player = Game.reset(false)
+local packed = player.main:put(Game.item('Base.Bag'))
+packed.inside = Game.container('bag', { bag = packed })
+local filler = Game.item('Base.X')
+for index = 1, 8190 do packed.inside.items:add(filler) end
+local last = packed.inside:put(Game.item('Base.Y'))
+local beyond = packed.inside:put(Game.item('Base.Z'))
+assert(Items.find(player, last.id) == last, 'the last item within the budget is visible')
+assert(Items.find(player, beyond.id) == nil, 'a matching ID beyond the budget is still out of reach')
+
 -- Of several new matches: the best fit, then the main inventory, then the floor.
 player = Game.reset(false)
 local old = player.main:put(Game.item('Base.Jug', { litres = 5, capacity = 20 }))

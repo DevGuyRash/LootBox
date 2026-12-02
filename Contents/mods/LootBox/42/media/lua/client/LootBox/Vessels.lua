@@ -140,7 +140,7 @@ end
 -- A vessel that was fetched and is still with the player.
 function Vessels.held(flow, loan)
     if not loan or not loan.item then return false end
-    return Items.eachCarried(flow.player, function(item) return item:getID() == loan.id end) ~= nil
+    return Items.findCarried(flow.player, loan.id) ~= nil
 end
 
 return Vessels

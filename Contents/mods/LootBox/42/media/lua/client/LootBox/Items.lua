@@ -9,16 +9,25 @@ local Log = require "LootBox/Log"
 local Items = {}
 local MAX_CONTAINERS, MAX_ITEMS = 128, 8192
 
-local function eachCarried(main, visit)
+local function eachCarried(main, visit, id)
     local queue, seen, count = { main }, { [main] = true }, 0
     for _, holder in ipairs(queue) do
         local list = holder:getItems()
-        for index = 0, list:size() - 1 do
+        local size, check = list:size(), visit
+        -- Let the container search only when its entire contents fit in the traversal budget.
+        if id and count + size <= MAX_ITEMS then
+            local ok, item = pcall(holder.getItemWithID, holder, id)
+            if ok then
+                if item and item:getID() == id then return item, holder end
+                check = nil
+            end
+        end
+        for index = 0, size - 1 do
             local item = list:get(index)
             count = count + 1
             if count > MAX_ITEMS then return nil end
             if item then
-                if visit(item, holder) then return item, holder end
+                if check and check(item, holder) then return item, holder end
                 local inside = item.getInventory and item:getInventory()
                 if inside and not seen[inside] and #queue < MAX_CONTAINERS then
                     seen[inside] = true
@@ -27,6 +36,10 @@ local function eachCarried(main, visit)
             end
         end
     end
+end
+
+function Items.findCarried(player, id)
+    return eachCarried(player:getInventory(), function(item) return item:getID() == id end, type(id) == "number" and id)
 end
 
 -- Calls visit(item, holder) for everything carried, outermost first, until it
@@ -61,14 +74,13 @@ end
 -- The item with this id, in whatever object now represents it, its holder, and
 -- "carried", "container" (one of those given) or "ground" (beside the player).
 function Items.find(player, id, containers)
-    local function same(item) return item:getID() == id end
-    local item, holder = Items.eachCarried(player, same)
+    local item, holder = Items.findCarried(player, id)
     if item then return item, holder, "carried" end
     for _, container in ipairs(containers or {}) do
         item = container:getItemWithID(id)
         if item then return item, container, "container" end
     end
-    item = Items.eachNearby(player, same)
+    item = Items.eachNearby(player, function(candidate) return candidate:getID() == id end)
     if item then return item, item:getContainer(), "ground" end
 end
 
