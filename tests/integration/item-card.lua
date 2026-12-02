@@ -372,6 +372,34 @@ test("shorts in place of trousers show the shin protection they take away", func
     assert(shins and shins.text == "0 / 0" and shins.delta == "-5 / -10" and shins.tone == "bad")
 end)
 
+test("a coat compares its insulation and vision with both layers it displaces", function()
+    local function layer(name, location, insulation, vision)
+        return obj({ "InventoryItem", "Clothing" }, { getDisplayName = name, getBodyLocation = location,
+            getInsulation = insulation, getVisionModifier = vision })
+    end
+    f.worn = { { item = layer("Old coat", "Jacket", 0.2, 0.5), location = "Jacket" },
+        { item = layer("Hood", "JacketHat", 0.1, 0.8), location = "JacketHat" } }
+    local model = Card.model(layer("New coat", "Jacket", 0.7, 0.9), 0)
+    assert(model.vs == "vs Old coat, Hood")
+    assert(row(model, "Insulation").delta == "+40%")
+    assert(row(model, "Vision impairment").delta == "+0.5")
+end)
+
+test("a hovering clothing card picks up changes in coverage and worn layers on its next refresh", function()
+    local coat = clothing("Coat", "Jacket", { Neck = { 5, 10 }, Torso_Upper = { 20, 30 } })
+    local covered = { "Torso_Upper", "Torso_Upper" }
+    coat.getCoveredParts = function() return list(covered) end
+    local vest = clothing("Vest", "Vest", { Torso_Upper = { 10, 20 } })
+    f.worn = { { item = vest, location = "Vest" } }
+    local first = Card.model(coat, 0)
+    assert(row(first, "Upper torso").text == "30 / 50" and not row(first, "Neck"))
+    covered = { "Neck" }
+    f.worn = { { item = clothing("Scarf", "Scarf", { Neck = { 15, 25 } }), location = "Scarf" } }
+    f.now = f.now + Card.CACHE_MS
+    local refreshed = Card.model(coat, 0)
+    assert(row(refreshed, "Neck").text == "20 / 35" and not row(refreshed, "Upper torso"))
+end)
+
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
     f.secondary = bat()
     assert(Stats.card(axe(), f.chr, {}).vs == "vs Baseball Bat")
@@ -530,6 +558,17 @@ test("holding Shift draws the folded rows, and the card is made again only when 
     f.keys[Keyboard.KEY_LSHIFT] = nil
     f.now = f.now + Card.CACHE_MS
     assert(Card.model(hovered, 0) ~= all)
+end)
+
+test("a rebuilt card reads the current kind of the same weapon", function()
+    local power = 10
+    local item = axe({ getExplosionPower = function() return power end })
+    local armed = Card.model(item, 0)
+    assert(row(armed, "Blast power") and not row(armed, "Hits to fell a tree"))
+    power = 0
+    f.now = f.now + Card.CACHE_MS
+    local disarmed = Card.model(item, 0)
+    assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
 end)
 
 test("a card taller than the screen goes on in a further column, every row on screen", function()

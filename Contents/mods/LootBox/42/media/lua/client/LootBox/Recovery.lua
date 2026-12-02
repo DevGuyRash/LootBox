@@ -33,12 +33,20 @@ local function locationName(value)
     return tostring(call(value, "getId") or value)
 end
 
-local function wornSlots(player, item)
-    local result, worn = {}, call(player, "getWornItems")
+local function eachWorn(player, visit)
+    local worn = call(player, "getWornItems")
     for index = 0, (call(worn, "size") or 0) - 1 do
         local entry = worn:get(index)
-        if call(entry, "getItem") == item then result[#result + 1] = locationName(entry:getLocation()) end
+        local item = call(entry, "getItem")
+        if item then visit(item, entry) end
     end
+end
+
+local function wornSlots(player, item)
+    local result = {}
+    eachWorn(player, function(worn, entry)
+        if worn == item then result[#result + 1] = locationName(entry:getLocation()) end
+    end)
     return result
 end
 
@@ -202,7 +210,7 @@ function Recovery:isProtected(item)
         seen[current] = true
         if self.reserved[current:getID()] == tostring(current:getFullType()) then return true end
         local container = current:getContainer()
-        if self:isReservedContainer(container) then return true end
+        if current == item and self:isReservedContainer(container) then return true end
         current = call(container, "getContainingItem")
     end
     return false
@@ -227,27 +235,37 @@ function Recovery:prepare(blockedItem, candidates)
     if needed <= 0.0001 or maximum == math.huge then return nil, "The actual hard carrying limit does not require personal gear staging" end
     local inventory, roots = self.player:getInventory(), {}
     local contents = inventory:getItems()
+    local wornByItem = {}
+    eachWorn(self.player, function(item, entry)
+        local locations = wornByItem[item] or {}
+        locations[#locations + 1] = locationName(entry:getLocation())
+        wornByItem[item] = locations
+    end)
+    local primary, secondary = self.player:getPrimaryHandItem(), self.player:getSecondaryHandItem()
     for index = 0, contents:size() - 1 do
         local item = contents:get(index)
         local attached = call(item, "getAttachedSlot") or -1
         local bag = call(item, "getInventory")
-        local ownSlots = slots(self.player, item)
-        local worn = #ownSlots.worn > 0
+        local worn = wornByItem[item]
         if item ~= blockedItem and attached < 0 and (bag or not worn) and not call(item, "isHumanCorpse")
             and not call(item, "isForceDropHeavyItem") then
             local raw = math.max(0, item:getUnequippedWeight())
             local equipped = self.player:isEquipped(item)
             local freed = equipped and math.max(0, call(item, "getEquippedWeight") or raw) or raw
             local containsBlocked = bag and bag:isInside(blockedItem)
-            if bag then
-                for _, child in ipairs(self.world:records(bag, true)) do
+            local children = bag and self.world:records(bag, true)
+            if children then
+                for _, child in ipairs(children) do
                     if child.item == blockedItem then containsBlocked = true; break end
                 end
             end
             if freed > 0.0001 and not containsBlocked then
                 local entry = identity(item)
-                entry.name, entry.slots, entry.children = tostring(item:getName()), ownSlots, {}
-                for _, child in ipairs(bag and self.world:records(bag, true) or {}) do entry.children[#entry.children + 1] = identity(child.item) end
+                entry.name, entry.children = tostring(item:getName()), {}
+                entry.slots = {worn = worn or {}, primary = primary == item, secondary = secondary == item}
+                if children then
+                    for _, child in ipairs(children) do entry.children[#entry.children + 1] = identity(child.item) end
+                end
                 roots[#roots + 1] = {item = item, entry = entry, raw = raw, freed = freed,
                     equipped = equipped, score = freed / (1 + (equipped and 2 or 0))}
             end
@@ -305,8 +323,9 @@ function Recovery:prepare(blockedItem, candidates)
 end
 
 local function rootItem(self, entry, endpoint)
-    local main = self.player:getInventory():getItemWithID(entry.id)
-    if matches(main, entry) and main:getContainer() == self.player:getInventory() then return main, self.player:getInventory() end
+    local inventory = self.player:getInventory()
+    local main = inventory:getItemWithID(entry.id)
+    if matches(main, entry) and main:getContainer() == inventory then return main, inventory end
     local staged = endpoint:getItemWithID(entry.id)
     if matches(staged, entry) and staged:getContainer() == endpoint then return staged, endpoint end
 end

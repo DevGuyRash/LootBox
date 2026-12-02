@@ -31,6 +31,10 @@ local function space(p, s, from, to)
     return least
 end
 
+local function addRoom(nodes, room, node, weight)
+    while node ~= 1 do room[node], node = room[node] + weight, nodes[node].parent end
+end
+
 local function shift(p, s, index, from, to, count)
     local lot, at = p.lots[index], s.at[index]
     local start, weight = lot.start, lot.weight * count
@@ -44,8 +48,8 @@ local function shift(p, s, index, from, to, count)
         if places[from] == 0 then s.spread = s.spread - 1 end
         if places[to] == count then s.spread = s.spread + 1 end
     end
-    while from ~= 1 do s.room[from], from = s.room[from] + weight, p.nodes[from].parent end
-    while to ~= 1 do s.room[to], to = s.room[to] - weight, p.nodes[to].parent end
+    if from ~= 1 then addRoom(p.nodes, s.room, from, weight) end
+    if to ~= 1 then addRoom(p.nodes, s.room, to, -weight) end
 end
 
 local function begin(p)
@@ -84,12 +88,10 @@ end
 -- How many of each to take so their weight comes closest to the limit without
 -- passing it, and beats least. Tries the most of the first ones first.
 local function choose(p, entries, limit, least)
-    local count, rest = #entries, {}
-    rest[count + 1] = 0
-    for index = count, 1, -1 do rest[index] = rest[index + 1] + entries[index].weight * entries[index].count end
+    local count = #entries
     local taken, best, sum, index, tries = {}, nil, 0, 1, SEARCH
     while true do
-        while index <= count and sum + rest[index] > least do
+        while index <= count and sum + entries[index].remaining > least do
             local entry = entries[index]
             taken[index] = math.min(entry.count, math.floor((limit - sum) / entry.weight))
             sum, index = sum + taken[index] * entry.weight, index + 1
@@ -109,6 +111,29 @@ local function choose(p, entries, limit, least)
     return best, least
 end
 
+local function exchanges(p, s, into, from, entries, room, best, gain)
+    local returnable, firstOut, secondOut = {}, nil, nil
+    for index, lot in ipairs(p.lots) do
+        if (s.at[index][into] or 0) > 0 and lot.weight > 0 and lot.fits[from] then returnable[#returnable + 1] = index end
+    end
+    local function exchange(first, second)
+        local weight = p.lots[first].weight
+        if second then weight = weight + p.lots[second].weight end
+        local taken, sum = choose(p, entries, room + weight, weight + gain)
+        if taken then best, gain, firstOut, secondOut = taken, sum - weight, first, second end
+        return p.work <= 0 or room - gain < FULL
+    end
+    for _, index in ipairs(returnable) do
+        if exchange(index) then return best, firstOut, secondOut end
+    end
+    for first = 1, #returnable - 1 do
+        for second = first + 1, #returnable do
+            if exchange(returnable[first], returnable[second]) then return best, firstOut, secondOut end
+        end
+    end
+    return best, firstOut, secondOut
+end
+
 -- Brings weight from a worse place into a better one until it is full,
 -- sending something lighter back where that helps.
 local function fill(p, s, into, from)
@@ -123,24 +148,20 @@ local function fill(p, s, into, from)
     end
     if #entries == 0 then return false end
     Sort(entries, function(entry) return entry.rank, -entry.weight, entry.index end)
+    local remaining = 0
+    for index = #entries, 1, -1 do
+        local entry = entries[index]
+        remaining = remaining + entry.weight * entry.count
+        entry.remaining = remaining
+    end
     local best, gain = choose(p, entries, room, 0)
-    local returnable, out = {}, {}
-    for index, lot in ipairs(p.lots) do
-        if (s.at[index][into] or 0) > 0 and lot.weight > 0 and lot.fits[from] then returnable[#returnable + 1] = index end
-    end
-    local function exchange(back)
-        if p.work <= 0 or room - gain < FULL then return end
-        local weight = 0
-        for _, index in ipairs(back) do weight = weight + p.lots[index].weight end
-        local taken, sum = choose(p, entries, room + weight, weight + gain)
-        if taken then best, gain, out = taken, sum - weight, back end
-    end
-    for _, index in ipairs(returnable) do exchange({index}) end
-    for first = 1, #returnable do
-        for second = first + 1, #returnable do exchange({returnable[first], returnable[second]}) end
+    local first, second
+    if p.work > 0 and room - gain >= FULL then
+        best, first, second = exchanges(p, s, into, from, entries, room, best, gain)
     end
     if not best then return false end
-    for _, index in ipairs(out) do shift(p, s, index, into, from, 1) end
+    if first then shift(p, s, first, into, from, 1) end
+    if second then shift(p, s, second, into, from, 1) end
     for at, count in pairs(best) do
         if count > 0 then shift(p, s, entries[at].index, from, into, count) end
     end
@@ -178,8 +199,9 @@ local function gather(p, s)
     local function try(index, from, to, count)
         local lot, at = p.lots[index], s.at[index]
         local weight = lot.weight * count
-        local need = weight - space(p, s, from, to)
-        if count <= 0 or need <= 0 then return end
+        local room = space(p, s, from, to)
+        local need = weight - room
+        if need <= 0 then return end
         for other, swap in ipairs(p.lots) do
             local there = s.at[other][to] or 0
             if other ~= index and there > 0 and swap.weight > 0 and swap.fits[from] then
@@ -187,7 +209,7 @@ local function gather(p, s)
                     local net = weight - swap.weight * back
                     if back <= there and back == math.floor(back) and at[from] >= count
                         and (lot.cost[to] - lot.cost[from]) * count <= (swap.cost[to] - swap.cost[from]) * back
-                        and net <= space(p, s, from, to) and -net <= space(p, s, to, from) then
+                        and net <= room and -net <= space(p, s, to, from) then
                         p.work = p.work - 1
                         local cost, spread, moves = s.cost, s.spread, s.moves
                         shift(p, s, index, from, to, count)
@@ -209,7 +231,7 @@ local function gather(p, s)
                     local missing = math.min(here, (lot.start[to] or 0) - (at[to] or 0))
                     if missing > 0 or joins(s, lot, to) then
                         try(index, from, to, here)
-                        if missing ~= here then try(index, from, to, missing) end
+                        if missing > 0 and missing ~= here then try(index, from, to, missing) end
                     end
                 end
             end
@@ -242,8 +264,10 @@ local function exact(p, best)
     local pieces, total = {}, 0
     for index, lot in ipairs(p.lots) do
         for _, count in pairs(lot.start) do
-            for _ = 1, lot.weight > 0 and count or 0 do pieces[#pieces + 1], total = index, total + lot.weight end
-            if #pieces > EXACT_ITEMS then return nil end
+            if lot.weight > 0 then
+                if #pieces + count > EXACT_ITEMS then return nil end
+                for _ = 1, count do pieces[#pieces + 1], total = index, total + lot.weight end
+            end
         end
     end
     Sort(pieces, function(index) return -p.lots[index].weight, index end)
@@ -279,9 +303,9 @@ local function exact(p, best)
             -- Things alike go in one order only.
             if (lot.fits[node] or node == 1 and (lot.start[1] or 0) > 0) and lot.weight <= space(p, s, 1, node) then
                 at[piece] = node
-                if node ~= 1 then shift(p, s, index, 1, node, 1) end
+                if node ~= 1 then addRoom(p.nodes, s.room, node, -lot.weight) end
                 place(piece + 1, cost + lot.cost[node], left - lot.weight, pieces[piece + 1] == index and rank or 1)
-                if node ~= 1 then shift(p, s, index, node, 1, 1) end
+                if node ~= 1 then addRoom(p.nodes, s.room, node, lot.weight) end
             end
         end
     end
@@ -298,8 +322,8 @@ end
 -- The best arrangement found, or nil when the present one is as good. Looks from
 -- here, from everything loose, from where things were before this run began, and
 -- at every possibility when there are few.
-local function arrange(p)
-    local now, best = begin(p), improve(p, begin(p))
+local function arrange(p, now)
+    local best = improve(p, begin(p))
     for _, loose in ipairs({true, false}) do
         local s, legal = begin(p), true
         for index, lot in ipairs(p.lots) do
@@ -417,7 +441,7 @@ function Pack.plan(p)
     local now = begin(p)
     local best
     for _ = 1, RETRIES do
-        local target = arrange(p)
+        local target = arrange(p, now)
         if not target then break end
         local steps, stuck = order(p, target)
         local last, cost, spread = 0, now.cost, now.spread

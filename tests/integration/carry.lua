@@ -228,6 +228,19 @@ case("A bag is worn for what it adds to the worn bags with room, not for its own
     equal(Carry.new(actor, world):next(records(existing, same, stronger), load(3)).item, stronger)
 end)
 
+case("A held bag counts as existing capacity only when scoring a different bag", function()
+    local actor, world, records = fixture()
+    local held = bag(40, actor.inventory, "base:Back", 20, 80)
+    local loose = bag(41, actor.inventory, "custom:LowerBack", 20, 70)
+    actor.primary = held
+    item(42, loose.inventory, 1)
+    for _, order in ipairs({records(held, loose), records(loose, held)}) do
+        local op = Carry.new(actor, world):next(order, load(10))
+        equal(op.item, held)
+        equal(op.mode, "wear")
+    end
+end)
+
 case("A bag gains nothing from things it does not accept or that are too large for it", function()
     local actor, world, records = fixture()
     local strap = bag(38, actor.inventory)

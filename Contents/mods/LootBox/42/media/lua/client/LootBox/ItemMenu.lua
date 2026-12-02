@@ -19,25 +19,27 @@ local function list(value)
         and type(value) ~= "boolean" and type(value) ~= "function" and instanceof and instanceof(value, "ArrayList") == true
 end
 
--- Calls visit(value) on a value and on what it holds, a few levels deep. A
--- stand-in is not looked into: what it holds is not what the row acts on.
+-- Stop at the first match. A stand-in is not looked into: what it holds is
+-- not what the row acts on.
 local function each(value, visit, depth, seen, leaf)
     if value == nil then return end
-    visit(value)
+    if visit(value) then return true end
     if depth >= ItemMenu.DEPTH or leaf(value) then return end
     if plain(value) then
         if seen[value] then return end
         seen[value] = true
-        for _, inner in pairs(value) do each(inner, visit, depth + 1, seen, leaf) end
+        for _, inner in pairs(value) do
+            if each(inner, visit, depth + 1, seen, leaf) then return true end
+        end
     elseif list(value) then
-        for index = 0, value:size() - 1 do each(value:get(index), visit, depth + 1, seen, leaf) end
+        for index = 0, value:size() - 1 do
+            if each(value:get(index), visit, depth + 1, seen, leaf) then return true end
+        end
     end
 end
 
 local function mentions(value, test, leaf)
-    local found = false
-    each(value, function(inner) if not found and test(inner) then found = true end end, 0, {}, leaf)
-    return found
+    return value ~= nil and each(value, test, 0, {}, leaf)
 end
 
 -- The same value with every stand-in replaced by its real item, copying only

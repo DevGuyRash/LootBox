@@ -29,6 +29,7 @@ end
 function Routing:estimate(from, to)
     if not point(from) or not point(to) then return nil, "Invalid route coordinates" end
     local estimate = direct(from, to)
+    if not self.order[1] then return estimate, "estimated" end
     local first, last = cell(from), cell(to)
     local previous = first ~= last and self.routes[first .. ">" .. last]
     if previous then

@@ -28,6 +28,8 @@ end
 local restrictedFluidCategories = {"Medical", "Fuel", "Industrial", "Colors", "Dyes", "HairDyes",
     "Paint", "Poisons", "Drug", "Blood"}
 
+local function categoryCount(part) return part:getCategories():size() end
+
 local function safeFluidPart(part, strict)
     local beverage = part:isCategory(FluidCategory.Beverage)
     local water = part:isCategory(FluidCategory.Water)
@@ -43,11 +45,24 @@ local function safeFluidPart(part, strict)
         -- When this build exposes the Java collection, fail closed on other
         -- categories even if a beverage flag is also present.
         if part.getCategories then
-            local known, size = pcall(function() return part:getCategories():size() end)
+            local known, size = pcall(categoryCount, part)
             if known and size ~= (beverage and 1 or 0) + (water and 1 or 0) then return false end
         end
     end
     return true
+end
+
+local function safeSample(sample, strict)
+    local observed = false
+    for index = 0, sample:size() - 1 do
+        local proportion = sample:getPercentage(index)
+        if strict and (not finite(proportion) or proportion < 0) then return false end
+        if proportion > 0 then
+            observed = true
+            if not safeFluidPart(sample:getFluid(index), strict) then return false end
+        end
+    end
+    return not strict or observed
 end
 
 local function fluidEffects(fluid, opening, strict)
@@ -62,18 +77,7 @@ local function fluidEffects(fluid, opening, strict)
         if not primary or not safeFluidPart(primary, true) then return nil, "This fluid cannot be safely consumed automatically" end
     else
         local sample = fluid:createFluidSample()
-        local ok, safe = pcall(function()
-            local observed = false
-            for index = 0, sample:size() - 1 do
-                local proportion = sample:getPercentage(index)
-                if strict and (not finite(proportion) or proportion < 0) then return false end
-                if proportion > 0 then
-                    observed = true
-                    if not safeFluidPart(sample:getFluid(index), strict) then return false end
-                end
-            end
-            return not strict or observed
-        end)
+        local ok, safe = pcall(safeSample, sample, strict)
         sample:release()
         if not ok then Log.fault(nil, "TillFull.fluidEffects", safe) end
         if not ok or not safe then return nil, "This fluid mixture cannot be safely consumed automatically" end
@@ -84,29 +88,32 @@ end
 -- Automatic intake needs positive relief and must not apply a second harmful
 -- need effect or bypass a scripted Eat/Drink requirement. Manual choices retain
 -- their existing item and recipe policy.
+local function readAutomaticEffects(item, kind, opening)
+    if not item or opening or item:isSealed() or (item.isMedical and item:isMedical()) then return end
+    if ItemTag and item.hasTag and ((ItemTag.SMOKABLE and item:hasTag(ItemTag.SMOKABLE))
+        or (ItemTag.MEDICAL and item:hasTag(ItemTag.MEDICAL))) then return end
+    local menu = item.getCustomMenuOption and item:getCustomMenuOption()
+    if menu and menu ~= "" and (not getText or (menu ~= getText("ContextMenu_Eat") and menu ~= getText("ContextMenu_Drink"))) then return end
+    local food = instanceof(item, "Food")
+    if food then
+        local onEat = item.getOnEat and item:getOnEat()
+        local required = item.getRequireInHandOrInventory and item:getRequireInHandOrInventory()
+        if not safeFood(item) or (onEat and onEat ~= "") or (required and required:size() ~= 0) then return end
+    end
+    if kind == "food" and food then
+        if item:getScriptItem():isCantEat() then return end
+        return -item:getHungerChange(), -item:getThirstChange()
+    elseif kind == "fluid" then
+        local fluid = item:getFluidContainer()
+        local capacity = fluid and fluid:getCapacity()
+        if finite(capacity) and capacity <= 3 then
+            return fluidEffects(fluid, false, true)
+        end
+    end
+end
+
 function TillFull.automaticEffects(item, kind, opening)
-    local ok, hunger, thirst = pcall(function()
-        if not item or opening or item:isSealed() or (item.isMedical and item:isMedical()) then return end
-        if ItemTag and item.hasTag and ((ItemTag.SMOKABLE and item:hasTag(ItemTag.SMOKABLE))
-            or (ItemTag.MEDICAL and item:hasTag(ItemTag.MEDICAL))) then return end
-        local menu = item.getCustomMenuOption and item:getCustomMenuOption()
-        if menu and menu ~= "" and (not getText or (menu ~= getText("ContextMenu_Eat") and menu ~= getText("ContextMenu_Drink"))) then return end
-        local food = instanceof(item, "Food")
-        if food then
-            local onEat = item.getOnEat and item:getOnEat()
-            local required = item.getRequireInHandOrInventory and item:getRequireInHandOrInventory()
-            if not safeFood(item) or (onEat and onEat ~= "") or (required and required:size() ~= 0) then return end
-        end
-        if kind == "food" and food then
-            if item:getScriptItem():isCantEat() then return end
-            return -item:getHungerChange(), -item:getThirstChange()
-        elseif kind == "fluid" then
-            local fluid = item:getFluidContainer()
-            if fluid and finite(fluid:getCapacity()) and fluid:getCapacity() <= 3 then
-                return fluidEffects(fluid, false, true)
-            end
-        end
-    end)
+    local ok, hunger, thirst = pcall(readAutomaticEffects, item, kind, opening)
     if not ok then Log.fault(nil, "TillFull.automaticEffects", hunger) end
     if not ok or not finite(hunger) or not finite(thirst) or hunger < 0 or thirst < 0
         or (kind == "food" and hunger <= 0) or (kind == "fluid" and thirst <= 0) then return end

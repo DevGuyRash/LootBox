@@ -103,7 +103,7 @@ end
 
 local function storage(item, container, free)
     local largest, accepts = call(item, "getMaxItemSize") or 0, {}
-    return {free = free, reduction = math.max(0, math.min(1, (call(item, "getWeightReduction") or 0) / 100)),
+    return {item = item, free = free, reduction = math.max(0, math.min(1, (call(item, "getWeightReduction") or 0) / 100)),
         accepts = function(load)
             if accepts[load.kind] == nil then
                 accepts[load.kind] = (largest <= 0 or load.weight <= largest) and call(container, "isItemAllowed", load.item) == true
@@ -115,13 +115,14 @@ end
 -- The weight these bags would take off the load, the best bag filled first, and what is left over.
 local function relief(bags, loads)
     local free, total, left = {}, 0, 0
-    Sort(bags, function(entry) return -entry.reduction end)
+    if #bags > 1 then Sort(bags, function(entry) return -entry.reduction end) end
     for index, entry in ipairs(bags) do free[index] = entry.free end
     for _, load in ipairs(loads) do
         local placed = false
         for index, entry in ipairs(bags) do
-            if not placed and load.weight <= free[index] and entry.accepts(load) then
+            if load.weight <= free[index] and entry.accepts(load) then
                 free[index], total, placed = free[index] - load.weight, total + load.weight * entry.reduction, true
+                break
             end
         end
         if not placed then left = left + load.weight end
@@ -129,18 +130,22 @@ local function relief(bags, loads)
     return total, left
 end
 
--- The next bag worth preparing. records are the bags there are, work is what is still to be carried.
-function Carry:next(records, work, revision)
-    if #work == 0 then return nil end
-    revision = revision or 0
-    local player, world = self.player, self.world
-    local loads, total, candidates, worn, seen = {}, 0, {}, {}, {}
+local function weigh(work)
+    local loads, total = {}, 0
     for index, item in ipairs(work) do
         local weight = math.max(0, call(item, "getUnequippedWeight") or 0)
         loads[index] = {item = item, weight = weight, kind = tostring(call(item, "getFullType")) .. ":" .. weight}
         total = total + weight
     end
-    Sort(loads, function(load) return -load.weight end)
+    return Sort(loads, function(load) return -load.weight end), total
+end
+
+-- The next bag worth preparing. records are the bags there are, work is what is still to be carried.
+function Carry:next(records, work, revision)
+    if #work == 0 then return nil end
+    revision = revision or 0
+    local player, world = self.player, self.world
+    local candidates, worn, seen = {}, {}, {}
     for _, record in ipairs(records or {}) do
         local item = record.item
         if bag(item) and not seen[item] then
@@ -148,18 +153,23 @@ function Carry:next(records, work, revision)
             candidates[#candidates + 1] = item
             if call(player, "isEquipped", item) then
                 local container = call(item, "getInventory")
-                worn[item] = storage(item, container,
+                worn[#worn + 1] = storage(item, container,
                     math.max(0, (call(container, "getEffectiveCapacity", player) or 0) - (call(container, "getCapacityWeight") or 0)))
             end
         end
     end
+    local loads, total, wornRelief, wornLeft
     -- What the load gains from the other worn bags, and with this one as well.
     local function gain(item, added)
-        local others = {}
-        for _, candidate in ipairs(candidates) do
-            if worn[candidate] and candidate ~= item then others[#others + 1] = worn[candidate] end
+        local others, excluded = {}, false
+        for _, entry in ipairs(worn) do
+            if entry.item == item then excluded = true else others[#others + 1] = entry end
         end
-        local before, left = relief(others, loads)
+        local before, left = wornRelief, wornLeft
+        if before == nil or excluded then
+            before, left = relief(others, loads)
+            if not excluded then wornRelief, wornLeft = before, left end
+        end
         others[#others + 1] = added
         return relief(others, loads) - before, left
     end
@@ -174,6 +184,7 @@ function Carry:next(records, work, revision)
         if not excluded and (not attempted or retry) and not call(call(player, "getWornItems"), "contains", item)
             and not call(item, "isBroken") and (call(item, "getAttachedSlot") or -1) < 0
             and source and world:valid(source) and call(source, "isRemoveItemAllowed", item) ~= false then
+            if not loads then loads, total = weigh(work) end
             local contents = call(item, "getContentsWeight") or 0
             local point, origin = world:square(source), call(player, "getCurrentSquare")
             local distance = 0

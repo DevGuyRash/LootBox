@@ -19,6 +19,7 @@ local function usableContainer(container, player)
 end
 
 local USING = {using = true}
+local USING_EQUIPPED = {using = true, allowEquippedConsumption = true}
 local function canTraverse(world, item)
     if call(item, "isFavorite") ~= false then return false end
     local protected, reason = world:protected(item, USING)
@@ -37,7 +38,7 @@ local function itemAllowed(world, item, kind, equipped)
             if fluid == bag then return false end
         end
     end
-    local protected, reason = world:protected(item, {allowEquippedConsumption = equipped == true, using = true})
+    local protected, reason = world:protected(item, equipped == true and USING_EQUIPPED or USING)
     return protected == false or (equipped == true and bag ~= nil and protected == true and reason == "Bag contains items")
 end
 
@@ -49,6 +50,7 @@ local function optionsFor(options, kind)
 end
 
 local function sourcePath(player, main, current, world, depthLimit)
+    if current == main then return usableContainer(current, player) end
     local seen = {}
     for depth = 0, depthLimit do
         if not usableContainer(current, player) or seen[current] then return false end
@@ -149,6 +151,7 @@ local function selectItem(player, options, kind, world)
         if fallback then return fallback end
         if visited >= MAX_ITEMS then break end
     end
+    if #openings == 0 then return end
     local function allowed(tool) return toolAccessible(player, world, tool) end
     for _, risky in ipairs(options.autoConsumeRiskyOpen == true and { false, true } or { false }) do
         for _, item in ipairs(openings) do

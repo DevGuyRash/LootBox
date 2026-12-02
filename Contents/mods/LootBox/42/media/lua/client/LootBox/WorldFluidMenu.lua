@@ -37,12 +37,12 @@ function Menu.fillRows(ctx,anchors,entries)
                 ready[#ready+1]=e
             end
         end
-        local batch=#entries>1 and not ctx.snapshot.truncated and Inventory.batch(ready,ctx.options) or {}
+        local batch=#ready>1 and not ctx.snapshot.truncated and Inventory.batch(ready,ctx.options)
         if #ready==1 then
             local e=ready[1]
             rows[#rows+1]={title=title(a,e.relation,Inventory.liquid(e.fluid)),relation=e.relation,texture="Item_WaterDrop",
                 tip=tip(a,"Fills "..Inventory.vesselName(e)..", "..Inventory.litres(e.free).." L of room."),start=start(ctx,a,true,{e})}
-        elseif #batch>0 and #batch<=512 then
+        elseif batch and #batch>0 and #batch<=512 then
             local one=batch[1]
             local children={{title="Fill one",item=one.item,tip=tip(a,"Fills "..Inventory.vesselName(one).."."),
                 start=start(ctx,a,true,{one})}}

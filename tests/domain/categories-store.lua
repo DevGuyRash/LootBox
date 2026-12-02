@@ -142,6 +142,24 @@ case("Empty custom categories select nothing", function()
     equal(graph:matches("custom:empty", item("Base.Apple", "native:Food")), false)
 end)
 
+case("Shared custom memberships follow current item labels and keep definition order", function()
+    local graph = assert(Categories.new({
+        { id = "custom:both", name = "Both", includes = { "custom:left", "custom:right" } },
+        { id = "custom:right", name = "Right", includes = { "custom:base" } },
+        { id = "custom:base", name = "Base", types = { "Mod.Direct" }, includes = { "native:Marked" } },
+        { id = "custom:left", name = "Left", includes = { "custom:base" } },
+    }))
+    local descriptor = item("Mod.Other", "native:Other", { "native:Marked" })
+    local all = { "custom:both", "custom:right", "custom:base", "custom:left" }
+    same(graph:customMatches(descriptor), all)
+    descriptor.labels[1] = "custom:left"
+    same(graph:customMatches(descriptor), { "custom:both", "custom:left" })
+    descriptor.labels[1] = nil
+    same(graph:customMatches(descriptor), {})
+    descriptor.fullType = "Mod.Direct"
+    same(graph:customMatches(descriptor), all)
+end)
+
 case("Category definitions cannot be changed by mutating returned editor data", function()
     local definitions = { { id = "custom:keep", name = "Keep", types = { "Base.Nails" } } }
     local graph = assert(Categories.new(definitions))
@@ -223,6 +241,18 @@ end)
 case("Documents written before plain text was stored as it is stay readable", function()
     local old = "LBD1|c26d2aee|m3:s5:636f756e74d3.5;s4:6b656570m1:s2:3132ys6:6c6162656c73m1:s27:776f726c643a313a323a303a333a63726174653a303a6372617465m2:d1;s11:6e61746976653a466f6f64d2;s8:637573746f6d3a31"
     same(assert(Store.decode(old)), {count = 3.5, keep = {["12"] = true}, labels = {["world:1:2:0:3:crate:0:crate"] = {"native:Food", "custom:1"}}})
+end)
+
+case("A large saved value retains its Adler-32 checksum", function()
+    local name = string.rep("Z", 8192)
+    local document = "LBD1|a159457f|m1:r4:namer8192:" .. name
+    equal(assert(Store.encode({name = name})), document)
+    equal(assert(Store.decode(document)).name, name)
+end)
+
+case("A false value still occupies its key in a saved table", function()
+    local value, err = Store.decode("LBD1|1c8b043d|m2:r1:anr1:ay")
+    assert(not value and err:find("Duplicate saved table key", 1, true))
 end)
 
 case("Plain text is stored once per character, and any text survives", function()

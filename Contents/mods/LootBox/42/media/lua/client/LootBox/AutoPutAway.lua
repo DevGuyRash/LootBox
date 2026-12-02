@@ -10,9 +10,12 @@ local Auto = { TITLE = "Put away what I brought home" }
 -- Two distances, so that standing on the edge of home is not coming and going.
 local ARRIVE, LEAVE, CALM_MS, LOOK_MS = 15, 25, 3000, 1000
 
-local function carriedIds(player)
+local function carriedIds(player, only)
     local ids = {}
-    Items.eachCarried(player, function(item) ids[tostring(item:getID())] = true end)
+    Items.eachCarried(player, function(item)
+        local id = tostring(item:getID())
+        if not only or only[id] then ids[id] = true end
+    end)
     return ids
 end
 
@@ -29,7 +32,8 @@ end
 
 local function crafting(index)
     local open = ISEntityUI and ISEntityUI.players and ISEntityUI.players[index]
-    for _, window in pairs(open and open.windows or {}) do
+    if not open or not open.windows then return false end
+    for _, window in pairs(open.windows) do
         if window.instance and window.instance:isReallyVisible() then return true end
     end
     return false
@@ -37,12 +41,13 @@ end
 
 -- The player moving, fighting, resting, or busy with a menu, a drag, a window of ours or a text box.
 local function acting(player)
+    if player:pressedMovement(false) or Act.blocked(player) ~= nil or player:getVehicle() ~= nil
+        or player:isSitOnGround() or player:isSittingOnFurniture() or getCore():isDoingTextEntry()
+        or ISMouseDrag and ISMouseDrag.dragging ~= nil then return true end
     local index = player:getPlayerNum()
     local menu = getPlayerContextMenu and getPlayerContextMenu(index)
     local search = ISSearchManager and ISSearchManager.players and ISSearchManager.players[player]
-    return player:pressedMovement(false) or Act.blocked(player) ~= nil or player:getVehicle() ~= nil
-        or player:isSitOnGround() or player:isSittingOnFurniture() or getCore():isDoingTextEntry()
-        or ISMouseDrag and ISMouseDrag.dragging ~= nil or getCell():getDrag(index) ~= nil
+    return getCell():getDrag(index) ~= nil
         or menu ~= nil and menu:isAnyVisible() or search ~= nil and search.isSearchMode == true
         or Auto.windows ~= nil and Auto.windows(index) == true or crafting(index)
 end
@@ -147,7 +152,7 @@ local function look(instance, s, now)
     s.home = near
     if near then s.vehicle = nil end
     if near and not Labels.none(s.cargo) then
-        for id in pairs(carriedIds(player)) do if s.cargo[id] then s.cargo[id], s.pending[id] = nil, true end end
+        for id in pairs(carriedIds(player, s.cargo)) do s.cargo[id], s.pending[id] = nil, true end
     end
 end
 

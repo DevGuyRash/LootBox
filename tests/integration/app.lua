@@ -105,6 +105,11 @@ test("opt-ins work with UI closed; passive sessions do not survey the world or w
     passive.world.observeNearby=function() nearbyReads=nearbyReads+1;return false end
     App.tick();assert(nearbyReads==0)
     clock=6000; App.onNeedsUpdate(player); assert(needsCalls==2)
+    player.isMoving=function()return true end; clock=8000; App.onNeedsUpdate(player)
+    player.isMoving=function()return false end; clock=10000; App.onNeedsUpdate(player); assert(needsCalls==3)
+    player.isMoving=function()return true end; clock=13500; App.onNeedsUpdate(player)
+    player.isMoving=function()return false end; clock=14000; App.onNeedsUpdate(player); assert(needsCalls==3)
+    clock=14500; App.onNeedsUpdate(player); assert(needsCalls==4)
     assert(App.get(0)==passive and not passive.needsOnly); App.tick(); assert(nearbyReads==1)
     assert(App.setPreferences({autoDrinkEquipped=false,autoConsumeNested=false}))
     App.reset();getTimestampMs=previous
@@ -113,6 +118,11 @@ end)
 test("main-menu custom categories preserve native and nested memberships", function()
     medicine = assert(App.saveCategory({ name = "Medical", types = { "Base.Bandage" }, includes = {} }))
     supplies = assert(App.saveCategory({ name = "Run supplies", types = {}, includes = { medicine, "native:Food" } }))
+    same(App.category(supplies).includes, { medicine, "native:Food" })
+    local edit = App.category(supplies)
+    assert(edit.typeSet == nil)
+    edit.name, edit.includes[1] = "Unsaved", "native:Food"
+    assert(App.categoryName(supplies) == "Run supplies")
     same(App.category(supplies).includes, { medicine, "native:Food" })
     local catalog = assert(App.catalog())
     assert(catalog.items[1].fullType == "Example.Widget")
@@ -593,6 +603,25 @@ test("one item has one place, and its mark goes when no place or list names it",
     assert(#app:itemLabels(axe) == 0 and not app:onChecklist("ids", mark))
 end)
 
+test("removing several pickup marks preserves item labels still used by a container or the list", function()
+    local previous = worldName
+    worldName = "pickup labels"
+    local app = assert(App.get(0))
+    local a, b, c, d = "item:1:Example.A", "item:2:Example.B", "item:3:Example.C", "item:4:Example.D"
+    local first, second = thing("1", "Example.A"), thing("2", "Example.B")
+    assert(app:setLabels("rack", {a, b, c, d}))
+    assert(app:setLabels("shelf", {c}))
+    assert(app:setChecklist({ids = {d}, types = {}}))
+    assert(app:setItemLabels(first, {a, "native:Food", b, c, d}))
+    assert(app:setItemLabels(second, {b, a}))
+    assert(app:setLabels("rack", {}))
+    App.reset()
+    app = assert(App.get(0))
+    same(app:itemLabels(first), {"native:Food", c, d})
+    same(app:itemLabels(second), {})
+    worldName = previous
+end)
+
 test("a mark to pick something up comes off once it is carried", function()
     App.reset()
     local app = assert(App.get(0))
@@ -606,6 +635,33 @@ test("a mark to pick something up comes off once it is carried", function()
     clock = clock + 2000; App.tick()
     assert(not app:onChecklist("ids", "item:52:Base.Axe"))
     player.getInventory = nil
+end)
+
+test("pickup checks keep same-ID items of other types and clear carried marks in checklist order", function()
+    App.reset()
+    local app = assert(App.get(0))
+    local first, second, missing = "item:73:Example.One", "item:75:Example.Two", "item:73:Example.Other"
+    local before = app:getChecklist()
+    assert(app:setChecklist({ids = {first, missing, "native:Food", second}, types = {"Example.Bag"}}))
+    local function inventory(items)
+        return {getItems = function() return {size = function() return #items end,
+            get = function(_, index) return items[index + 1] end} end}
+    end
+    local bag = thing(74, "Example.Bag")
+    bag.getInventory = function() return inventory({thing(73, "Example.One")}) end
+    player.getInventory = function() return inventory({thing(75, "Example.Two"), bag}) end
+    local save, writes = Store.save, {}
+    Store.save = function(path, state)
+        if path == app.path then writes[#writes + 1] = app:getChecklist().ids end
+        return save(path, state)
+    end
+    clock = clock + 2000; App.tick()
+    Store.save, player.getInventory = save, nil
+    same(app:getChecklist().ids, {missing, "native:Food"})
+    assert(#writes > 0)
+    same(writes[#writes], {missing, "native:Food"})
+    same(app:getChecklist().types, {"Example.Bag"})
+    assert(app:setChecklist(before))
 end)
 
 test("keeping a kind is saved, and damaged storage data costs only what is damaged", function()
@@ -664,6 +720,18 @@ test("the game item catalog is read once and custom categories refresh it", func
     local second = assert(App.catalog())
     assert(second ~= first and reads == 1 and second.categories[#second.categories].name == "Fresh")
     getAllItems = original
+end)
+
+test("an item's current display category may differ from its catalog entry", function()
+    local catalog = require "LootBox/Catalog"
+    local category = "ModdedCategory"
+    local value = { getDisplayCategory = function() return category end, getCategory = function() return "Fallback" end }
+    assert(catalog.read())
+    assert(catalog.categoryId(value) == "native:ModdedCategory")
+    category = "Unlisted"
+    assert(catalog.categoryId(value) == "native:Unlisted")
+    category = ""
+    assert(catalog.categoryId(value) == "native:Fallback")
 end)
 print(passed .. " App integration cases passed (explicit world/action and file doubles)")
 

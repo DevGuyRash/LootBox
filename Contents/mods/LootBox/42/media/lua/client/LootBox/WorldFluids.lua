@@ -5,37 +5,49 @@ local Log=require "LootBox/Log"
 local W={}
 local donorPolicy={allowEquippedConsumption=true}
 local receiverPolicy={allowMainInventoryFluidReceive=true,using=true}
--- The fixture is still there, allowed and beside the player.
-function W.live(p,a)
-    local o,s,here=a.object,a.square,p:getCurrentSquare()
-    if not here or not s or o:getSquare()~=s or o:getObjectIndex()<0 then return false,"it is gone" end
+local function reachable(p,s,here)
     if not SafeHouse.isSafehouseAllowInteract(s,p) or not SafeHouse.isSafehouseAllowLoot(s,p) then return false,"safehouse" end
     local corrected=luautils.getCorrectSquareForWall(p,s)
     return here:getZ()==s:getZ() and corrected~=nil and math.abs(here:getX()-s:getX())<=1
         and math.abs(here:getY()-s:getY())<=1 and here:canReachTo(corrected),"too far"
 end
 
-local function capture(p,o)
+-- The fixture is still there, allowed and beside the player.
+function W.live(p,a)
+    local o,s,here=a.object,a.square,p:getCurrentSquare()
+    if not here or not s or o:getSquare()~=s or o:getObjectIndex()<0 then return false,"it is gone" end
+    return reachable(p,s,here)
+end
+
+local function capture(o,listedSquare,canReach,px,py)
     if not o or not instanceof(o,"IsoObject") or instanceof(o,"IsoWorldInventoryObject") or instanceof(o,"IsoMovingObject") then return end
-    if instanceof(o,"IsoFeedingTrough") then o=o:getMasterTrough();if not o then return end end
+    if instanceof(o,"IsoFeedingTrough") then
+        o=o:getMasterTrough()
+        if not o then return end
+        listedSquare=nil
+    end
     local s=o:getSquare()
-    local a={object=o,square=s}
-    if not s or not o:getSprite() or not W.live(p,a) then return end
-    local cap,amount=o:getFluidCapacity(),o:getFluidAmount()
-    if not (cap>0 and (o:hasFluid() or amount<cap and not o:isFluidInputLocked())) then return end
-    a.capacity,a.amount,a.primary,a.tainted=cap,amount,o:getPrimaryFluid(),o:isTaintedWater()
+    local sprite=s and o:getSprite()
+    if not sprite or (s~=listedSquare and o:getObjectIndex()<0) or not canReach(s) then return end
+    local cap=o:getFluidCapacity()
+    if not (cap>0) then return end
+    local amount=o:getFluidAmount()
+    if not (o:hasFluid() or amount<cap and not o:isFluidInputLocked()) then return end
     -- A large, full finite tank is not natural/mains unlimited water.
-    local component=o:getFluidContainer()
-    a.unlimited=cap>=9999 and amount==cap and not o:getUsesExternalWaterSource()
-        and (not component or component:getAmount()==0)
+    local unlimited=cap>=9999 and amount==cap and not o:getUsesExternalWaterSource()
+    if unlimited then
+        local component=o:getFluidContainer()
+        unlimited=not component or component:getAmount()==0
+    end
     -- The game lets any rained-on floor tile be a water source.
-    if not a.unlimited and IsoFlagType and o:getSprite():getProperties():has(IsoFlagType.solidfloor)
+    if not unlimited and IsoFlagType and sprite:getProperties():has(IsoFlagType.solidfloor)
         and not s:getProperties():has(IsoFlagType.water) then return end
     local name=ISWorldObjectContextMenu.getMoveableDisplayName(o)
-    a.natural=a.unlimited and not name and o:hasWater()
-    a.name=name or (o:hasWater() and getText("ContextMenu_NaturalWaterSource")) or o:getFluidUiName() or "Fluid source"
-    local here=p:getCurrentSquare()
-    local dx,dy=s:getX()-here:getX(),s:getY()-here:getY()
+    local water=not name and o:hasWater()
+    local a={object=o,square=s,capacity=cap,amount=amount,primary=o:getPrimaryFluid(),tainted=o:isTaintedWater(),
+        unlimited=unlimited,natural=unlimited and water}
+    a.name=name or (water and getText("ContextMenu_NaturalWaterSource")) or o:getFluidUiName() or "Fluid source"
+    local dx,dy=s:getX()-px,s:getY()-py
     a.distance=dx*dx+dy*dy
     local vertical,horizontal=dy<0 and "north" or dy>0 and "south",dx<0 and "west" or dx>0 and "east"
     a.direction=vertical and horizontal and vertical.."-"..horizontal or vertical or horizontal or "here"
@@ -47,20 +59,26 @@ function W.objects(p)
     local out,seen,natural={},{},nil
     local here=p and p:getCurrentSquare()
     if not here or not getCell then return out end
-    local function add(o)
+    local cell,px,py,pz=getCell(),here:getX(),here:getY(),here:getZ()
+    local allowed={}
+    local function canReach(s)
+        if allowed[s]==nil then allowed[s]=reachable(p,s,here) or false end
+        return allowed[s]
+    end
+    local function add(o,listedSquare)
         if not o or seen[o] then return end
         seen[o]=true
-        local a=Log.guard("WorldFluids.capture",capture,p,o)
+        local a=Log.guard("WorldFluids.capture",capture,o,listedSquare,canReach,px,py)
         if not a or a.object~=o and seen[a.object] then return end
         seen[a.object]=true
         if not a.natural then out[#out+1]=a
         elseif not natural or a.distance<natural.distance then natural=a end
     end
     for dx=-1,1 do for dy=-1,1 do
-        local s=getCell():getGridSquare(here:getX()+dx,here:getY()+dy,here:getZ())
+        local s=cell:getGridSquare(px+dx,py+dy,pz)
         if s then
             local obs=s:getObjects()
-            for i=0,obs:size()-1 do add(obs:get(i)) end
+            for i=0,obs:size()-1 do add(obs:get(i),s) end
         end
     end end
     if natural then out[#out+1]=natural end

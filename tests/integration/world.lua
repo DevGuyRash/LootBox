@@ -1564,6 +1564,24 @@ case("Unavailable native matching rules or failed maps cannot broaden the select
     equal(targets, nil); assert(err:find("could not read", 1, true))
 end)
 
+case("A loot-pane scan keeps the first item for a native ID and distinguishes items without IDs", function(f)
+    matchingFixture(f)
+    local first, duplicate = f.junk.items[1], f.tools.items[1]
+    duplicate.id = first.id
+    local left, right = f.item(f.junk, "Loose"), f.item(f.tools, "Loose")
+    left.id, right.id = nil, nil
+    f.tools.items[#f.tools.items + 1] = left
+    f.state.itemLabels[tostring(first.id)] = {"personal"}
+    local scan = assert(f.world:scan({scope = "lootPane", sourceContainers = {f.junk, f.tools}}))
+    equal(#scan.items, 4)
+    equal(scan.items[1].item, first)
+    equal(scan.items[1].source, f.junk)
+    equal(scan.items[1].descriptor.labels[1], "personal")
+    equal(scan.items[3].item, left)
+    equal(scan.items[4].item, right)
+    equal(#scan.items[4].descriptor.labels, 0)
+end)
+
 case("Smart Take all-pane snapshots deduplicate visible eligible containers without widening to hidden storage", function(f)
     matchingFixture(f)
     f.loot.backpacks = {{inventory = f.junk}, {inventory = f.tools}, {inventory = f.tools}, {inventory = f.inventory}}

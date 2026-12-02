@@ -121,6 +121,27 @@ test("overlapping rectangles finish and a blocked section remains unsearched", f
     assert(status.unsearchedRooms[1].reason:find("Locked door", 1, true))
 end)
 
+test("reporting tied sections out of order preserves the remaining search order", function()
+    local f = fixture()
+    for _, id in ipairs({"first", "second", "third", "fourth"}) do
+        f.rooms[#f.rooms + 1] = f.room(id, 0, { f.rectangle(5, 5, 1, 1) })
+    end
+    local survey = assert(Survey.ofPlace(f.place()))
+    local point = {x = 5, y = 5, z = 0}
+    local ordered = survey:nearest(point)
+    assert(ordered[1].roomId == "first" and ordered[2].roomId == "second"
+        and ordered[3].roomId == "third" and ordered[4].roomId == "fourth")
+    survey:report(ordered[2], true)
+    survey:report(ordered[4], true)
+    local left = survey:nearest(point)
+    assert(#left == 2 and left[1] == ordered[1] and left[2] == ordered[3])
+    assert(survey:next(point) == ordered[1])
+    survey:report(ordered[1], true)
+    assert(survey:next() == ordered[3])
+    survey:report(ordered[3], true)
+    assert(survey.complete and survey:status().roomsDone == 4 and #ordered == 4)
+end)
+
 test("invalid geometry is reported without preventing later valid geometry", function()
     local f = fixture()
     f.rooms[1] = f.room("mixed", 0, { f.rectangle(0, 0, -1, 8), f.rectangle(0, 0, 1, 1) })

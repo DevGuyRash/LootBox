@@ -209,6 +209,22 @@ test("whole bags return with their nested hierarchy and original worn slot", fun
     assert(f.documents["fixture/recovery"].pending == false)
 end)
 
+test("a receipt keeps every worn slot and protects later additions inside its bag or endpoint", function()
+    local f, bag, nested, _, heavy = wholeBagFixture()
+    f.worn[#f.worn + 1] = {slot = "SecondSlot", item = bag}
+    assert(f.recovery:prepare(heavy))
+    local recorded
+    for _, entry in ipairs(f.documents["fixture/recovery"].entries) do
+        if entry.id == bag:getID() then recorded = entry.slots.worn end
+    end
+    assert(recorded and #recorded == 2 and recorded[1] == "Back" and recorded[2] == "SecondSlot")
+    local otherBag = f:item(f.source, 0, {bag = true})
+    local stagedBag = f:item(f.safe, 0, {bag = true})
+    assert(f.recovery:isProtected(f:item(nested.bag, 0)))
+    assert(f.recovery:isProtected(f:item(stagedBag.bag, 0)))
+    assert(not f.recovery:isProtected(f:item(otherBag.bag, 0)))
+end)
+
 test("failed receipt persistence never authorizes or moves personal gear", function()
     local f, bag, _, _, heavy = wholeBagFixture()
     f.failSave = true

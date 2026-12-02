@@ -17,8 +17,9 @@ local function has(object, method) return object ~= nil and type(object) ~= "str
 -- place it can be equipped.
 function Slots.location(item)
     local location = has(item, "getBodyLocation") and item:getBodyLocation() or nil
-    if location ~= nil and tostring(location) == "" then location = nil end
-    if location == nil and has(item, "canBeEquipped") then location = item:canBeEquipped() end
+    if location ~= nil and tostring(location) ~= "" then return location end
+    if not has(item, "canBeEquipped") then return nil end
+    location = item:canBeEquipped()
     if location ~= nil and tostring(location) == "" then location = nil end
     return location
 end
@@ -33,29 +34,38 @@ function Slots.carried(item, chr)
     return chr:getPrimaryHandItem() == item or chr:getSecondaryHandItem() == item
 end
 
+local function wornItems(chr)
+    return chr and has(chr, "getWornItems") and chr:getWornItems() or nil
+end
+
+local function wornAt(worn, index)
+    local entry = worn:get(index)
+    local item = entry and entry:getItem()
+    return item, item and entry:getLocation()
+end
+
 -- Every worn item: { item, location }.
 function Slots.worn(chr)
-    local result = {}
-    local worn = chr and has(chr, "getWornItems") and chr:getWornItems() or nil
-    if not worn then return result end
-    for index = 0, worn:size() - 1 do
-        local entry = worn:get(index)
-        if entry and entry:getItem() then result[#result + 1] = { item = entry:getItem(), location = entry:getLocation() } end
+    local result, worn = {}, wornItems(chr)
+    for index = 0, (worn and worn:size() or 0) - 1 do
+        local item, location = wornAt(worn, index)
+        if item then result[#result + 1] = { item = item, location = location } end
     end
     return result
 end
 
 -- The worn items wearing this one would take off.
-function Slots.displaced(item, chr)
-    local location = Slots.location(item)
+function Slots.displaced(item, chr, location)
+    if location == nil then location = Slots.location(item) end
     local result = {}
     if location == nil or not chr then return result end
     local group = has(chr, "getBodyLocationGroup") and chr:getBodyLocationGroup() or nil
     local multi = group and group:isMultiItem(location) or false
-    for _, entry in ipairs(Slots.worn(chr)) do
-        local here = sameLocation(entry.location, location)
-        if entry.item ~= item and ((here and not multi) or (group and group:isExclusive(location, entry.location))) then
-            result[#result + 1] = entry.item
+    local worn = wornItems(chr)
+    for index = 0, (worn and worn:size() or 0) - 1 do
+        local other, at = wornAt(worn, index)
+        if other and other ~= item and ((sameLocation(at, location) and not multi) or (group and group:isExclusive(location, at))) then
+            result[#result + 1] = other
         end
     end
     return result
@@ -64,7 +74,7 @@ end
 -- The gun in the character's hands a weapon part would go on, and the part
 -- in that slot now (WeaponPart.getMountOn, HandWeapon.getWeaponPart).
 function Slots.gunFor(part, chr)
-    if not chr or Catalog.kindOf(part) ~= "part" then return nil end
+    if not chr or not Catalog.is(part, "part") then return nil end
     for _, gun in ipairs(F.heldGuns(chr)) do
         if F.fits(part, gun) then
             local slot = Catalog.call(part, "getPartType")
@@ -86,25 +96,26 @@ end
 -- What the item would replace, best guess first; empty when nothing.
 function Slots.replaced(item, chr)
     if not chr then return {} end
+    local kind = Catalog.kindOf(item)
     -- A part goes on the gun in hand whether or not the part is held too.
-    if Catalog.kindOf(item) == "part" then
+    if kind == "part" then
         local _, current = Slots.gunFor(item, chr)
         return current and { current } or {}
     end
     if Slots.carried(item, chr) then return {} end
-    if Slots.location(item) ~= nil and Catalog.kindOf(item) ~= "melee" and Catalog.kindOf(item) ~= "firearm" then
-        return Slots.displaced(item, chr)
+    local location = Slots.location(item)
+    if location ~= nil and kind ~= "melee" and kind ~= "firearm" then
+        return Slots.displaced(item, chr, location)
     end
-    local kind = Catalog.kindOf(item)
     local result = {}
     if not Slots.HELD[kind] then return result end
     -- Either hand may be empty, so both are looked at by name.
-    local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
-    for _, held in ipairs({ primary or false, secondary or false }) do
-        if held and held ~= item and Catalog.kindOf(held) == kind then
-            result[1] = held
-            break
-        end
+    local primary = chr:getPrimaryHandItem()
+    if primary and primary ~= item and Catalog.kindOf(primary) == kind then
+        result[1] = primary
+    else
+        local secondary = chr:getSecondaryHandItem()
+        if secondary and secondary ~= item and Catalog.kindOf(secondary) == kind then result[1] = secondary end
     end
     return result
 end
@@ -113,9 +124,11 @@ end
 -- changes what protects you whether or not something comes off, and a part
 -- changes the gun in your hands whether or not its slot is filled.
 function Slots.compares(item, chr)
-    if chr ~= nil and Slots.gunFor(item, chr) ~= nil then return true end
-    return chr ~= nil and not Slots.carried(item, chr) and Slots.location(item) ~= nil
-        and Catalog.kindOf(item) ~= "melee" and Catalog.kindOf(item) ~= "firearm"
+    if not chr then return false end
+    if Slots.gunFor(item, chr) ~= nil then return true end
+    if Slots.carried(item, chr) or Slots.location(item) == nil then return false end
+    local kind = Catalog.kindOf(item)
+    return kind ~= "melee" and kind ~= "firearm"
 end
 
 function Slots.names(items)

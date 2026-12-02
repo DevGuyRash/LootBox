@@ -28,7 +28,7 @@ function Fixture:stop(state, reason) self.ending = self.ending or { state = stat
 function Fixture:next()
     local player, anchor, entry = self.player, self.anchor, self.entries[self.index]
     local loan = entry and entry.loan
-    if loan and not loan.lost and Vessels.held(self, loan) and (entry.done or self.ending) then
+    if loan and not loan.lost and (entry.done or self.ending) and Vessels.held(self, loan) then
         return Vessels.giveBack(self, loan, function() end, function(why)
             loan.lost = true
             self:stop("cancelled", why)
@@ -80,8 +80,8 @@ function Fixture:pour(entry, live)
     local before, kind = live.amount, self.take and "ISTakeWaterAction" or "ISAddFluidFromItemAction"
     local expected
     local function changed()
-        local now = Inventory.current(self.player, self.world, entry)
-        return now and math.abs(now.amount - before) or 0
+        local now = Inventory.currentAmount(self.player, self.world, entry)
+        return now and math.abs(now - before) or 0
     end
     local function settled(litres)
         self.liters, self.count, entry.done = self.liters + litres, self.count + 1, true
@@ -100,12 +100,12 @@ function Fixture:pour(entry, live)
         end
     end
     self:act({ op = self.take and "fixture-fill" or "fixture-pour", keepAfter = true,
-        lasting = function() return Inventory.current(self.player, self.world, entry) ~= nil end,
+        lasting = function() return Inventory.currentAmount(self.player, self.world, entry) ~= nil end,
         main = function(action) return action.Type == kind end,
         allow = function(phase, action)
             if phase == "run" then return true end
             expected = self.take and action.waterUnit or action.addUnits
-            return Inventory.current(self.player, self.world, entry) ~= nil, "The vessel moved or is gone"
+            return Inventory.currentAmount(self.player, self.world, entry) ~= nil, "The vessel moved or is gone"
         end,
         begin = function() queue(self, live.item) end,
     }, function() self:await(full, settled, ended()) end, function(why) self:await(full, settled, ended(why), 1500) end)
