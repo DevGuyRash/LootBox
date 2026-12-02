@@ -224,11 +224,9 @@ end
 -- Why a filled bag in the world cannot move whole. Contents that are moved one
 -- by one, or deleted with the bag, must all belong to the selection.
 local function bagReason(self, request, graph, record)
-    if request.includeBags then
-        if not record.emptied then return nil end
-    elseif request.destination.kind ~= "trash" or request.filter.all then return nil end
     local inside = not self.world:owns(record.source) and self.world:filledBag(record.item)
-    return inside and not whole(self, request, graph, inside) and "Bag holds items outside this selection" or nil
+    if not inside or not request.includeBags and (request.destination.kind ~= "trash" or request.filter.all) then return nil end
+    return not whole(self, request, graph, inside) and "Bag holds items outside this selection" or nil
 end
 
 local function tooHeavy(bins, item)

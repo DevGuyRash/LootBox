@@ -22,8 +22,9 @@ end
 
 -- What a row passes to its handler: its target, then param1 to param10.
 function MenuKit.args(option)
-    return { option.target, option.param1, option.param2, option.param3, option.param4, option.param5,
-        option.param6, option.param7, option.param8, option.param9, option.param10 }
+    local values = { option.target }
+    for index = 1, MenuKit.PARAMS do values[index + 1] = option["param" .. index] end
+    return values
 end
 
 -- Every row of a menu and of its submenus, last first so a visit may remove

@@ -31,7 +31,8 @@ function Labels.closeness(id)
     return id:sub(1, 7) == "custom:" and 3 or 4
 end
 
-Labels.none = table.isempty or function(map)
+-- Kahlua has no next().
+function Labels.none(map)
     for _ in pairs(map) do return false end
     return true
 end

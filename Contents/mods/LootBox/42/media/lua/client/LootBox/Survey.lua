@@ -12,7 +12,7 @@ local function integer(value)
 end
 
 local function new(fields)
-    fields.links, fields.left, fields.roomsDone, fields.complete = {}, {}, 0, false
+    fields.sections, fields.left, fields.roomsDone, fields.complete = {}, {}, 0, false
     fields.sectionsSearched, fields.sectionsUnsearched, fields.failures, fields.failureOrder = 0, 0, {}, {}
     return setmetatable(fields, Survey)
 end
@@ -30,11 +30,8 @@ end
 
 function Survey:rectangle(room, x1, y1, x2, y2)
     for y = y1, y2 - 1, SECTION_SIZE do for x = x1, x2 - 1, SECTION_SIZE do
-        local section = {building = room.building, room = room.room, roomId = room.roomId, roomName = room.roomName,
+        self.sections[#self.sections + 1] = {building = room.building, room = room.room, roomId = room.roomId, roomName = room.roomName,
             z = room.z, x1 = x, y1 = y, x2 = math.min(x + SECTION_SIZE, x2), y2 = math.min(y + SECTION_SIZE, y2)}
-        local link = {section = section, previous = self.last}
-        if self.last then self.last.following = link else self.first = link end
-        self.last, self.links[section] = link, link
         self.left[room.roomId] = (self.left[room.roomId] or 0) + 1
     end end
 end
@@ -66,7 +63,7 @@ function Survey.ofPlace(place)
     end
     local self = new({buildings = place.buildings, place = place, roomsTotal = #place.rooms})
     for index, native in ipairs(place.rooms) do self:addRoom(native, index - 1) end
-    self.complete = self.first == nil
+    self.complete = #self.sections == 0
     return self
 end
 
@@ -90,42 +87,34 @@ local function apart(section, point)
 end
 
 function Survey:nearest(point)
-    local result, link = {}, self.first
-    while link do
-        result[#result + 1], link = link.section, link.following
-    end
-    if not point then return result end
-    return Sort(result, function(section) return apart(section, point) end)
+    local result = {}
+    for index, section in ipairs(self.sections) do result[index] = section end
+    return Sort(result, function(section) return point and apart(section, point) or 0 end)
 end
 
 function Survey:next(point)
-    local link = self.first
-    if not point then return link and link.section end
     local best, bestApart
-    while link do
-        local section = link.section
-        local value = apart(section, point)
-        if value == 0 then return section end
+    for _, section in ipairs(self.sections) do
+        local value = point and apart(section, point) or 0
         if not best or value < bestApart then best, bestApart = section, value end
-        link = link.following
     end
     return best
 end
 
 function Survey:report(section, ok, reason)
-    local link = self.links[section]
-    if not link then return end
-    local previous, following = link.previous, link.following
-    if previous then previous.following = following else self.first = following end
-    if following then following.previous = previous else self.last = previous end
-    self.links[section] = nil
-    self.left[section.roomId] = self.left[section.roomId] - 1
-    if self.left[section.roomId] == 0 then self.roomsDone = self.roomsDone + 1 end
-    self.complete = self.first == nil
-    if ok then self.sectionsSearched = self.sectionsSearched + 1
-    else
-        self:failure(section, tostring(reason or "Section could not be searched") .. " at "
-            .. section.x1 .. ", " .. section.y1 .. " on floor " .. section.z)
+    for index, value in ipairs(self.sections) do
+        if value == section then
+            table.remove(self.sections, index)
+            self.left[section.roomId] = self.left[section.roomId] - 1
+            if self.left[section.roomId] == 0 then self.roomsDone = self.roomsDone + 1 end
+            self.complete = #self.sections == 0
+            if ok then self.sectionsSearched = self.sectionsSearched + 1
+            else
+                self:failure(section, tostring(reason or "Section could not be searched") .. " at "
+                    .. section.x1 .. ", " .. section.y1 .. " on floor " .. section.z)
+            end
+            return
+        end
     end
 end
 
