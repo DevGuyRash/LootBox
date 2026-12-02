@@ -15,14 +15,14 @@ function Stacks.lessFilled(a,b)
 end
 
 local function dense(list,limit)
-    if type(list)~="table" or #list<1 or #list>limit then return nil end
-    local n=0
+    if type(list)~="table" or rawget(list,1)==nil or rawget(list,limit+1)~=nil then return nil end
+    local n,last=0,0
     for k in pairs(list) do
-        if type(k)~="number" or k%1~=0 or k<1 or k>#list then return nil end
+        if type(k)~="number" or k%1~=0 or k<1 or k>limit then return nil end
         n=n+1
-        if n>limit then return nil end
+        if k>last then last=k end
     end
-    if n==#list then return n end
+    if n==last then return n end
 end
 
 local function physical(item)
@@ -86,7 +86,7 @@ end
 
 -- Stock refresh assigns invPanel and name to its own itemindex row, then
 -- duplicates the first physical member at index 1 for the details header.
-local function rowMembers(row,index,membership)
+local function rowMembers(row,index,holder,membership)
     local pane=row.invPanel
     if not pane or (index~=nil and pane.player~=index) or type(pane.itemindex)~="table"
         or type(pane.collapsed)~="table" or type(row.name)~="string"
@@ -94,17 +94,13 @@ local function rowMembers(row,index,membership)
     local count=dense(row.items,LIMIT+1)
     if not count or count<2 then return nil end
     local result,refs,ids={}, {}, {}
-    local first=row.items[2]
-    local holder=physical(first) and first:getContainer()
-    if not holder then return nil end
     if pane.itemindex[row.name]~=row or pane.inventory~=holder then
         if not hasRow(pane.itemslist,row) or not hasRow(pane.items,row) then return nil end
         if pane.inventory~=holder and Stacks.displayedLoot(index,holder)~=holder then return nil end
     end
     for i=2,count do
         local item=row.items[i]
-        if not physical(item) or not holder or item:getContainer()~=holder
-            or (membership and not membership[item]) or refs[item] then return nil end
+        if not membership[item] or refs[item] or item:getContainer()~=holder then return nil end
         local id=item:getID()
         if not finite(id) or ids[id] then return nil end
         refs[item],ids[id]=true,true
@@ -161,7 +157,7 @@ local function selection(items,index)
             local holder=physical(first) and first:getContainer()
             local membership=holder and directMembers(holder)
             if not membership then return nil end
-            members,refs=rowMembers(row,index,membership)
+            members,refs=rowMembers(row,index,holder,membership)
         else
             -- Missing pane metadata can recover one real object, not authorize
             -- guessing a least-filled vessel from an unverified selection.

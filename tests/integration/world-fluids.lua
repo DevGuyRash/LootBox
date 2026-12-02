@@ -313,6 +313,15 @@ check("destinations name contents and litres, own liquid and empty first; batche
     rows=opt(open({src}),"Pour Into").child.options
     assert(#rows==2 and rows[1].name=="Jar, 0 / 1 L","one fillable destination is not a batch")
 end)
+check("a reopened pour menu uses the current donor amount and receiver room at the game's rounding boundary",function()
+    local src=item(P.main,"Bucket",1,.00001)
+    local dest=item(P.main,"Bottle",1,0)
+    assert(not opt(open({src}),"Pour Into",true))
+    src.fluid.amount=.5
+    assert(opt(opt(open({src}),"Pour Into").child,"Bottle, 0 / 1 L"))
+    dest.fluid.amount=.99999
+    assert(not opt(open({src}),"Pour Into",true))
+end)
 check("more than eight rows become groups by type, and identical vessels are one row",function()
     local src=item(P.main,"Bucket",30,30)
     for _=1,12 do item(P.main,"Empty Bottle",1,0) end
@@ -351,6 +360,20 @@ check("stock access boundaries: safehouse/loot, adjacent walls, unloaded/replace
     local a=anchor(c);s.rows={object(s,"Replacement",40,4,Fluid.Water,"collector")};assert(not W.live(P,a))
     assert(not maybeAnchor(object(square(4,0,0),"Other",40,4,Fluid.Water,"collector")))
     assert(not maybeAnchor(object(square(0,0,1),"Upstairs",40,4,Fluid.Water,"collector")))
+end)
+check("a multi-tile trough uses the master square's access and position",function()
+    local masterSquare=square(1,0,0)
+    local trough=object(masterSquare,"Trough",10,4,Fluid.Water,"collector")
+    local part=object(P.square,"Trough end",10,4,Fluid.Water,"collector")
+    part.classes.IsoFeedingTrough=true
+    function part:getMasterTrough()return trough end
+    object(P.square,"Sink",10,4,Fluid.Water,"collector")
+    masterSquare.lootDenied=true
+    local anchors=W.objects(P)
+    assert(#anchors==1 and anchors[1].name=="Sink")
+    masterSquare.lootDenied=false
+    anchors=W.objects(P)
+    assert(#anchors==2 and anchors[2].object==trough and anchors[2].distance==1 and anchors[2].direction=="east")
 end)
 -- A reachable open Shelf, not a fictitious second player inventory.
 local stockWearables={

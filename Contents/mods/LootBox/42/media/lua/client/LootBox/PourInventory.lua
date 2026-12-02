@@ -36,8 +36,8 @@ function Pour.reserved(world,item,policy)
     return protected==true and reason~="Favorite" and reason~="Keep"
 end
 
-local function adjacentFloor(player, object)
-    local square, here=call(object,"getSquare"),call(player,"getSquare")
+local function adjacentFloor(player, object, square)
+    local here=call(player,"getSquare")
     if call(object,"isExistInTheWorld")~=true or not square or not here then return false end
     if square==here then return true end
     local x,y,z=call(square,"getX"),call(square,"getY"),call(square,"getZ")
@@ -46,39 +46,50 @@ local function adjacentFloor(player, object)
         and math.abs(x-px)<=1 and math.abs(y-py)<=1 and call(here,"isBlockedTo",square)==false
 end
 
-local function entryFor(player, item, container, scope, path)
-    local id,fullType = call(item, "getID"), call(item,"getFullType")
-    local object,groundSquare = item,nil
-    if not finite(id) or call(item, "isSealed") ~= false then return nil end
-    local fluid=call(item,"getFluidContainer")
-    if call(container, "getType") == "floor" then
+local function entryFor(player, item, container, id, floor, amountOnly)
+    if not finite(id) then return nil end
+    local object,groundSquare,fluid = item,nil,nil
+    if floor then
         -- True world components transfer in place. Ordinary item-owned
         -- fluid is only eligible through an exact native ground loan.
-        local floorObject=call(item,"getWorldItem")
-        local component=call(floorObject,"getFluidContainer")
-        if call(floorObject,"getItem")~=item or not adjacentFloor(player,floorObject) then return nil end
-        if component and call(component,"getOwner")==floorObject then
-            if call(component,"isMultiTileMoveable")~=false then return nil end
-            object,fluid,groundSquare=floorObject,component,call(floorObject,"getSquare")
-        else return nil end
+        object=call(item,"getWorldItem")
+        fluid=call(object,"getFluidContainer")
+        if not fluid or call(object,"getItem")~=item or call(fluid,"isMultiTileMoveable")~=false then return nil end
+        groundSquare=call(object,"getSquare")
+        if not adjacentFloor(player,object,groundSquare) then return nil end
+    else
+        fluid=call(item,"getFluidContainer")
+        if not fluid or call(fluid,"isMultiTileMoveable")==true then return nil end
     end
-    if not fluid or call(fluid,"isMultiTileMoveable")==true or call(fluid, "getOwner") ~= object
+    if call(item,"isSealed")~=false or call(fluid, "getOwner") ~= object
         or call(fluid, "canPlayerEmpty") ~= true then return nil end
     local capacity, amount, free = call(fluid, "getCapacity"), call(fluid, "getAmount"), call(fluid, "getFreeCapacity")
     if not finite(capacity) or capacity <= 0 or not finite(amount) or amount < 0 or not finite(free) or free < 0 then return nil end
-    local where=path or (scope=="main" and "Main inventory" or scope=="equipped" and "Equipped" or scope=="carried" and "Carried" or "Displayed loot")
-    local label=itemName(item) .. " | " .. where
-    return {id=id, fullType=fullType, item=item, object=object, container=container, scope=scope, fluid=fluid,
-        groundSquare=groundSquare,
-        capacity=capacity, amount=amount, free=free, label=label, place=where}
+    if amountOnly then return amount end
+    return {id=id, item=item, object=object, container=container, fluid=fluid, groundSquare=groundSquare,
+        capacity=capacity, amount=amount, free=free}
 end
 
-local function round(n) return Vessels.amount(n, n) or 0 end
+local function located(entry,fullType,scope,path)
+    local where=path or (scope=="main" and "Main inventory" or scope=="equipped" and "Equipped" or scope=="carried" and "Carried" or "Displayed loot")
+    entry.fullType,entry.scope,entry.place=fullType,scope,where
+    entry.label=itemName(entry.item) .. " | " .. where
+    return entry
+end
 
-function Pour.compatible(source, target)
+local function pourableAmount(n,amounts)
+    if n==0 then return false end
+    local known=amounts and amounts[n]
+    if known~=nil then return known end
+    local pourable=Vessels.amount(n,n)~=nil
+    if amounts then amounts[n]=pourable end
+    return pourable
+end
+
+function Pour.compatible(source, target, amounts)
     if not source or not target or source.item == target.item or source.id == target.id
         or source.fluid == target.fluid or (source.object ~= source.item and target.object ~= target.item)
-        or round(math.min(source.amount, target.free)) <= 0
+        or not pourableAmount(math.min(source.amount, target.free),amounts)
         or not FluidContainer or not FluidContainer.CanTransfer then return false end
     local ok, allowed = pcall(FluidContainer.CanTransfer, source.fluid, target.fluid)
     return ok and allowed == true
@@ -100,7 +111,8 @@ local function scan(player, world, loot, allowLoot)
             or type(name)=="string" and name~="" and ("Displayed " .. name) or "Displayed loot"
         todo[#todo+1] = {container=loot, scope="loot", depth=0, path=label}
     end
-    local result, refs, ids, ambiguous, containers, countSeen = {}, {}, {}, {}, {}, 0
+    local result, refs, ids, containers, countSeen = {}, {}, {}, {}, 0
+    local ambiguous
     local truncated = false
     for pos=1, MAX_CONTAINERS do
         local current = todo[pos]
@@ -108,6 +120,7 @@ local function scan(player, world, loot, allowLoot)
         local container, scope = current.container, current.scope
         if not containers[container] and call(container,"isLockedToCharacter",player) == false then
             containers[container] = true
+            local floor=call(container,"getType")=="floor"
             local items = call(container, "getItems")
             local rows=count(items)
             if not rows or rows>MAX_ITEMS-countSeen then truncated=true end
@@ -118,18 +131,20 @@ local function scan(player, world, loot, allowLoot)
                     refs[item]=true
                     local id = call(item, "getID")
                     if finite(id) then
-                        if ids[id] then ambiguous[id]=true end
+                        if ids[id] then
+                            ambiguous=ambiguous or {}
+                            ambiguous[id]=true
+                        end
                         ids[id]=true
                     end
                     local bag = scope~="loot" and call(item,"getInventory") or nil
-                    local vessel = Pour.hasFluid(item)
+                    local entry=entryFor(player,item,container,id,floor)
                     -- Ordinary cargo is neither, and most of an inventory is cargo.
-                    local gear = (vessel or bag) and container == main and Items.equipped(player,item)
-                    local entry = vessel and entryFor(player,item,container,scope or (gear and "equipped" or "main"),current.path)
-                    if entry and (scope~="loot" or (world and (call(container,"getType")=="floor"
+                    local gear = (entry or bag) and container == main and Items.equipped(player,item)
+                    if entry and (scope~="loot" or (world and (floor
                         or (call(item,"isFavorite")~=true and call(world,"protected",item)~=true))
                         and call(world,"consumptionSource",item,container)==true)) then
-                        result[#result+1]=entry
+                        result[#result+1]=located(entry,call(item,"getFullType"),scope or (gear and "equipped" or "main"),current.path)
                     end
                     if bag and not containers[bag] and call(bag,"getContainingItem") == item then
                         if #todo<MAX_CONTAINERS and current.depth<MAX_DEPTH then
@@ -141,6 +156,7 @@ local function scan(player, world, loot, allowLoot)
             end
         end
     end
+    if not ambiguous then return result,truncated end
     local exact={}
     for _, entry in ipairs(result) do
         if not ambiguous[entry.id] then exact[#exact+1]=entry end
@@ -167,11 +183,11 @@ end
 function Pour.snapshot(player, world, container, lootPane)
     local entries,truncated=scan(player,world,lootPane,container~=nil and container==lootPane)
     table.sort(entries,order)
-    local sources={}
+    local sources,amounts={},{}
     for _,entry in ipairs(entries) do
-        if entry.container==container and round(entry.amount)>0 then sources[entry.item]=entry end
+        if entry.container==container and pourableAmount(entry.amount,amounts) then sources[entry.item]=entry end
     end
-    return {entries=entries,sources=sources,truncated=truncated,mixtures={}}
+    return {entries=entries,sources=sources,truncated=truncated,mixtures={},amounts=amounts}
 end
 
 function Pour.source(snapshot, item)
@@ -210,7 +226,7 @@ function Pour.fillFrom(snapshot,receivers,options)
     local wanted,targets={},{}
     for _,item in ipairs(receivers) do wanted[item]=true end
     for _,e in ipairs(snapshot.entries) do
-        if wanted[e.item] and round(e.free)>0 and (e.scope~="loot" or #receivers==1) then
+        if wanted[e.item] and pourableAmount(e.free,snapshot.amounts) and (e.scope~="loot" or #receivers==1) then
             local target=copy(e)
             local mix=mixture(snapshot,target)
             if mix then
@@ -222,12 +238,12 @@ function Pour.fillFrom(snapshot,receivers,options)
     if #targets==0 then return nil end
     local donors,refs,truncated,work={},{},snapshot.truncated,MAX_CHOICE_WORK
     for _,e in ipairs(snapshot.entries) do
-        local mix=not wanted[e.item] and not refs[e.fluid] and round(e.amount)>0 and mixture(snapshot,e)
+        local mix=not wanted[e.item] and not refs[e.fluid] and pourableAmount(e.amount,snapshot.amounts) and mixture(snapshot,e)
         if mix then
             local accepts={}
             for _,target in ipairs(targets) do
                 work=work-1
-                if Pour.legalScope(e,target,options,target.item) and Pour.compatible(e,target) then
+                if Pour.legalScope(e,target,options,target.item) and Pour.compatible(e,target,snapshot.amounts) then
                     local choice=copy(target)
                     choice.relation=Pour.relation(mix,choice.amount,choice.pourSignature)
                     accepts[#accepts+1]=choice
@@ -281,7 +297,7 @@ local function plan(snapshot, sourceItem, options, budget)
             if budget.left<=0 then return nil,"Too many vessel combinations; select one exact vessel." end
             budget.left=budget.left-1
         end
-        if not refs[template.fluid] and Pour.legalScope(source,template,options) and Pour.compatible(source,template) then
+        if not refs[template.fluid] and Pour.legalScope(source,template,options) and Pour.compatible(source,template,snapshot.amounts) then
             refs[template.fluid]=true
             local signature=mixture(snapshot,template)
             if signature then
@@ -325,39 +341,51 @@ function Pour.choose(snapshot, items, options, extraTarget)
 end
 
 -- The vessel as it is now, wherever within reach it has got to, or nil and why.
-function Pour.current(player, world, entry)
+local function current(player, world, entry, amountOnly)
     local item,holder,place=Items.find(player,entry.id,{entry.container})
     if not item or item:getFullType()~=entry.fullType then return nil,"The vessel moved or is gone" end
     holder=holder or place=="ground" and entry.container or nil
+    if place~="carried" then
+        local ok,why=world:consumptionSource(item,holder)
+        if ok~=true then return nil,why or "The vessel is out of reach" end
+    end
+    local live=entryFor(player,item,holder,entry.id,call(holder,"getType")=="floor",amountOnly)
+    if not live then return nil,"The vessel cannot be used now" end
+    if amountOnly then return live end
+    local scope="loot"
     if place=="carried" then
         local main=player:getInventory()
-        local scope=holder==main and (Items.equipped(player,item) and "equipped" or "main") or "carried"
-        local live=entryFor(player,item,holder,scope)
-        if live then return live end
-        return nil,"The vessel cannot be used now"
+        scope=holder==main and (Items.equipped(player,item) and "equipped" or "main") or "carried"
     end
-    local ok,why=world:consumptionSource(item,holder)
-    if ok~=true then return nil,why or "The vessel is out of reach" end
-    local live=entryFor(player,item,holder,"loot")
-    if live then return live end
-    return nil,"The vessel cannot be used now"
+    return located(live,entry.fullType,scope)
 end
+
+function Pour.current(player, world, entry)
+    return current(player,world,entry,false)
+end
+
+function Pour.currentAmount(player, world, entry)
+    return current(player,world,entry,true)
+end
+
+local function readSample(sample)
+    local size=sample:size()
+    if size<1 or size>128 then return nil end
+    local result,nonempty={},false
+    for index=0,size-1 do
+        local kind,ratio=sample:getFluid(index),sample:getPercentage(index)
+        if not kind or not finite(ratio) or ratio<0 or result[kind]~=nil then return nil end
+        if ratio>0 then result[kind]=ratio;nonempty=true end
+    end
+    if nonempty then return result end
+end
+local function releaseSample(sample) sample:release() end
 
 function Pour.mix(entry)
     local sample=entry and call(entry.fluid,"createFluidSample")
     if not sample then return nil end
-    local ok, ratios=pcall(function()
-        local size=sample:size()
-        if size<1 or size>128 then return nil end
-        local result,nonempty={},false
-        for index=0,size-1 do
-            local kind,ratio=sample:getFluid(index),sample:getPercentage(index)
-            if not kind or not finite(ratio) or ratio<0 or result[kind]~=nil then return nil end
-            if ratio>0 then result[kind]=ratio;nonempty=true end
-        end
-        if nonempty then return result end
-    end)
-    local released=pcall(function() sample:release() end)
+    local ok, ratios=pcall(readSample,sample)
+    local released=pcall(releaseSample,sample)
     if ok and released then return ratios end
 end
 
