@@ -16,14 +16,16 @@ local function captureChoices(index,app)
     if not p or not getCell or not p.getCurrentSquare then return {} end
     local here,cell=p:getCurrentSquare(),getCell()
     if not here or not cell then return {} end
+    local x,y,z=here:getX(),here:getY(),here:getZ()
     local result={}
     for dx=-1,1 do for dy=-1,1 do
-        local square=cell:getGridSquare(here:getX()+dx,here:getY()+dy,here:getZ())
+        local square=cell:getGridSquare(x+dx,y+dy,z)
         if square then
             local objects=square:getObjects()
-            if objects:size()<=128 then
+            local count=objects:size()
+            if count>0 and count<=128 then
                 local selected={}
-                for i=0,objects:size()-1 do selected[#selected+1]=objects:get(i) end
+                for i=0,count-1 do selected[#selected+1]=objects:get(i) end
                 local anchor=Feature.capture(p,selected)
                 if anchor and anchor.kind=="mounted" then
                     local bottle=Feature.destinations(p,app.world,anchor)[1]
