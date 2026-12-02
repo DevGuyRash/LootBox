@@ -2,6 +2,7 @@
 -- stores: each follows the game's own code for the same thing (named beside
 -- it), with this character's skills and traits. Where the game rolls dice the
 -- card says what to expect on average.
+local Links = require "LootBox/ItemLinks"
 local F = {}
 
 local function has(object, method) return object ~= nil and type(object) ~= "string" and type(object) ~= "number" and object[method] ~= nil end
@@ -220,37 +221,38 @@ end
 -- known or Farming is high enough (ISFarmingMenu.canPlow).
 function F.seed(item)
     local conf = type(farming_vegetableconf) == "table" and farming_vegetableconf.props or nil
+    if not conf then return nil end
     local kind = fullType(item)
-    if not conf or not kind then return nil end
+    if not kind then return nil end
     for name, prop in pairs(conf) do
         if type(prop) == "table" and prop.seedName == kind then return prop, name end
     end
     return nil
 end
 function F.plant(item, ctx)
-    local conf = type(farming_vegetableconf) == "table" and farming_vegetableconf.props or nil
-    local kind = fullType(item)
-    if not conf or not kind then return nil end
-    for name, prop in pairs(conf) do
-        if type(prop) == "table" and prop.seedName == kind then
-            local chr = ctx and ctx.chr
-            local known = chr and prop.seasonRecipe and call(chr, "isRecipeActuallyKnown", prop.seasonRecipe)
-            if not known and skill(ctx, "Farming") < 6 then return nil end
-            return prop, name
-        end
-    end
-    return nil
+    local prop, name = F.seed(item)
+    if not prop then return nil end
+    local chr = ctx and ctx.chr
+    local known = chr and prop.seasonRecipe and call(chr, "isRecipeActuallyKnown", prop.seasonRecipe)
+    if not known and skill(ctx, "Farming") < 6 then return nil end
+    return prop, name
+end
+
+local function cardPlant(item, ctx)
+    if not ctx or ctx.item ~= item then return F.plant(item, ctx) end
+    if ctx.plant == nil then ctx.plant = F.plant(item, ctx) or false end
+    return ctx.plant or nil
 end
 
 function F.growDays(item, ctx)
-    local prop = F.plant(item, ctx)
+    local prop = cardPlant(item, ctx)
     if not prop or not prop.timeToGrow then return nil end
     local factor = calcNextTimeFactor and calcNextTimeFactor() or 1
     return math.floor((prop.timeToGrow * (prop.harvestLevel or 1)) / 24 * factor)
 end
 
 function F.sowMonths(item, ctx)
-    local prop = F.plant(item, ctx)
+    local prop = cardPlant(item, ctx)
     if not prop or not prop.sowMonth then return nil end
     local option = getSandboxOptions and getSandboxOptions():getOptionByName("PlantGrowingSeasons")
     if option and option:getValue() ~= true then return nil end
@@ -260,7 +262,7 @@ function F.sowMonths(item, ctx)
 end
 
 function F.plantWater(item, ctx)
-    local prop = F.plant(item, ctx)
+    local prop = cardPlant(item, ctx)
     return prop and number(prop.waterLvl) or nil
 end
 
@@ -380,6 +382,7 @@ end
 local LEVEL = { { "AXE", "Axe" }, { "SPEAR", "Spear" }, { "SMALL_BLADE", "SmallBlade" }, { "LONG_BLADE", "LongBlade" },
     { "BLUNT", "Blunt" }, { "SMALL_BLUNT", "SmallBlunt" } }
 function F.weaponLevel(item, ctx)
+    if ctx and ctx.item == item and ctx.weaponLevel ~= nil then return ctx.weaponLevel end
     local level = -1
     for index, entry in ipairs(LEVEL) do
         if category(item, entry[1]) then
@@ -387,8 +390,9 @@ function F.weaponLevel(item, ctx)
             level = index == 1 and perk or level + perk
         end
     end
-    if level > 10 then level = 10 end
-    return math.max(0, level)
+    level = clamp(level, 0, 10)
+    if ctx and ctx.item == item then ctx.weaponLevel = level end
+    return level
 end
 
 -- The crit chance the game rolls on a frontal swing (IsoPlayer.calculateCritChance):
@@ -503,8 +507,7 @@ function F.muscleStrain(item, ctx)
     if factor <= 0 or not weight then return nil end
     local chr = ctx.chr
     local twoHanded = call(item, "isTwoHandWeapon") == true
-    local held = chr and (chr:getPrimaryHandItem() == item or chr:getSecondaryHandItem() == item)
-    local oneHanded = twoHanded and held and not (chr:getPrimaryHandItem() == item and chr:getSecondaryHandItem() == item)
+    local oneHanded = twoHanded and chr and ((chr:getPrimaryHandItem() == item) ~= (chr:getSecondaryHandItem() == item))
     local strain = weight * 0.15 * (get(item, "getEnduranceMod") or 1) * 0.3 + (oneHanded and weight / 1.5 / 10 or 0)
     strain = strain * 4 * 2 * (15 - ctx.perk("Strength")) / 10
     local mod = chr and get(item, "muscleStrainMod", chr)
@@ -609,6 +612,7 @@ local function isGun(item) return instanceof(item, "HandWeapon") and call(item, 
 
 -- The range its sights work best at, with Aiming and Eagle Eyed.
 function F.sightRange(item, ctx)
+    if ctx and ctx.item == item and ctx.sightLow ~= nil then return ctx.sightLow, ctx.sightHigh end
     if not isGun(item) then return nil end
     local sight = call(item, "getActiveSight")
     local low = get(sight, "getMinSightRange") or get(item, "getMinSightRange")
@@ -618,6 +622,7 @@ function F.sightRange(item, ctx)
     high = high * (1 + aiming / 30) * (trait(ctx.chr, "EAGLE_EYED") and 1.2 or 1)
     low = low * (1 - aiming / 30)
     if trait(ctx.chr, "SHORT_SIGHTED") and not call(ctx.chr, "isWearingGlasses") then high = low end
+    if ctx.item == item then ctx.sightLow, ctx.sightHigh = low, high end
     return low, high
 end
 function F.sightText(value, item, ctx)
@@ -786,34 +791,48 @@ end
 
 -- Clothing (IsoGameCharacter.getBodyPartClothingDefense, Clothing.getDefForPart) --
 
-local function covers(item, part)
+function F.covers(item, part)
     local parts = call(item, "getCoveredParts")
     if not parts then return false end
     for i = 0, parts:size() - 1 do if parts:get(i) == part then return true end end
     return false
 end
-F.covers = covers
 
--- Every worn item, for summing what protects a part.
-local function wornItems(chr)
+local function covers(item, part, coverage)
+    local set = coverage[item]
+    if not set then
+        set = {}
+        local parts = call(item, "getCoveredParts")
+        for i = 0, (parts and parts:size() or 0) - 1 do
+            local covered = parts:get(i)
+            if covered then set[covered] = true end
+        end
+        coverage[item] = set
+    end
+    return set[part] == true
+end
+
+local function wornClothing(chr)
     local result = {}
     local worn = chr and call(chr, "getWornItems")
     for i = 0, (worn and worn:size() or 0) - 1 do
         local entry = worn:get(i)
         local item = entry and entry:getItem()
-        if item then result[#result + 1] = item end
+        if item and instanceof(item, "Clothing") then result[#result + 1] = item end
     end
     return result
 end
 
-local function defense(items, part, bite, skip)
-    local sum = 0
-    for _, item in ipairs(items) do
-        if not (skip and skip[item]) and instanceof(item, "Clothing") and covers(item, part) then
-            sum = sum + (get(item, "getDefForPart", part, bite, false) or 0)
-        end
+local function clothingComparison(item, ctx, others)
+    local comparison = ctx and ctx.clothingComparison
+    if comparison and comparison.item == item and comparison.others == others then return comparison end
+    local skip = { [item] = true }
+    if others then
+        for _, other in ipairs(others) do skip[other] = true end
     end
-    return sum
+    comparison = { item = item, others = others, skip = skip, coverage = {} }
+    if ctx and ctx.item == item then ctx.clothingComparison = comparison end
+    return comparison
 end
 
 -- A part's bite and scratch protection now and with this item on in place
@@ -821,21 +840,29 @@ end
 -- 100. A part only what comes off covers shows what is lost there.
 function F.partDefense(item, ctx, others, part)
     if not part or not instanceof(item, "Clothing") then return nil end
-    local touched = covers(item, part)
-    for _, other in ipairs(others or {}) do
-        if instanceof(other, "Clothing") and covers(other, part) then touched = true end
+    local comparison = clothingComparison(item, ctx, others)
+    local mine = covers(item, part, comparison.coverage)
+    local touched = mine
+    if not mine and others then
+        for _, other in ipairs(others) do
+            if instanceof(other, "Clothing") and covers(other, part, comparison.coverage) then touched = true; break end
+        end
     end
     if not touched then return nil end
-    local worn = wornItems(ctx.chr)
-    local skip = {}
-    for _, other in ipairs(others or {}) do skip[other] = true end
-    skip[item] = true
-    local before = { bite = math.min(100, defense(worn, part, true)), scratch = math.min(100, defense(worn, part, false)) }
-    local kept = { bite = defense(worn, part, true, skip), scratch = defense(worn, part, false, skip) }
-    local mine = covers(item, part)
+    comparison.worn = comparison.worn or wornClothing(ctx.chr)
+    local bite, scratch, keptBite, keptScratch = 0, 0, 0, 0
+    for _, worn in ipairs(comparison.worn) do
+        if covers(worn, part, comparison.coverage) then
+            local layerBite = get(worn, "getDefForPart", part, true, false) or 0
+            local layerScratch = get(worn, "getDefForPart", part, false, false) or 0
+            bite, scratch = bite + layerBite, scratch + layerScratch
+            if not comparison.skip[worn] then keptBite, keptScratch = keptBite + layerBite, keptScratch + layerScratch end
+        end
+    end
+    local before = { bite = math.min(100, bite), scratch = math.min(100, scratch) }
     local after = {
-        bite = math.min(100, kept.bite + (mine and get(item, "getDefForPart", part, true, false) or 0)),
-        scratch = math.min(100, kept.scratch + (mine and get(item, "getDefForPart", part, false, false) or 0)),
+        bite = math.min(100, keptBite + (mine and get(item, "getDefForPart", part, true, false) or 0)),
+        scratch = math.min(100, keptScratch + (mine and get(item, "getDefForPart", part, false, false) or 0)),
     }
     return after, before
 end
@@ -1017,7 +1044,7 @@ local function fits(item, gun)
     if not kind or item == gun then return false end
     if ammoKey(gun) == kind then return true end
     if call(gun, "getMagazineType") == kind then return true end
-    local linked = require("LootBox/ItemLinks").gun(gun)
+    local linked = Links.gun(gun)
     if linked and (linked.rounds == kind or linked.magazine == kind) then return true end
     if instanceof(item, "WeaponPart") then
         local mounts = call(item, "getMountOn")

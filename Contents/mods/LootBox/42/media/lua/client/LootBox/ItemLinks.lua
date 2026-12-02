@@ -40,13 +40,14 @@ function Links.build()
     for i = 0, all:size() - 1 do
         local script = all:get(i)
         if script and not script:getObsolete() and not script:isHidden() then
-            local full = script:getFullName()
             if script:isItemType(ItemType.WEAPON) and script:isRanged() then
+                local full = script:getFullName()
                 local gun = create(full)
                 local magazine = gun and has(gun, "getMagazineType") and gun:getMagazineType() or nil
                 if magazine == "" then magazine = nil end
                 index.guns[full] = { ammo = ammoKey(script), magazine = magazine }
             elseif script:isItemType(ItemType.WEAPON_PART) then
+                local full = script:getFullName()
                 local part = create(full)
                 local mounts = part and has(part, "getMountOn") and part:getMountOn() or nil
                 for m = 0, (mounts and mounts:size() or 0) - 1 do
@@ -56,7 +57,7 @@ function Links.build()
                 end
             else
                 local ammo = ammoKey(script)
-                if ammo then index.magazineAmmo[full] = ammo end
+                if ammo then index.magazineAmmo[script:getFullName()] = ammo end
             end
         end
     end
@@ -66,8 +67,14 @@ function Links.build()
         info.rounds = ammo
         push(index.ammoGuns, ammo, gun)
     end
+    local names = {}
+    local function byName(a, b)
+        names[a] = names[a] or Links.name(a)
+        names[b] = names[b] or Links.name(b)
+        return names[a] < names[b]
+    end
     for _, map in ipairs({ index.ammoGuns, index.magazineGuns, index.gunParts, index.partGuns }) do
-        for _, list in pairs(map) do table.sort(list, function(a, b) return Links.name(a) < Links.name(b) end) end
+        for _, list in pairs(map) do table.sort(list, byName) end
     end
     return index
 end

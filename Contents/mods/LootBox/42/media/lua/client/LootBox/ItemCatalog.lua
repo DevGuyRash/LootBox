@@ -42,34 +42,45 @@ end
 
 -- Kinds -------------------------------------------------------------------
 
+local function weaponKind(item)
+    if call(item, "isRanged") then return "firearm" end
+    if F.rod(item) then return "rod" end
+    if (number(call(item, "getExplosionPower")) or 0) > 0 or (number(call(item, "getFireRange")) or 0) > 0
+        or (number(call(item, "getSmokeRange")) or 0) > 0 then return "explosive" end
+    return "melee"
+end
+
+local itemClasses = {
+    { "clothing", "Clothing" }, { "bag", "InventoryContainer" }, { "food", "Food" }, { "literature", "Literature" },
+    { "part", "WeaponPart" }, { "drainable", "DrainableComboItem" }, { "radio", "Radio" },
+}
+local classForKind = {}
+for _, entry in ipairs(itemClasses) do classForKind[entry[1]] = entry[2] end
+
 function Catalog.kindOf(item)
     if not item or not instanceof then return "other" end
-    if instanceof(item, "HandWeapon") then
-        if call(item, "isRanged") then return "firearm" end
-        if F.rod(item) then return "rod" end
-        if (number(call(item, "getExplosionPower")) or 0) > 0 or (number(call(item, "getFireRange")) or 0) > 0
-            or (number(call(item, "getSmokeRange")) or 0) > 0 then return "explosive" end
-        return "melee"
+    if instanceof(item, "HandWeapon") then return weaponKind(item) end
+    for _, entry in ipairs(itemClasses) do
+        if instanceof(item, entry[2]) then return entry[1] end
     end
-    if instanceof(item, "Clothing") then return "clothing" end
-    if instanceof(item, "InventoryContainer") then return "bag" end
-    if instanceof(item, "Food") then return "food" end
-    if instanceof(item, "Literature") then return "literature" end
-    if instanceof(item, "WeaponPart") then return "part" end
-    if instanceof(item, "DrainableComboItem") then return "drainable" end
-    if instanceof(item, "Radio") then return "radio" end
     return "other"
 end
 
 function Catalog.is(item, kind)
     if kind == nil then return true end
     if type(kind) == "function" then return kind(item) == true end
-    local mine = Catalog.kindOf(item)
     if type(kind) == "table" then
+        local mine = Catalog.kindOf(item)
         for _, name in ipairs(kind) do if name == mine then return true end end
         return false
     end
-    return kind == mine
+    if not item or not instanceof then return kind == "other" end
+    if kind == "other" then return Catalog.kindOf(item) == "other" end
+    local class = classForKind[kind]
+    if class then return instanceof(item, class) end
+    if not instanceof(item, "HandWeapon") then return false end
+    if kind == "firearm" then return not not call(item, "isRanged") end
+    return weaponKind(item) == kind
 end
 
 -- Text -------------------------------------------------------------------
@@ -326,11 +337,11 @@ add { id = "stopPower", group = GUN, kind = "firearm", label = "Stopping power",
     value = getter("getStopPower"), better = 1, neutral = 0, weight = 2 }
 
 -- Rounds, magazines and parts: the guns they go with.
-add { id = "magazineRounds", group = GUN, kind = function(item) return Links.magazineRounds(item) ~= nil end, label = "Holds",
+add { id = "magazineRounds", group = GUN, label = "Holds",
     value = function(item) local rounds = Links.magazineRounds(item); return rounds and Links.name(rounds) or nil end }
 -- The guns a round, magazine or part goes with, one a line, those in your
 -- hands first and marked.
-add { id = "usedBy", group = GUN, kind = function(item) return Catalog.kindOf(item) ~= "firearm" and Links.users(item) ~= nil end,
+add { id = "usedBy", group = GUN, kind = function(item) return not Catalog.is(item, "firearm") end,
     label = "Fits", always = true, list = true, empty = function(v) return #v == 0 end,
     value = function(item, ctx)
         local users = Links.users(item)
@@ -549,9 +560,9 @@ add { id = "tackle", group = FISH, kind = function(item) return F.tackle(item) ~
 -- Growing ----------------------------------------------------------------
 
 local GROW = "Growing"
-add { id = "growDays", group = GROW, kind = function(item) return F.seed(item) ~= nil end, label = "Grows in", value = F.growDays, unit = "days" }
-add { id = "sow", group = GROW, kind = function(item) return F.seed(item) ~= nil end, label = "Sow in", value = F.sowMonths }
-add { id = "plantWater", group = GROW, kind = function(item) return F.seed(item) ~= nil end, label = "Needs water", value = F.plantWater, unit = "percent" }
+add { id = "growDays", group = GROW, label = "Grows in", value = F.growDays, unit = "days" }
+add { id = "sow", group = GROW, label = "Sow in", value = F.sowMonths }
+add { id = "plantWater", group = GROW, label = "Needs water", value = F.plantWater, unit = "percent" }
 
 -- Everything -------------------------------------------------------------
 
