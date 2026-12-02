@@ -372,6 +372,19 @@ test("shorts in place of trousers show the shin protection they take away", func
     assert(shins and shins.text == "0 / 0" and shins.delta == "-5 / -10" and shins.tone == "bad")
 end)
 
+test("a coat compares its insulation and vision with both layers it displaces", function()
+    local function layer(name, location, insulation, vision)
+        return obj({ "InventoryItem", "Clothing" }, { getDisplayName = name, getBodyLocation = location,
+            getInsulation = insulation, getVisionModifier = vision })
+    end
+    f.worn = { { item = layer("Old coat", "Jacket", 0.2, 0.5), location = "Jacket" },
+        { item = layer("Hood", "JacketHat", 0.1, 0.8), location = "JacketHat" } }
+    local model = Card.model(layer("New coat", "Jacket", 0.7, 0.9), 0)
+    assert(model.vs == "vs Old coat, Hood")
+    assert(row(model, "Insulation").delta == "+40%")
+    assert(row(model, "Vision impairment").delta == "+0.5")
+end)
+
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
     f.secondary = bat()
     assert(Stats.card(axe(), f.chr, {}).vs == "vs Baseball Bat")

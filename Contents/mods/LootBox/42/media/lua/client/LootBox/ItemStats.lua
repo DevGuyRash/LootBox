@@ -35,15 +35,26 @@ local function neutral(stat, value)
     return same(value, stat.neutral)
 end
 
--- The stats one item has, in catalog order: { stat, value }.
-function Stats.read(item, ctx, itemKind)
-    itemKind = itemKind or Catalog.kindOf(item)
-    local result = {}
+local function readStats(item, ctx, itemKind, values, combine)
+    local result = values or {}
     for _, stat in ipairs(Catalog.stats) do
         local value = read(stat, item, ctx, itemKind)
-        if value ~= nil then result[#result + 1] = { stat = stat, value = value } end
+        if value ~= nil then
+            if combine then
+                result[stat] = Catalog.combine(stat, result[stat], value)
+            elseif values then
+                result[stat] = value
+            else
+                result[#result + 1] = { stat = stat, value = value }
+            end
+        end
     end
     return result
+end
+
+-- The stats one item has, in catalog order: { stat, value }.
+function Stats.read(item, ctx, itemKind)
+    return readStats(item, ctx, itemKind or Catalog.kindOf(item))
 end
 
 local function text(stat, value, item, ctx)
@@ -120,14 +131,12 @@ function Stats.card(item, chr, opts)
     -- What it would replace is read as one: the sum or the best of each stat.
     local mine, theirs = {}, {}
     local itemKind = Catalog.kindOf(item)
-    for _, entry in ipairs(Stats.read(item, ctx, itemKind)) do mine[entry.stat] = entry.value end
+    readStats(item, ctx, itemKind, mine)
     local compared = #others > 0 or (opts.against == nil and Slots.compares(item, chr))
     if compared then
         for _, other in ipairs(others) do
             local otherCtx = Catalog.context(chr, other)
-            for _, entry in ipairs(Stats.read(other, otherCtx)) do
-                theirs[entry.stat] = Catalog.combine(entry.stat, theirs[entry.stat], entry.value)
-            end
+            readStats(other, otherCtx, Catalog.kindOf(other), theirs, true)
         end
     end
     -- Stats about the character as a whole (a body part's protection) say
