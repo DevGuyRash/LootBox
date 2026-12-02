@@ -10,6 +10,7 @@ local Opening = {}
 local plain = { OpenCanOfBeverage = "fluid", OpenWaterRationCan = "fluid", OpenUnlabeledCan = "food", OpenDentedUnlabeledCan = "food",
     OpenCannedFood = "food", OpenCannedFood2 = "food", OpenJarOfFood = "food" }
 local SAFE, SHARP = "OpenCannedFood", "OpenCannedFoodWithKnifeOrSharpStoneFlake"
+local safeRecipes, riskyRecipes = { SAFE }, { SAFE, SHARP }
 
 local function call(site, fn, ...) return Log.guard("Opening." .. site, fn, ...) end
 
@@ -82,7 +83,8 @@ end
 
 -- Follows what opening this item produces. Begin before the recipe starts.
 function Opening.watch(player, item, recipe, kind, interaction)
-    local keeps, only = Opening.keeps(player, item, recipe), call("expected", expected, item, recipe)
+    local keeps = Opening.keeps(player, item, recipe)
+    local only = not keeps and call("expected", expected, item, recipe)
     return Items.watch(player, { item = item, interaction = interaction,
         ready = keeps and function(survivor) return Opening.usable(survivor, kind) end or nil,
         makes = not keeps and function(made)
@@ -127,11 +129,12 @@ local function slots(player, item, name)
     local recipe = getScriptManager():getCraftRecipe(name)
     if not recipe or not recipe:isVanilla() or not (recipe:canBeDoneInDark() or not player:tooDarkToRead()) then return nil end
     local mine, tool
-    for index = 0, recipe:getInputs():size() - 1 do
-        local slot = recipe:getInputs():get(index)
+    local inputs = recipe:getInputs()
+    for index = 0, inputs:size() - 1 do
+        local slot = inputs:get(index)
         if CraftRecipeManager.isItemValidForInputScript(slot, item, player) then mine = slot else tool = slot end
     end
-    return recipe, mine, tool
+    if mine and tool then return recipe, mine, tool end
 end
 
 -- What automatic intake may open by itself: a can in the main inventory, with
@@ -141,12 +144,13 @@ function Opening.automatic(player, item, risky, toolAllowed)
         local main = player:getInventory()
         if not Items.holds(main, item) or not instanceof(item, "Food") or item:getOpeningRecipe() ~= SAFE
             or not (item:isSealed() or item:getScriptItem():isCantEat()) then return nil end
-        for _, name in ipairs(risky and { SAFE, SHARP } or { SAFE }) do
+        for _, name in ipairs(risky and riskyRecipes or safeRecipes) do
             local recipe, mine, slot = slots(player, item, name)
-            local top = name == SHARP and surface(player) or nil
-            if recipe and mine and slot and (name == SAFE or top) then
-                for index = 0, main:getItems():size() - 1 do
-                    local tool = main:getItems():get(index)
+            local top = recipe and name == SHARP and surface(player) or nil
+            if recipe and (name == SAFE or top) then
+                local items = main:getItems()
+                for index = 0, items:size() - 1 do
+                    local tool = items:get(index)
                     if tool ~= item and not tool:isFavorite() and CraftRecipeManager.isItemValidForInputScript(slot, tool, player)
                         and toolAllowed(tool) then
                         return { item = item, kind = "food", recipe = recipe, tool = tool, itemSlot = mine, toolSlot = slot, surface = top,
