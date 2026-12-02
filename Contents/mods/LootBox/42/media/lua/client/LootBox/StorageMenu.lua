@@ -49,9 +49,15 @@ end
 
 -- Adds labels to a list, each once. Returns nil when that adds nothing.
 function Menu.merged(labels, extra)
-    local result = {}
-    for _, list in ipairs({ labels, extra or {} }) do
-        for _, id in ipairs(list) do if not Labels.has(result, id) then result[#result + 1] = id end end
+    if not extra or #extra == 0 then return nil end
+    local result, seen = {}, {}
+    for _, list in ipairs({ labels, extra }) do
+        for _, id in ipairs(list) do
+            if not seen[id] then
+                seen[id] = true
+                result[#result + 1] = id
+            end
+        end
     end
     return #result > #labels and result or nil
 end
