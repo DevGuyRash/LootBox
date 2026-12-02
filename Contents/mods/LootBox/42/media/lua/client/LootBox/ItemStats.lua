@@ -10,6 +10,10 @@ local Stats = { SUMMARY = 3, EPSILON = 1e-6, LIST = 6 }
 
 local function matches(item, kind, itemKind)
     if type(kind) == "string" then return kind == itemKind end
+    if type(kind) == "table" then
+        for _, name in ipairs(kind) do if name == itemKind then return true end end
+        return false
+    end
     return Catalog.is(item, kind)
 end
 
@@ -91,22 +95,25 @@ function Stats.level(share)
     return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end
 
--- How much better the change is, as a share, signed so that more is better.
-local function gain(stat, mine, other)
-    if stat.diff and mine ~= nil and other ~= nil then return select(2, stat.diff(mine, other)) or 0 end
-    if type(mine) ~= "number" or type(other) ~= "number" or not stat.better then return 0 end
-    local base = math.max(math.abs(other), math.abs(mine), stat.scale or 0, Stats.EPSILON)
-    return stat.better * (mine - other) / base
-end
-
-local function delta(stat, mine, other)
-    if stat.diff and mine ~= nil and other ~= nil then return (stat.diff(mine, other)) end
-    if type(mine) ~= "number" or type(other) ~= "number" then return nil end
+-- The change to show and how much better it is, as a signed share.
+local function difference(stat, mine, other)
+    if stat.diff and mine ~= nil and other ~= nil then
+        local label, gain = stat.diff(mine, other)
+        return label, gain or 0
+    end
+    if type(mine) ~= "number" or type(other) ~= "number" then return nil, 0 end
     local change = mine - other
-    if same(mine, other) then return nil end
-    if stat.deltaText then return stat.deltaText(change, mine, other) end
-    local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.format(math.abs(change), stat.unit)
-    return (change > 0 and "+" or "-") .. size
+    local label
+    if not same(mine, other) then
+        if stat.deltaText then label = stat.deltaText(change, mine, other)
+        else
+            local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.format(math.abs(change), stat.unit)
+            label = (change > 0 and "+" or "-") .. size
+        end
+    end
+    if not stat.better then return label, 0 end
+    local base = math.max(math.abs(other), math.abs(mine), stat.scale or 0, Stats.EPSILON)
+    return label, stat.better * change / base
 end
 
 local function bar(stat, mine, other, item, ctx)
@@ -172,8 +179,8 @@ function Stats.card(item, chr, opts)
                     row.items = items
                 end
                 if compared then
-                    row.delta = delta(stat, value, otherValue)
-                    local g = gain(stat, value, otherValue)
+                    local g
+                    row.delta, g = difference(stat, value, otherValue)
                     row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }
