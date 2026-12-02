@@ -12,35 +12,45 @@ local hex = {}
 
 local function checksum(value)
     local first, second = 1, 0
-    for index = 1, #value do
-        first = (first + value:byte(index)) % 65521
-        second = (second + first) % 65521
+    -- Within a block both sums remain exact even with Kahlua's 16-bit characters.
+    for start = 1, #value, 4096 do
+        for index = start, math.min(start + 4095, #value) do
+            first = first + value:byte(index)
+            second = second + first
+        end
+        first, second = first % 65521, second % 65521
     end
     return string.format("%08x", second * 65536 + first)
 end
 
+local function append(output, budget, part)
+    budget.bytes = budget.bytes + #part
+    if budget.bytes > MAX_BYTES then error("Saved data exceeds the local storage limit") end
+    output[#output + 1] = part
+end
+
+local function keyOrder(key)
+    if type(key) == "number" then return 0, key, "" end
+    return 1, 0, key
+end
+
 local function encodeValue(value, output, visiting, depth, budget)
-    local function append(part)
-        budget.bytes = budget.bytes + #part
-        if budget.bytes > MAX_BYTES then error("Saved data exceeds the local storage limit") end
-        output[#output + 1] = part
-    end
     local kind = type(value)
     if kind == "string" then
         if #value * UNIT_WIDTH > MAX_BYTES - budget.bytes then error("Saved data exceeds the local storage limit") end
-        if not value:find("[^ -~]") then append("r" .. #value .. ":" .. value); return end
+        if not value:find("[^ -~]") then append(output, budget, "r" .. #value .. ":" .. value); return end
         local parts, format = {}, UNIT_WIDTH == 4 and "%04x" or "%02x"
         for index = 1, #value do
             local unit = value:byte(index)
             if not hex[unit] then hex[unit] = string.format(format, unit) end
             parts[index] = hex[unit]
         end
-        append((UNIT_WIDTH == 4 and "u" or "s") .. #value .. ":" .. table.concat(parts))
+        append(output, budget, (UNIT_WIDTH == 4 and "u" or "s") .. #value .. ":" .. table.concat(parts))
     elseif kind == "boolean" then
-        append(value and "y" or "n")
+        append(output, budget, value and "y" or "n")
     elseif kind == "number" then
         if value ~= value or value == math.huge or value == -math.huge then error("Saved numbers must be finite") end
-        append("d" .. string.format("%.17g", value) .. ";")
+        append(output, budget, "d" .. string.format("%.17g", value) .. ";")
     elseif kind == "table" then
         if depth >= MAX_DEPTH then error("Saved data is nested too deeply") end
         if visiting[value] then error("Saved data contains a table cycle") end
@@ -54,11 +64,8 @@ local function encodeValue(value, output, visiting, depth, budget)
         end
         budget.count = budget.count + #keys
         if budget.count > MAX_ENTRIES then error("Saved data has too many entries") end
-        Sort(keys, function(key)
-            if type(key) == "number" then return 0, key, "" end
-            return 1, 0, key
-        end)
-        append("m" .. #keys .. ":")
+        if #keys > 1 then Sort(keys, keyOrder) end
+        append(output, budget, "m" .. #keys .. ":")
         for _, key in ipairs(keys) do
             encodeValue(key, output, visiting, depth + 1, budget)
             encodeValue(value[key], output, visiting, depth + 1, budget)
@@ -134,7 +141,7 @@ function Store.decode(value)
             return number
         elseif tag == "m" then
             if depth >= MAX_DEPTH then error("Saved data is nested too deeply") end
-            local count, result, seen = natural(":"), {}, {}
+            local count, result = natural(":"), {}
             entries = entries + count
             if entries > MAX_ENTRIES then error("Saved data has too many entries") end
             for _ = 1, count do
@@ -142,8 +149,7 @@ function Store.decode(value)
                 if type(key) ~= "string" and (type(key) ~= "number" or key < 1 or key % 1 ~= 0) then
                     error("Invalid saved table key")
                 end
-                if seen[key] then error("Duplicate saved table key") end
-                seen[key] = true
+                if result[key] ~= nil then error("Duplicate saved table key") end
                 result[key] = parse(depth + 1)
             end
             return result

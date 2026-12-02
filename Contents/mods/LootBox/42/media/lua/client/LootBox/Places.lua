@@ -42,14 +42,18 @@ end
 
 local function rectsOf(def)
     local result, list = {}, def:getRects()
+    local minX, minY, maxX, maxY
     for index = 0, list:size() - 1 do
         local rect = list:get(index)
         local x, y, w, h = rect:getX(), rect:getY(), rect:getW(), rect:getH()
         if integer(x) and integer(y) and integer(w) and integer(h) and w > 0 and h > 0 then
-            result[#result + 1] = {x = x, y = y, x2 = x + w, y2 = y + h}
+            local x2, y2 = x + w, y + h
+            result[#result + 1] = {x = x, y = y, x2 = x2, y2 = y2}
+            minX, minY = math.min(minX or x, x), math.min(minY or y, y)
+            maxX, maxY = math.max(maxX or x2, x2), math.max(maxY or y2, y2)
         end
     end
-    return result
+    return result, minX, minY, maxX, maxY
 end
 
 -- The building records that share this one's ground or stand on it, as a basement does.
@@ -76,31 +80,23 @@ local function stacked(grid, first)
     return order, expanded
 end
 
-local function bounds(room)
-    local x, y, x2, y2
-    for _, rect in ipairs(room.rects) do
-        x, y = math.min(x or rect.x, rect.x), math.min(y or rect.y, rect.y)
-        x2, y2 = math.max(x2 or rect.x2, rect.x2), math.max(y2 or rect.y2, rect.y2)
-    end
-    return x, y, x2, y2
-end
-
 -- Also returns the records all of whose rooms were read.
 local function collect(defs)
     local rooms, full = {}, {}
     for _, def in ipairs(defs) do
         pause()
         local list = def:getRooms()
-        full[def] = #rooms + list:size() <= MAX_ROOMS
-        for index = 0, list:size() - 1 do
+        local count = list:size()
+        full[def] = #rooms + count <= MAX_ROOMS
+        for index = 0, count - 1 do
+            if #rooms >= MAX_ROOMS then break end
             local native = list:get(index)
             local z = native and native:getZ()
-            if integer(z) and #rooms < MAX_ROOMS then
+            if integer(z) then
                 local name = native:getName()
+                local rects, x, y, x2, y2 = rectsOf(native)
                 rooms[#rooms + 1] = {def = native, building = def, z = z, name = type(name) == "string" and name or "",
-                    rects = rectsOf(native), area = native:getArea() or 0, index = #rooms + 1}
-                local room = rooms[#rooms]
-                room.x, room.y, room.x2, room.y2 = bounds(room)
+                    rects = rects, x = x, y = y, x2 = x2, y2 = y2, area = native:getArea() or 0, index = #rooms + 1}
             end
         end
     end
@@ -126,23 +122,36 @@ local function overlaps(p, q) return p.x < q.x2 and q.x < p.x2 and p.y < q.y2 an
 -- a door when an opening would not matter.
 local function between(cell, a, b, wantOpen, measureOnly)
     local length, walked, open, unknown, z = 0, false, false, false, a.z
-    local function look(x1, y1, x2, y2)
+    local function edge(x1, y1, x2, y2, dx, dy, span)
+        if span <= 0 then return end
+        length = length + span
         if measureOnly or open or walked and not wantOpen then return end
-        local from, to = cell:getGridSquare(x1, y1, z), cell:getGridSquare(x2, y2, z)
-        if not from or not to then unknown = unknown or unseen(cell, x1, y1) or unseen(cell, x2, y2)
-        elseif from:isDoorTo(to) then walked = true
-        elseif not (from:isWallTo(to) or from:isWindowTo(to)) then walked, open = true, true end
+        for _ = 1, span do
+            local from = cell:getGridSquare(x1, y1, z)
+            local to = from and cell:getGridSquare(x2, y2, z)
+            if not to then unknown = unknown or z == 0 or unseen(cell, x1, y1) or unseen(cell, x2, y2)
+            elseif from:isDoorTo(to) then
+                walked = true
+                if not wantOpen then return end
+            elseif not (from:isWallTo(to) or from:isWindowTo(to)) then
+                walked, open = true, true
+                return
+            end
+            x1, y1, x2, y2 = x1 + dx, y1 + dy, x2 + dx, y2 + dy
+        end
     end
     for _, p in ipairs(a.rects) do
         for _, q in ipairs(b.rects) do
             if overlaps(p, q) then length, walked, open = length + 1, true, true end
             if p.x2 == q.x or q.x2 == p.x then
                 local left, right = p.x2 == q.x and p.x2 - 1 or p.x, p.x2 == q.x and q.x or p.x - 1
-                for y = math.max(p.y, q.y), math.min(p.y2, q.y2) - 1 do length = length + 1; look(left, y, right, y) end
+                local y = math.max(p.y, q.y)
+                edge(left, y, right, y, 0, 1, math.min(p.y2, q.y2) - y)
             end
             if p.y2 == q.y or q.y2 == p.y then
                 local top, bottom = p.y2 == q.y and p.y2 - 1 or p.y, p.y2 == q.y and q.y or p.y - 1
-                for x = math.max(p.x, q.x), math.min(p.x2, q.x2) - 1 do length = length + 1; look(x, top, x, bottom) end
+                local x = math.max(p.x, q.x)
+                edge(x, top, x, bottom, 1, 0, math.min(p.x2, q.x2) - x)
             end
         end
     end
@@ -172,7 +181,7 @@ local function landing(cell, x, y, z, square)
     for _ = 1, 3 do
         local step = cell:getGridSquare(x + dx, y + dy, z)
         if not step then
-            if unseen(cell, x + dx, y + dy) then return nil, nil, true end
+            if z == 0 or unseen(cell, x + dx, y + dy) then return nil, nil, true end
             break
         end
         if not (dy ~= 0 and step:HasStairsNorth() or dx ~= 0 and step:HasStairsWest()) then break end
@@ -200,7 +209,7 @@ local function stairsUp(cell, room, nearby)
             for y = y1 + (3 - (x + y1) % 3) % 3, y2, 3 do
                 pause()
                 local square = cell:getGridSquare(x, y, room.z)
-                if not square then unknown = unknown or unseen(cell, x, y)
+                if not square then unknown = unknown or room.z == 0 or unseen(cell, x, y)
                 elseif square:HasStairs() then
                     local lx, ly, hidden = landing(cell, x, y, room.z, square)
                     unknown = unknown or hidden == true
@@ -223,9 +232,9 @@ end
 
 -- The rooms one can walk between, as groups, before small sealed-off pieces join their surroundings.
 -- Rooms of one floor by 16-tile cells, so a room meets only the rooms near it.
-local CELL = 16
+local CELL, empty = 16, {}
 local function index(list)
-    local cells = {}
+    local cells, seen, query = {}, {}, 0
     for _, room in ipairs(list) do
         if room.x then
             for cx = math.floor((room.x - 1) / CELL), math.floor(room.x2 / CELL) do
@@ -237,14 +246,14 @@ local function index(list)
             end
         end
     end
-    return function(room, visit)
-        local seen = {}
+    return function(room, after, visit)
+        query = query + 1
         for cx = math.floor((room.x - 1) / CELL), math.floor(room.x2 / CELL) do
             for cy = math.floor((room.y - 1) / CELL), math.floor(room.y2 / CELL) do
-                for _, other in ipairs(cells[cx * 100000 + cy] or {}) do
-                    if not seen[other] and other.x <= room.x2 and room.x <= other.x2 and other.y <= room.y2 and room.y <= other.y2 then
-                        seen[other] = true
-                        visit(other)
+                for _, other in ipairs(cells[cx * 100000 + cy] or empty) do
+                    if other.index > after and seen[other.index] ~= query then
+                        seen[other.index] = query
+                        if other.x <= room.x2 and room.x <= other.x2 and other.y <= room.y2 and room.y <= other.y2 then visit(other) end
                     end
                 end
             end
@@ -266,8 +275,7 @@ local function connect(rooms, cell)
     for _, a in ipairs(rooms) do
         pause()
         if a.x then
-            near[a.z](a, function(b)
-                if b.index <= a.index then return end
+            near[a.z](a, a.index, function(b)
                 -- Whether it is open matters only between rooms of one kind, which become one room;
                 -- rooms already known to be joined need no more than the length of their wall.
                 local same = a.name == b.name
@@ -287,7 +295,7 @@ local function connect(rooms, cell)
         pause()
         if byZ[room.z + 1] and room.x then
             local nearby, partners, apart = {}, {}, false
-            near[room.z + 1](room, function(other)
+            near[room.z + 1](room, 0, function(other)
                 nearby[#nearby + 1] = other
                 apart = apart or find(room.index) ~= find(other.index)
                 if sharesGround(room, other) then
@@ -478,20 +486,15 @@ local function tileOf(cell, room)
     end
 end
 
--- Where the player stands: {square, x, y, z, start, where, record, key}, or nil and why. Cheap, so it
--- is asked every frame. The key tells one room, or one tile outside, from another; a room's number
--- is a long a Lua number cannot hold exactly, and its text can.
-local function locate(player)
-    local square = call(player, "getCurrentSquare")
+-- The record under this tile and where it falls within it, or nil and why.
+local function locate(square)
     local x, y, z = call(square, "getX"), call(square, "getY"), call(square, "getZ")
     local grid = getWorld and call(getWorld(), "getMetaGrid")
     if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" or not grid then return nil, "You are not in the world" end
     local start, where = seed(grid, square, x, y, z)
     local record = start and call(start, "getBuilding")
     if not record then return nil, "Not in or by a building" end
-    local id = where == "inside" and (call(start, "getIDString") or call(start, "getID"))
-    return {grid = grid, square = square, x = x, y = y, z = z, start = start, where = where, record = record,
-        key = id and "room:" .. tostring(id) or where .. ":" .. x .. ":" .. y .. ":" .. z}
+    return record, where, grid, x, y, z, start
 end
 
 -- How the rooms of the records stacked with this one connect. This is the costly part, the same
@@ -578,13 +581,13 @@ local graphs, answers, warming = {}, {}, {}
 
 -- Whether the graph assumed how rooms near this spot connect; there the world soon loads and can say.
 guessed = function(graph, x, y)
-    local spot = x .. ":" .. y
-    if graph.spot == spot then return graph.near end
+    if #graph.assumed == 0 then return false end
+    if graph.spotX == x and graph.spotY == y then return graph.near end
     local near = false
     for _, room in ipairs(graph.assumed) do
         if room.x and room.x - CLOSE <= x and x <= room.x2 + CLOSE and room.y - CLOSE <= y and y <= room.y2 + CLOSE then near = true; break end
     end
-    graph.spot, graph.near = spot, near
+    graph.spotX, graph.spotY, graph.near = x, y, near
     return near
 end
 
@@ -618,25 +621,30 @@ end
 -- is ready at once while their graph lasts: half a minute, or a moment where it assumed what lay
 -- unseen near the player.
 function Places.around(player)
-    local here, why = locate(player)
-    if not here then return nil, why end
-    local graph = fresh(here.record, getTimestampMs(), here.x, here.y)
-    if not graph and warming[player] and warming[player].record == here.record then
+    local square = call(player, "getCurrentSquare")
+    local record, where, grid, x, y, z, start = locate(square)
+    if not record then return nil, where end
+    local graph = fresh(record, getTimestampMs(), x, y)
+    if not graph and warming[player] and warming[player].record == record then
         step(player)
-        graph = fresh(here.record, getTimestampMs(), here.x, here.y)
+        graph = fresh(record, getTimestampMs(), x, y)
     end
     if not graph then
         warming[player] = nil
-        local ok, value = pcall(graphOf, here.grid, here.record)
+        local ok, value = pcall(graphOf, grid, record)
         if not ok then Log.fault(nil, "Places.graph", value); return nil, "This place could not be read" end
         keep(value)
         graph = value
     end
     local known = answers[player]
-    if known and known.graph == graph and known.key == here.key then return known.value, known.why end
+    -- A room's number is a long a Lua number cannot hold exactly, and its text can.
+    local id = where == "inside" and (call(start, "getIDString") or call(start, "getID"))
+    local key = id and "room:" .. tostring(id) or where .. ":" .. x .. ":" .. y .. ":" .. z
+    if known and known.graph == graph and known.key == key then return known.value, known.why end
+    local here = {square = square, x = x, y = y, z = z, start = start, where = where, record = record}
     local ok, value, reason = pcall(answer, graph, here)
     if not ok then Log.fault(nil, "Places.around", value); value, reason = nil, "This place could not be read" end
-    answers[player] = {graph = graph, key = here.key, value = value, why = reason}
+    answers[player] = {graph = graph, key = key, value = value, why = reason}
     return value, reason
 end
 
@@ -649,15 +657,15 @@ function Places.warm(player, budget)
     local now, square = getTimestampMs(), player and player:getCurrentSquare()
     local last = settled[player]
     if not warming[player] and last and last.square == square and now - last.at < 500 and now >= last.at then return end
-    local here = locate(player)
-    if not here or fresh(here.record, now, here.x, here.y) then
+    local record, _, grid, x, y = locate(square)
+    if not record or fresh(record, now, x, y) then
         settled[player] = {square = square, at = now}
         return
     end
     settled[player] = nil
     local job = warming[player]
-    if not job or job.record ~= here.record then
-        job = {record = here.record, thread = coroutine.create(function() return graphOf(here.grid, here.record) end)}
+    if not job or job.record ~= record then
+        job = {record = record, thread = coroutine.create(function() return graphOf(grid, record) end)}
         warming[player] = job
     end
     step(player, budget or 4)
