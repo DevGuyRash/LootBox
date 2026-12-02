@@ -139,6 +139,18 @@ test("only the clicked object is inspected, never the whole tile", function()
     for _, entry in ipairs(fetched) do assert(entry.scan == false and (entry.object == crate or entry.object == floor)) end
 end)
 
+test("a row naming this container survives another object in either argument order", function()
+    local menu = setup()
+    providers[1] = function(m, object)
+        if object ~= crate then return end
+        m:addOption("Owner last", radio, function() end).param10 = crate
+        m:addOption("Owner first", crate, function() end).param10 = radio
+        m:addOption("Other only", nil, function() end).param10 = radio
+    end
+    ObjectMenu.append(0, menu, container)
+    expect(menu, {"Rename", "Disassemble", "Disassemble > Crate", "Owner last", "Owner first"})
+end)
+
 test("dismantling is unavailable when the game would pick a lookalike", function()
     local menu = setup()
     scrapFinds = native("IsoObject", {})

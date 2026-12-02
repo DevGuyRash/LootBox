@@ -31,25 +31,30 @@ end
 local remove, resize, submenu = MenuKit.remove, MenuKit.resize, MenuKit.submenu
 
 -- "mine": acts on this object. "other": acts on something else on the tile.
+local function subjectOf(scope, value)
+    if value == nil or rawequal(value, scope.objects) or rawequal(value, scope.actor) or rawequal(value, scope.root) then return end
+    if rawequal(value, scope.owner) or rawequal(value, scope.container) then return "mine" end
+    local kind = type(value)
+    if kind ~= "table" and kind ~= "userdata" then return end
+    if instanceof(value, "ItemContainer") then
+        if value:getContainingItem() == nil and value:getParent() ~= scope.actor then return "other" end
+    elseif instanceof(value, "IsoObject") then
+        if not instanceof(value, "IsoPlayer") then return "other" end
+    elseif kind == "table" then
+        local object = rawget(value, "object")
+        if rawequal(object, scope.owner) then return "mine"
+        elseif object ~= nil then return "other" end
+    end
+end
+
 local function subject(scope, option)
     local result
-    local function check(value)
-        if value == nil or rawequal(value, scope.objects) or rawequal(value, scope.actor) or rawequal(value, scope.root) then return end
-        if rawequal(value, scope.owner) or rawequal(value, scope.container) then result = "mine"; return end
-        local kind = type(value)
-        if kind ~= "table" and kind ~= "userdata" then return end
-        if instanceof(value, "ItemContainer") then
-            if value:getContainingItem() == nil and value:getParent() ~= scope.actor then result = result or "other" end
-        elseif instanceof(value, "IsoObject") then
-            if not instanceof(value, "IsoPlayer") then result = result or "other" end
-        elseif kind == "table" then
-            local object = rawget(value, "object")
-            if rawequal(object, scope.owner) then result = "mine"
-            elseif object ~= nil then result = result or "other" end
-        end
-    end
     local values = MenuKit.args(option)
-    for index = 1, MenuKit.PARAMS + 1 do check(values[index]) end
+    for index = 1, MenuKit.PARAMS + 1 do
+        local about = subjectOf(scope, values[index])
+        if about == "mine" then return about end
+        result = result or about
+    end
     return result
 end
 
