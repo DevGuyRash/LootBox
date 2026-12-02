@@ -15,13 +15,14 @@ local FLUSH_MS, MAX_BUFFER = 10000, 1500
 local buffer, bytes, lastFlush, slot, stopped = {}, 0, 0, nil, false
 local nextId, seenErrors = 1, {}
 
+local function call(object, method, ...)
+    local fn = object[method]
+    if fn ~= nil then return fn(object, ...) end
+end
+
 local function try(object, method, ...)
     if object == nil then return nil end
-    local ok, value = pcall(function(...)
-        local fn = object[method]
-        if fn == nil then return nil end
-        return fn(object, ...)
-    end, ...)
+    local ok, value = pcall(call, object, method, ...)
     if ok then return value end
     return nil
 end
@@ -71,21 +72,24 @@ local function distance(player, square)
     return math.sqrt((px - x - 0.5) ^ 2 + (py - y - 0.5) ^ 2)
 end
 
--- Short identity, used inside item lines.
-function Log.where(container)
-    if container == nil then return "nowhere" end
-    local bag = try(container, "getContainingItem")
+local function location(container, bag, parent)
     if bag then return "bag:" .. tostring(try(bag, "getFullType")) .. "#" .. tostring(try(bag, "getID")) end
     local part = try(container, "getVehiclePart")
     if part then
         return "vehicle:" .. tostring(try(try(part, "getVehicle"), "getScriptName")) .. "/" .. tostring(try(part, "getId"))
     end
-    local parent = try(container, "getParent")
+    parent = parent or try(container, "getParent")
     if is(parent, "IsoPlayer") then return "main-inventory" end
     local kind = tostring(try(container, "getType"))
     if is(parent, "IsoDeadBody") then kind = "corpse" end
     local square = try(parent, "getSquare") or try(container, "getSourceGrid")
     return kind .. (square and ("@" .. Log.point(square)) or "")
+end
+
+-- Short identity, used inside item lines.
+function Log.where(container)
+    if container == nil then return "nowhere" end
+    return location(container, try(container, "getContainingItem"))
 end
 
 local function listSize(list)
@@ -95,15 +99,17 @@ end
 
 function Log.container(container, player)
     if container == nil then return "{none}" end
-    local out = { Log.where(container) }
-    local parent = try(container, "getParent")
+    local bag, parent = try(container, "getContainingItem"), try(container, "getParent")
+    local out = { location(container, bag, parent) }
     local custom = parent and try(container, "getCustomName") -- the game throws without an owner
     if custom and custom ~= "" then out[#out + 1] = "named=" .. quote(custom) end
-    if parent and not is(parent, "IsoPlayer") and not try(container, "getContainingItem") then
+    if parent and not bag and not is(parent, "IsoPlayer") then
         local sprite = try(parent, "getSpriteName") or try(try(parent, "getSprite"), "getName")
         if sprite then out[#out + 1] = "sprite=" .. tostring(sprite) end
-        local slotIndex, count = try(parent, "getContainerIndex", container), try(parent, "getContainerCount")
-        if type(count) == "number" and count > 1 then out[#out + 1] = "compartment=" .. tostring(slotIndex) .. "/" .. tostring(count) end
+        local count = try(parent, "getContainerCount")
+        if type(count) == "number" and count > 1 then
+            out[#out + 1] = "compartment=" .. tostring(try(parent, "getContainerIndex", container)) .. "/" .. tostring(count)
+        end
         local index = try(parent, "getObjectIndex")
         if type(index) == "number" then out[#out + 1] = "object=" .. tostring(index) end
     end
@@ -116,7 +122,7 @@ function Log.container(container, player)
     if player then
         if try(container, "isLockedToCharacter", player) == true then out[#out + 1] = "LOCKED" end
         local square = try(parent, "getSquare")
-        local far = distance(player, square)
+        local far = square and distance(player, square)
         if far then out[#out + 1] = "dist=" .. round(far, 1) end
     end
     return "{" .. table.concat(out, " ") .. "}"
@@ -176,6 +182,10 @@ function Log.queue(player)
     return #names == 0 and "idle" or table.concat(names, ">")
 end
 
+local activities = { { "isDead", "dead" }, { "isAsleep", "asleep" }, { "isAiming", "aiming" }, { "isAttacking", "attacking" },
+    { "isSprinting", "sprinting" }, { "isRunning", "running" }, { "isMoving", "moving" }, { "isSneaking", "sneaking" } }
+local hands = { { "getPrimaryHandItem", "right" }, { "getSecondaryHandItem", "left" } }
+
 function Log.player(player)
     if player == nil then return "{none}" end
     local square = try(player, "getCurrentSquare")
@@ -183,8 +193,7 @@ function Log.player(player)
     local room = try(try(square, "getRoom"), "getName")
     if room then out[#out + 1] = "room=" .. quote(room) end
     local doing = {}
-    for _, pair in ipairs({ { "isDead", "dead" }, { "isAsleep", "asleep" }, { "isAiming", "aiming" }, { "isAttacking", "attacking" },
-        { "isSprinting", "sprinting" }, { "isRunning", "running" }, { "isMoving", "moving" }, { "isSneaking", "sneaking" } }) do
+    for _, pair in ipairs(activities) do
         if try(player, pair[1]) == true then doing[#doing + 1] = pair[2] end
     end
     if #doing > 0 then out[#out + 1] = "doing=" .. table.concat(doing, "+") end
@@ -192,7 +201,7 @@ function Log.player(player)
     if vehicle then out[#out + 1] = "seated=" .. Log.vehicle(vehicle) end
     local inventory = try(player, "getInventory")
     out[#out + 1] = "carry=" .. round(try(inventory, "getCapacityWeight") or 0) .. "/" .. round(try(inventory, "getEffectiveCapacity", player) or 0)
-    for _, hand in ipairs({ { "getPrimaryHandItem", "right" }, { "getSecondaryHandItem", "left" } }) do
+    for _, hand in ipairs(hands) do
         local held = try(player, hand[1])
         if held then out[#out + 1] = hand[2] .. "=" .. tostring(try(held, "getFullType")) .. "#" .. tostring(try(held, "getID")) end
     end
