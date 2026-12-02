@@ -34,12 +34,13 @@ local function queueFor(self)
     return ISTimedActionQueue.getTimedActionQueue(self.player)
 end
 
-local function hasForeign(self, state)
-    if Act.holding(self.player) then return true end
-    for _, action in ipairs(queueFor(self).queue) do
-        if not state.owned[action] then return true end
+local function ownedQueue(self, state)
+    if Act.holding(self.player) then return nil end
+    local queue = queueFor(self)
+    for _, action in ipairs(queue.queue) do
+        if not state.owned[action] then return nil end
     end
-    return false
+    return queue
 end
 
 local function playerFlag(player, name, ...)
@@ -113,13 +114,15 @@ end
 local function observeWalk(self, state)
     if not state.walking or state.cancelled or state.failure or state.stepStopped
         or state.action ~= state.walking then return end
-    local point, stamp = position(self.player), now()
+    local player = self.player
+    local x, y, z, stamp = player:getX(), player:getY(), player:getZ(), now()
     local observation = state.walkObservation
-    local previous = observation.to
-    local dx, dy, dz = point.x - previous.x, point.y - previous.y, point.z - previous.z
+    local endpoint = observation.to
+    local dx, dy, dz = x - endpoint.x, y - endpoint.y, z - endpoint.z
     observation.distance = observation.distance + math.sqrt(dx * dx + dy * dy + dz * dz)
     observation.elapsedMs = observation.elapsedMs + math.max(0, stamp - state.walkStamp)
-    observation.to, state.walkStamp = point, stamp
+    endpoint.x, endpoint.y, endpoint.z = x, y, z
+    state.walkStamp = stamp
     if observation.distance - state.walkProgressDistance >= 0.05 then
         state.walkProgressDistance = observation.distance
         state.deadline = math.min(state.walkHardDeadline, stamp + WALK_IDLE_TIMEOUT)
@@ -275,10 +278,10 @@ local function rejected(action)
 end
 
 local function own(self, state, action)
-    local queue, nativeStop = queueFor(self), action.stop
+    local nativeStop = action.stop
     action.stop = function(stopped)
         state.rejected = rejected(stopped)
-        state.stepYielded = state.stepYielded or hasForeign(self, state) or manualMovement(self.player)
+        state.stepYielded = state.stepYielded or not ownedQueue(self, state) or manualMovement(self.player)
         local yields = Act.yields(self.player)
         Act.spare(self.player, function(entry) return not state.owned[entry] and not yields end)
         local ok, err = pcall(nativeStop, stopped)
@@ -289,8 +292,8 @@ local function own(self, state, action)
 end
 
 local function submit(self, state, action, check, nextPhase)
-    if hasForeign(self, state) then return nil, "Another player action is queued" end
-    local queue = queueFor(self)
+    local queue = ownedQueue(self, state)
+    if not queue then return nil, "Another player action is queued" end
     if #queue.queue > 0 then return nil, "The previous native action is still running" end
     own(self, state, action)
     state.action = action
@@ -313,7 +316,7 @@ local function submitPath(self, state, action, check, nextPhase)
     if accepted and state.op.kind == "approach" then
         local point = position(self.player)
         state.walking, state.walkStamp = action, now()
-        state.walkObservation = state.walkObservation or { from = point, to = point, distance = 0, elapsedMs = 0 }
+        state.walkObservation = state.walkObservation or { from = { x = point.x, y = point.y, z = point.z }, distance = 0, elapsedMs = 0 }
         state.walkObservation.to = point
         state.walkProgressDistance = state.walkObservation.distance
         state.walkHardDeadline = state.walkHardDeadline or now() + WALK_MAX_TIMEOUT
@@ -322,14 +325,15 @@ local function submitPath(self, state, action, check, nextPhase)
 end
 
 -- Merged transfers leave the queue as they join the one that is running.
-local function working(self, state)
+local function working(self, state, queue)
+    if queue then return #queue.queue > 0 end
     for _, action in ipairs(queueFor(self).queue) do if state.owned[action] then return true end end
     return false
 end
 
-local function observeAction(self, state)
+local function observeAction(self, state, queue)
     if not state.action then return true end
-    if working(self, state) then return nil end
+    if working(self, state, queue) then return nil end
     if state.check() then
         state.walking = nil
         state.action = nil
@@ -779,7 +783,7 @@ end
 
 function Native:isPlayerBusy()
     if not self.player then return false end
-    if self.active then return hasForeign(self, self.active) end
+    if self.active then return not ownedQueue(self, self.active) end
     return Act.holding(self.player) or playerFlag(self.player, "pressedMovement", false) or #queueFor(self).queue > 0
         or not self.player:getCharacterActions():isEmpty()
 end
@@ -1010,7 +1014,8 @@ local function poll(self, state)
         state.failure = state.failure or "The native operation timed out"
         stopOwned(self, state)
     end
-    local foreign = hasForeign(self, state)
+    local queue = ownedQueue(self, state)
+    local foreign = not queue
     if foreign and state.op.kind ~= "trash" then
         if not state.cancelled and not state.failure then
             state.yieldReason = "Waiting for your queued action to finish"
@@ -1018,7 +1023,7 @@ local function poll(self, state)
         stopOwned(self, state)
     end
     if not foreign then observeWalk(self, state) end
-    local observed, reason, code = observeAction(self, state)
+    local observed, reason, code = observeAction(self, state, queue)
     if observed == nil then return nil end
     if observed and state.phase == "done" and (not state.failure or state.op.kind ~= "vehicle") then
         return finish(self, state, true)
