@@ -1370,6 +1370,25 @@ test("contents that become protected after review require another decision", fun
     assert(bin:contains(existing) and #f.deletions == 0)
 end)
 
+test("a protected item after an unreviewed addition still prevents bin approval", function()
+    local f = fixture(2)
+    local bin = container("changing bin", 8)
+    bin.trash, f.bins = true, {bin}
+    item(bin); item(f.source)
+    start(f, request("trash"))
+    awaitState(f, "needs_review")
+    local review = assert(f.jobs:reviewBin())
+    local added, kept = item(bin), item(bin)
+    kept.protected = true
+    local ok, reason = f.jobs:approveBin(review)
+    assert(not ok and reason == "It holds " .. kept:getName() .. " (protected)")
+    kept.protected = false
+    ok, reason = f.jobs:approveBin(review)
+    assert(not ok and reason == "It holds items you have not approved")
+    assert(f.jobs:cancel() and finish(f).state == "cancelled")
+    assert(bin:contains(added) and bin:contains(kept) and #f.deletions == 0)
+end)
+
 test("rejecting a reviewed bin inspects another without discarding source selection", function()
     local f = fixture(2)
     local first, second = container("first bin", 4), container("second bin", 4)
@@ -1922,6 +1941,24 @@ test("source bins settle once regardless of source order", function()
         assert(status.done == 2 and status.total == 2 and status.moved == 1 and status.cleared == 1 and status.skipped == 0)
         assert(#f.transfers == 2 and not existing:getContainer() and not hauled:getContainer())
     end
+end)
+
+test("a later survey section can select new contents of a bin emptied earlier", function()
+    local f = fixture(4)
+    local bin = container("shared bin", 2)
+    bin.trash, f.bins = true, {bin}
+    f.reachable = {[bin] = true, [f.source] = true}
+    item(bin); item(bin); item(f.source)
+    local input = building(f, {
+        {roomId = "first", roomName = "Hall", z = 0, target = square("hall", 3, 0), sources = {bin, f.source}},
+        {roomId = "second", roomName = "Kitchen", z = 0, target = square("kitchen", 4, 0), sources = {bin}},
+    })
+    input.destination = {kind = "trash"}
+    f.onTransfer = function(op) if op.destination == bin then item(bin) end end
+    quick(f, input)
+    local status = finish(f)
+    assert(status.state == "finished" and status.total == 4 and status.done == 4)
+    assert(status.cleared == 3 and status.moved == 1 and #f.deletions == 2)
 end)
 
 test("failed source-bin deletion retains its selected work and contents", function()

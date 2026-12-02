@@ -108,12 +108,15 @@ function Jobs:status()
     return result
 end
 
-function Jobs:captureRecord(record)
+function Jobs:captureRecord(record, anchors)
     local result = copyRecord(record)
     if result.groundSquare then
         local square = result.groundSquare
         result.groundPoint = {x = square:getX(), y = square:getY(), z = square:getZ()}
-    else result.sourceAnchor = result.sourceAnchor or self.world:sourceAnchor(result.source) end
+    elseif not result.sourceAnchor then
+        result.sourceAnchor = anchors and anchors[result.source] or self.world:sourceAnchor(result.source)
+        if anchors and result.sourceAnchor then anchors[result.source] = result.sourceAnchor end
+    end
     return result
 end
 
@@ -131,11 +134,14 @@ end
 function Jobs:admits(item, destination, reservations)
     if destination:isInside(item) or not destination:isItemAllowed(item) then return nil, "That container does not take this item" end
     -- The floor holds 50 a tile; the game picks one with room.
-    local main, floor = destination == self.player:getInventory(), destination:getType() == "floor"
+    local floor = destination:getType() == "floor"
     if not floor and not destination:hasRoomFor(self.player, item) then return nil, FULL, "capacity" end
     local delta = self.world:carryDelta(item, destination)
-    local current, maximum = self.world:carrying()
-    local reserved, added = reservations and reservations[destination] or 0, main and math.max(0, delta) or weight(item)
+    local main = reservations and destination == self.player:getInventory()
+    local reserved = reservations and reservations[destination] or 0
+    local added = reservations and (main and math.max(0, delta) or weight(item))
+    local current, maximum
+    if delta > 0 or (reserved > 0 and main and not floor) then current, maximum = self.world:carrying() end
     -- The game has already agreed to this item alone; only promised space has to be added up.
     if reserved > 0 and not floor and not (main and maximum == math.huge)
         and destination:getCapacityWeight() + reserved + added > destination:getEffectiveCapacity(self.player) + 0.005 then
@@ -164,8 +170,9 @@ function Jobs:choose(request, item, reservations, pass)
     end
     if not candidates then return nil, problem end
     local reason, code = FULL, nil
+    local source = candidates[1] and item:getContainer()
     for _, destination in ipairs(candidates) do
-        local same = destination == item:getContainer()
+        local same = destination == source
         if same and destination:getType() == "floor" and request.destination.ref then
             local worldItem = item:getWorldItem()
             same = not worldItem or worldItem:getSquare() == request.destination.ref
@@ -217,9 +224,11 @@ end
 -- Why a filled bag in the world cannot move whole. Contents that are moved one
 -- by one, or deleted with the bag, must all belong to the selection.
 local function bagReason(self, request, graph, record)
+    if request.includeBags then
+        if not record.emptied then return nil end
+    elseif request.destination.kind ~= "trash" or request.filter.all then return nil end
     local inside = not self.world:owns(record.source) and self.world:filledBag(record.item)
-    if not inside or not request.includeBags and (request.destination.kind ~= "trash" or request.filter.all) then return nil end
-    return not whole(self, request, graph, inside) and "Bag holds items outside this selection" or nil
+    return inside and not whole(self, request, graph, inside) and "Bag holds items outside this selection" or nil
 end
 
 local function tooHeavy(bins, item)
@@ -244,13 +253,16 @@ local function withContents(self, item, name)
     return inside and name .. " (with " .. inside:getItems():size() .. " items inside)" or name
 end
 
+local function protectedName(self, item)
+    local protected, why = self.world:protected(item, DISCARD)
+    if protected then return tostring(item:getName()) .. " (" .. tostring(why or "protected") .. ")" end
+end
+
 -- The first protected item in a can, which keeps it from being emptied.
-local function protectedIn(self, bin)
-    local contents = bin:getItems()
+local function protectedIn(self, contents)
     for index = 0, contents:size() - 1 do
-        local item = contents:get(index)
-        local protected, why = self.world:protected(item, DISCARD)
-        if protected then return tostring(item:getName()) .. " (" .. tostring(why or "protected") .. ")" end
+        local name = protectedName(self, contents:get(index))
+        if name then return name end
     end
 end
 
@@ -259,14 +271,14 @@ local function nearestBin(self, bins)
     local blocked
     for _, target in ipairs(bins) do
         local bin = self.world:resolveBin(target)
-        local opened = bin and bin:isExplored()
-        local holds = opened and protectedIn(self, bin)
+        local contents = bin and bin:isExplored() and bin:getItems()
+        local holds = contents and protectedIn(self, contents)
         if holds then blocked = blocked or "The nearest trash can holds " .. holds .. ", so it is left alone"
         else
-            local text, count = "Nearest trash can: " .. Facts.awayText(target.away), opened and bin:getItems():size() or 0
+            local text, count = "Nearest trash can: " .. Facts.awayText(target.away), contents and contents:size() or 0
             if count > 0 then
                 local names = {}
-                for index = 0, math.min(count, MAX_NAMES) - 1 do names[#names + 1] = withContents(self, bin:getItems():get(index)) end
+                for index = 0, math.min(count, MAX_NAMES) - 1 do names[#names + 1] = withContents(self, contents:get(index)) end
                 text = text .. ". Emptying it also deletes what is in it: " .. table.concat(names, ", ")
                     .. (count > MAX_NAMES and " and " .. (count - MAX_NAMES) .. " more" or "")
             end
@@ -299,8 +311,10 @@ end
 local function bagsLast(self, request, records)
     if not request.includeBags then return records end
     local result, bags = {}, {}
+    local source, carried
     for _, record in ipairs(records) do
-        if not self.world:owns(record.source) and self.world:filledBag(record.item) then bags[#bags + 1] = record
+        if source ~= record.source then source, carried = record.source, self.world:owns(record.source) end
+        if not carried and self.world:filledBag(record.item) then bags[#bags + 1] = record
         else result[#result + 1] = record end
     end
     for index = #bags, 1, -1 do bags[index].emptied = true; result[#result + 1] = bags[index] end
@@ -364,7 +378,7 @@ function Jobs:buildPlan(request)
     local plan = { owner = self, request = cloneRequest(request),
         moves = {}, skipped = {}, warnings = {}, records = {}, sources = scan.sources or {}, unknownSources = {} }
     plan.request.destination.targets = nil
-    local bins, notes, destinations, seenDestinations = {}, Log.detailed and {} or nil, {}, {}
+    local bins, notes, destinations, destinationNames = {}, Log.detailed and {} or nil, {}, {}
     for _, warning in ipairs(scan.warnings or {}) do table.insert(plan.warnings, warning) end
     local preparesBags = false
     if request.destination.kind == "inventory" then
@@ -373,7 +387,7 @@ function Jobs:buildPlan(request)
             if not self.world:owns(record.source) and matchesSelection(self.graph, request, record.descriptor, record.item, self.player)
                 and not self.world:protected(record.item) then incoming[#incoming + 1] = record.item end
         end
-        preparesBags = Carry.new(self.player, self.world):next(self.world:gearRecords(plan.sources), incoming) ~= nil
+        preparesBags = #incoming > 0 and Carry.new(self.player, self.world):next(self.world:gearRecords(plan.sources), incoming) ~= nil
     end
     if request.destination.kind == "trash" then
         if not self.world:deletionAllowed() then return nil, "This server does not let players empty trash cans" end
@@ -413,13 +427,13 @@ function Jobs:buildPlan(request)
                     reason, status = nil, "Recheck after bag setup"
                 end
             end
-            if destination and not seenDestinations[destination] then
-                seenDestinations[destination], destinations[#destinations + 1] = true, destination
+            if destination and not destinationNames[destination] then
+                destinationNames[destination], destinations[#destinations + 1] = self.world:name(destination), destination
             end
             if reason then note(notes, reason, item, self.player) end
             local row = { itemName = record.emptied and record.itemName or withContents(self, item, record.itemName), from = record.from,
                 to = request.destination.kind == "trash" and "Trash can (fill, then empty)"
-                    or (destination and self.world:name(destination) or (status == "Recheck after bag setup" and "Carried storage after bag setup" or "")), reason = reason,
+                    or (destinationNames[destination] or (status == "Recheck after bag setup" and "Carried storage after bag setup" or "")), reason = reason,
                 status = status or (reason and "Left in place" or "Move"), tone = reason and "warning" or "success" }
             if reason then table.insert(plan.skipped, row)
             else
@@ -450,8 +464,8 @@ function Jobs:buildPlan(request)
         plan.pending = plan.pending + left
     end
     table.insert(plan.warnings, "Live capacity, access, and item changes are checked again before each native action.")
-    local records = {}
-    for _, record in ipairs(plan.records) do records[#records + 1] = self:captureRecord(record) end
+    local records, anchors = {}, {}
+    for _, record in ipairs(plan.records) do records[#records + 1] = self:captureRecord(record, anchors) end
     remember(self, plan, { request = cloneRequest(request), records = records,
         sources = copyList(plan.sources), unknownSources = copyList(plan.unknownSources),
         bins = bins, survey = scan.survey,
@@ -558,8 +572,13 @@ function Jobs:inArmsReach(reviewed)
         near = near or bin ~= nil and self.native:reachable(bin)
     end
     if not near then return false end
+    local reachable = {}
     for _, record in ipairs(reviewed.records) do
-        if record.groundPoint or not self.native:reachable(record.source) then return false end
+        if record.groundPoint then return false end
+        if not reachable[record.source] then
+            if not self.native:reachable(record.source) then return false end
+            reachable[record.source] = true
+        end
     end
     return true
 end
@@ -725,7 +744,7 @@ end
 
 -- Walks to a place and waits out interruptions: callback(container or square),
 -- or callback(nil, reason, code); code is "unreachable" when the way there failed.
-function Jobs:reach(anchor, callback)
+function Jobs:reach(anchor, callback, place)
     local execution, phase = self.execution, self.execution.phase
     local function done(place, reason, code)
         execution.phase = phase
@@ -739,7 +758,8 @@ function Jobs:reach(anchor, callback)
         if anchor.kind == "ground" then op.square = place else op.container = place end
         self:action(op, function(ok, reason, code) done(ok and (op.container or op.square) or nil, reason, code) end, anchor)
     end
-    local place, reason = self:resolve(anchor)
+    local reason
+    if not place then place, reason = self:resolve(anchor) end
     if place then arrive(place)
     elseif reason ~= "unloaded" then done(nil, reason)
     else
@@ -803,19 +823,20 @@ function Jobs:floor() return ISInventoryPage.GetFloorContainer(self.player:getPl
 -- container lists what the loot window last saw around the player.
 function Jobs:groundItem(record, point)
     local function find()
-        local item = sourceItem(record, self:floor())
+        local floor = self:floor()
+        local item = sourceItem(record, floor)
         local world = item and item:getWorldItem()
         local square = world and world:getSquare()
-        return square and square == getCell():getGridSquare(point.x, point.y, point.z) and item or nil
+        if square and square == getCell():getGridSquare(point.x, point.y, point.z) then return item, floor end
     end
-    local item = find()
+    local item, floor = find()
     if not item then
         local loot = getPlayerLoot(self.player:getPlayerNum())
         if not loot then return nil, "The native loot window is not available" end
         loot:refreshBackpacks()
-        item = find()
+        item, floor = find()
     end
-    if item then return item, self:floor() end
+    if item then return item, floor end
     return nil, "Floor item changed from its original location"
 end
 
@@ -955,7 +976,9 @@ function Jobs:matches(record, plan)
     local protected, protection = self.world:protected(record.item, {hauled = record.hauled == true, discard = plan.request.destination.kind == "trash",
         passing = record.passing == true or record.passing == nil and passing(record)})
     if protected then return nil, "Protected: " .. tostring(protection or "Item is protected") end
-    if not matchesSelection(self.activeGraph, plan.request, self.world:describe(record.item), record.item, self.player) then
+    local descriptor
+    if plan.request.filter.all ~= true then descriptor = self.world:describe(record.item) end
+    if not matchesSelection(self.activeGraph, plan.request, descriptor, record.item, self.player) then
         return nil, "Item no longer matches the selection" end
     return true
 end
@@ -974,30 +997,33 @@ function Jobs:recordSource(record, callback)
         if not item then callback(nil, point and holder or "Item changed source after preview"); return end
         record.item, record.source = item, holder
         callback(holder)
-    end)
+    end, source)
 end
 
-function Jobs:sourceKey(source, record)
+function Jobs:sourceKey(source, record, keys)
     if record and record.groundPoint then return "floor:" .. pointKey(record.groundPoint) end
-    return self.world:key(source) or source
+    local key = keys and keys[source] or self.world:key(source) or source
+    if keys then keys[source] = key end
+    return key
 end
 
-function Jobs:registerWork(execution, record)
-    local source = self:sourceKey(record.source, record)
+function Jobs:registerWork(execution, record, keys)
+    local source = self:sourceKey(record.source, record, keys)
     local id = tostring(record.itemId)
     execution.work[source] = execution.work[source] or {}
     execution.work[source][id] = execution.work[source][id] or {}
     execution.work[source][id][record.fullType] = record
     record.workSource = source
+    if record.bin then
+        execution.binSources = execution.binSources or {}
+        local sources = execution.binSources[record.bin] or {}
+        sources[source] = execution.work[source]
+        execution.binSources[record.bin] = sources
+    end
 end
 
-function Jobs:carryStep()
-    local execution, sources = self.execution, {}
-    if self.recovery and self.recovery:status().pending then execution.phase = execution.afterCarry or "source"; return end
-    if self.plan.request.destination.kind == "container" and self.world:owns(self.plan.request.destination.ref) then
-        execution.phase = execution.afterCarry or "source"
-        return
-    end
+local function carryingGear(self, execution, selected)
+    local sources = {}
     for _, source in ipairs(self.plan.sources) do sources[#sources + 1] = source end
     for _, task in ipairs(execution.tasks) do
         if task.kind == "records" then
@@ -1005,14 +1031,9 @@ function Jobs:carryStep()
         elseif task.kind == "discover" then sources[#sources + 1] = task.container end
     end
     for _, record in ipairs(execution.records) do sources[#sources + 1] = record.source end
-    local inventory, selected, work = self.plan.request.destination.kind == "inventory", {}, {}
-    for _, byId in pairs(execution.work) do for _, byType in pairs(byId) do for _, record in pairs(byType) do
-        if not record.settled then
-            selected[self.world:itemId(record.item) or record.item] = true
-            if not record.bin and not self.world:owns(record.item:getContainer()) and not self.world:protected(record.item) then work[#work + 1] = record.item end
-        end
-    end end end
     -- A bag that is itself to be moved, or is in one, must reach its destination. Wearing it is that when it is for the player.
+    local gear = self.world:gearRecords(sources)
+    if not selected then return gear end
     local function cargo(item)
         while item do
             if selected[self.world:itemId(item) or item] then return true end
@@ -1022,11 +1043,29 @@ function Jobs:carryStep()
         return false
     end
     local records = {}
-    for _, record in ipairs(self.world:gearRecords(sources)) do
-        if inventory or not cargo(record.item) then records[#records + 1] = record end
+    for _, record in ipairs(gear) do
+        if not cargo(record.item) then records[#records + 1] = record end
     end
+    return records
+end
+
+function Jobs:carryStep()
+    local execution = self.execution
+    if self.recovery and self.recovery:status().pending then execution.phase = execution.afterCarry or "source"; return end
+    if self.plan.request.destination.kind == "container" and self.world:owns(self.plan.request.destination.ref) then
+        execution.phase = execution.afterCarry or "source"
+        return
+    end
+    local inventory = self.plan.request.destination.kind == "inventory"
+    local selected, work = not inventory and {}, {}
+    for _, byId in pairs(execution.work) do for _, byType in pairs(byId) do for _, record in pairs(byType) do
+        if not record.settled then
+            if selected then selected[self.world:itemId(record.item) or record.item] = true end
+            if not record.bin and not self.world:owns(record.item:getContainer()) and not self.world:protected(record.item) then work[#work + 1] = record.item end
+        end
+    end end end
     local revision = execution.capacityRevision
-    local op = self.carry:next(records, work, revision)
+    local op = #work > 0 and self.carry:next(carryingGear(self, execution, selected), work, revision)
     if not op then
         execution.phase = execution.afterCarry or "source"
         self.view.reason = "Carrying bags are ready. Continuing the selected job."
@@ -1232,13 +1271,14 @@ function Jobs:createExecution(plan)
     local destination = plan.request.destination
     if destination.kind == "container" and not self.world:owns(destination.ref) then execution.destination = self.world:sourceAnchor(destination.ref)
     elseif destination.kind == "vehicle" then execution.destination = self.world:sourceAnchor((self.world:destinations(plan.request) or {})[1]) end
-    local groups, order = {}, {}
+    local groups, order, keys = {}, {}, {}
+    local matchingSource = destination.kind == "matching" and self.player:getInventory()
     for _, entry in ipairs(plan.records) do
         local record = self:captureRecord(entry)
-        self:registerWork(execution, record)
+        self:registerWork(execution, record, keys)
         execution.seen[self.world:itemId(record.item) or record.item] = true
         if not record.bin then
-            local key = plan.request.destination.kind == "matching" and self.player:getInventory() or sourceGroup(record)
+            local key = matchingSource or sourceGroup(record)
             if not groups[key] then groups[key] = {}; order[#order + 1] = key end
             groups[key][#groups[key] + 1] = record
         end
@@ -1353,7 +1393,7 @@ end
 
 -- Registers newly seen selected items and returns the ones to carry.
 function Jobs:newRecords(entries)
-    local execution, result, canOf = self.execution, {}, self:binFinder()
+    local execution, result, canOf, anchors, keys = self.execution, {}, self:binFinder(), {}, {}
     for _, entry in ipairs(bagsLast(self, self.plan.request, entries)) do
         local id = self.world:itemId(entry.item) or entry.item
         local can = canOf(entry.source)
@@ -1361,9 +1401,9 @@ function Jobs:newRecords(entries)
             and matchesSelection(self.activeGraph, self.plan.request, entry.descriptor, entry.item, self.player) then
             execution.seen[id] = true
             if not (self.plan.request.destination.kind == "inventory" and self.world:owns(entry.source)) then
-                local record = self:captureRecord(entry)
+                local record = self:captureRecord(entry, anchors)
                 record.bin = can and can.key
-                self:registerWork(execution, record)
+                self:registerWork(execution, record, keys)
                 if not can then result[#result + 1] = record end
                 self.view.total = self.view.total + 1
             end
@@ -1431,10 +1471,11 @@ end
 
 -- Where this item would be delivered, counting what is already carried for delivery.
 -- Returns the room it would take on top of base, to keep once the item has moved.
-function Jobs:reserveDelivery(record, base)
+function Jobs:reserveDelivery(record, base, loaded)
     local execution, request = self.execution, self.plan.request
     record.target = nil
-    if not self:findDestination() then execution.roomPass = nil; return {} end
+    if loaded == nil then loaded = self:findDestination() end
+    if not loaded then execution.roomPass = nil; return {} end
     if not execution.roomPass then
         local err
         execution.roomPass, err = self.world:destinationPass(request, self.activeGraph)
@@ -1536,8 +1577,11 @@ function Jobs:pickup(record)
         end
         local direct = carriedDestination(self, plan.request)
         local kind = plan.request.destination.kind
-        local room, roomProblem, roomCode
-        if not direct and kind ~= "trash" and kind ~= "matching" then room, roomProblem, roomCode = self:reserveDelivery(record) end
+        local loaded, room, roomProblem, roomCode
+        if not direct and kind ~= "trash" and kind ~= "matching" then
+            loaded = self:findDestination()
+            room, roomProblem, roomCode = self:reserveDelivery(record, nil, loaded)
+        end
         if not direct and self.world:owns(source) then
             keepRoom(execution, room)
             execution.batch[#execution.batch + 1] = record
@@ -1583,7 +1627,7 @@ function Jobs:pickup(record)
             if self.world:filledBag(other.item) or self.world:alreadySorted(plan.request, other.item, self.activeGraph) then return false end
             local base = room
             if room then
-                base = self:reserveDelivery(other, room)
+                base = self:reserveDelivery(other, room, loaded)
                 if not base or near and other.target ~= target then return false end
             end
             if can and not self:admits(other.item, target, load) then return false end
@@ -1734,13 +1778,15 @@ function Jobs:refreshBins(ifChanged)
     if ifChanged and self.plan.binRevision == self.world.binRevision then return end
     self.plan.binRevision = self.world.binRevision
     local bins, reason = usableBins(self, self.plan.request, true)
-    local result = {}
+    local result, remaining = {}, {}
+    for _, target in ipairs(self.plan.bins) do remaining[target.key] = target end
     for _, target in ipairs(bins or {}) do
-        local known = findBin(self.plan.bins, target.key) or target
+        local known = remaining[target.key] or target
         known.capacity, result[#result + 1] = target.capacity, known
+        remaining[target.key] = nil
     end
     for _, target in ipairs(self.plan.bins) do
-        if target.touched and not findBin(result, target.key) then result[#result + 1] = target end
+        if target.touched and remaining[target.key] then result[#result + 1] = target end
     end
     self.plan.bins, self.plan.noBins = result, reason
 end
@@ -1753,14 +1799,18 @@ end
 
 -- Why this can may not be emptied. ask means the player can settle it by approving what it holds.
 function Jobs:binProblem(target, bin)
-    local holds = protectedIn(self, bin)
-    if holds then return "It holds " .. holds end
-    local contents, fresh = bin:getItems(), {}
+    local contents, fresh = bin:getItems(), nil
     for index = 0, contents:size() - 1 do
-        local id = self.world:itemId(contents:get(index))
-        if not target.approved[id] then fresh[#fresh + 1] = id end
+        local item = contents:get(index)
+        local holds = protectedName(self, item)
+        if holds then return "It holds " .. holds end
+        local id = self.world:itemId(item)
+        if id ~= nil and not target.approved[id] then
+            fresh = fresh or {}
+            fresh[#fresh + 1] = id
+        end
     end
-    if #fresh == 0 then return nil end
+    if not fresh then return nil end
     if self.execution.reviewBins then return "It holds items you have not approved", true end
     for _, id in ipairs(fresh) do target.approved[id] = true end
     Log.trace(self.interaction, "CAN-APPROVED", "at", target.key, "items", #fresh, "why", "asking is off", "bin", Log.container(bin, self.player))
@@ -1853,7 +1903,7 @@ function Jobs:pickBin(record)
         local bin, reason = self.world:resolveBin(target)
         if not bin and reason ~= "unloaded" then target.refused = target.refused or reason
         elseif bin and not target.refused then
-            local holds = bin:isExplored() and protectedIn(self, bin)
+            local holds = bin:isExplored() and protectedIn(self, bin:getItems())
             if holds then self:refuseBin(target, "It holds " .. holds) end
         end
         if weight(record.item) <= target.capacity and (not bin or bin:isItemAllowed(record.item)) then
@@ -1888,7 +1938,11 @@ end
 
 function Jobs:settleTrash(op)
     op.target.touched = nil
-    for _, byId in pairs(self.execution.work) do for _, byType in pairs(byId) do for _, record in pairs(byType) do
+    local bins = self.execution.binSources
+    local sources = bins and bins[op.target.key]
+    if not sources then return end
+    bins[op.target.key] = nil
+    for _, byId in pairs(sources) do for _, byType in pairs(byId) do for _, record in pairs(byType) do
         if record.bin == op.target.key and not record.settled then
             record.settled = true
             self.view.done, self.view.cleared = self.view.done + 1, self.view.cleared + 1
@@ -2046,7 +2100,7 @@ function Jobs:lookAgain()
     execution.empty, execution.lookedAgain = {}, true
     for _, entry in ipairs(empty) do
         local container = self:resolve(entry.anchor)
-        local filled = container and not container:getItems():isEmpty()
+        local filled = container and not container:isEmpty()
         if Log.detailed then Log.trace(self.interaction, "LOOK-AGAIN", "container", container and Log.container(container, self.player), "filled", filled == true) end
         if filled and not last then
             execution.tasks[#execution.tasks + 1] = {kind = "discover", container = container, anchor = entry.anchor, point = entry.anchor.point}
@@ -2167,7 +2221,7 @@ function Jobs:advance()
     elseif execution.phase == "delivery" then self:deliveryStep()
     elseif execution.phase == "discoveryWait" then
         local discovery = execution.discovery
-        if not discovery.source:getItems():isEmpty() then
+        if not discovery.source:isEmpty() then
             self:addObserved(self.world:records(discovery.source, self.plan.request.includeBags))
         elseif now() >= discovery.deadline then
             execution.empty[#execution.empty + 1] = discovery
