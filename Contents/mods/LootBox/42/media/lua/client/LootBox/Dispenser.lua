@@ -13,7 +13,8 @@ local BOTTLE, ACTION = "Base.WaterDispenserBottle", "ISAddTakeDispenserBottle"
 
 local function kind(object)
     local script = object and object.getEntityScript and object:getEntityScript()
-    local name = script and script:getModule() and script:getModule():getName() == "Base" and script:getName()
+    local module = script and script:getModule()
+    local name = module and module:getName() == "Base" and script:getName()
     return name == "WaterDispenser" and "mounted" or name == "WaterDispenserNoBottle" and "bare" or nil
 end
 
@@ -42,9 +43,11 @@ function Dispenser.capture(player, objects)
         local found
         for index, object in ipairs(objects) do
             if index > 128 then return nil end
-            if kind(object) and (not found or found.object ~= object) then
-                if found or not object:getSquare() or not allowed(player, object:getSquare()) then return nil end
-                found = standAt(object:getSquare(), object:getFacing())
+            if (not found or found.object ~= object) and kind(object) then
+                if found then return nil end
+                local square = object:getSquare()
+                if not square or not allowed(player, square) then return nil end
+                found = standAt(square, object:getFacing())
                 if not found or found.object ~= object then return nil end
             end
         end
@@ -64,18 +67,20 @@ function Dispenser.destinations(player, world, stand, snapshot)
         test:copyFluidsFrom(fluid)
         return { { state = reading(fluid), test = test } }
     end
-    local out = {}
+    local out, main = {}, player:getInventory()
     for _, entry in ipairs((snapshot or Inventory.snapshot(player, world)).entries) do
-        if entry.fullType == BOTTLE and entry.container == player:getInventory() and entry.free > 0
-            and not world:protected(entry.item, { using = true }) and #out < 12 then
+        if entry.fullType == BOTTLE and entry.container == main and entry.free > 0
+            and not world:protected(entry.item, { using = true }) then
             out[#out + 1] = { item = entry.item, id = entry.id, state = reading(entry.fluid), test = entry.fluid, label = entry.label }
+            if #out == 12 then break end
         end
     end
     return out
 end
 
 function Dispenser.canFill(entry, bottle)
-    return entry.id ~= bottle.id and entry.scope ~= "loot" and Vessels.amount(entry.amount, bottle.test:getFreeCapacity()) ~= nil
+    return entry.id ~= bottle.id and entry.scope ~= "loot" and entry.amount ~= 0
+        and Vessels.amount(entry.amount, bottle.test:getFreeCapacity()) ~= nil
         and FluidContainer.CanTransfer(entry.fluid, bottle.test) == true
 end
 
