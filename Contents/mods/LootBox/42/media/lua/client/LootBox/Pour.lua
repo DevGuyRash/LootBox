@@ -70,10 +70,13 @@ function Pour:fetch(vessel, live)
     Vessels.fetch(self, loan, function() end, function(why) self:unwind(why) end)
 end
 
+local function out(self, vessel)
+    return vessel.loan and not vessel.loan.lost and Vessels.held(self, vessel.loan)
+end
+
 function Pour:next()
     local target = self.targets[self.index]
-    local function out(vessel) return vessel.loan and not vessel.loan.lost and Vessels.held(self, vessel.loan) end
-    if target and out(target) and (target.done or self.ending) then return self:putBack(target) end
+    if target and (target.done or self.ending) and out(self, target) then return self:putBack(target) end
     if target and target.done then self.index, target = self.index + 1, self.targets[self.index + 1] end
     local source, problem = nil, nil
     if not self.ending then
@@ -84,15 +87,15 @@ function Pour:next()
     if not self.ending then
         local live, why = self:live(target)
         if not live then self:unwind(why)
-        elseif self.source.loan and not out(self.source) then return self:fetch(self.source, source)
-        elseif target.loan and not out(target) then return self:fetch(target, live)
+        elseif self.source.loan and not out(self, self.source) then return self:fetch(self.source, source)
+        elseif target.loan and not out(self, target) then return self:fetch(target, live)
         else
             return Vessels.pour(self, source.item, live.item, {
                 done = function() self.count, target.done = self.count + 1, true end,
                 failed = function(why) self:unwind(why) end })
         end
     end
-    if out(self.source) then return self:putBack(self.source) end
+    if out(self, self.source) then return self:putBack(self.source) end
     return self:finish(self.ending.state, self.ending.reason)
 end
 

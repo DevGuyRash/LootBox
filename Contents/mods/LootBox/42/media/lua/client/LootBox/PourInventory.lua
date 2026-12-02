@@ -46,7 +46,7 @@ local function adjacentFloor(player, object, square)
         and math.abs(x-px)<=1 and math.abs(y-py)<=1 and call(here,"isBlockedTo",square)==false
 end
 
-local function entryFor(player, item, container, id, floor)
+local function entryFor(player, item, container, id, floor, amountOnly)
     if not finite(id) then return nil end
     local object,groundSquare,fluid = item,nil,nil
     if floor then
@@ -65,6 +65,7 @@ local function entryFor(player, item, container, id, floor)
         or call(fluid, "canPlayerEmpty") ~= true then return nil end
     local capacity, amount, free = call(fluid, "getCapacity"), call(fluid, "getAmount"), call(fluid, "getFreeCapacity")
     if not finite(capacity) or capacity <= 0 or not finite(amount) or amount < 0 or not finite(free) or free < 0 then return nil end
+    if amountOnly then return amount end
     return {id=id, item=item, object=object, container=container, fluid=fluid, groundSquare=groundSquare,
         capacity=capacity, amount=amount, free=free}
 end
@@ -328,22 +329,31 @@ function Pour.choose(snapshot, items, options, extraTarget)
 end
 
 -- The vessel as it is now, wherever within reach it has got to, or nil and why.
-function Pour.current(player, world, entry)
+local function current(player, world, entry, amountOnly)
     local item,holder,place=Items.find(player,entry.id,{entry.container})
     if not item or item:getFullType()~=entry.fullType then return nil,"The vessel moved or is gone" end
     holder=holder or place=="ground" and entry.container or nil
-    local scope
+    if place~="carried" then
+        local ok,why=world:consumptionSource(item,holder)
+        if ok~=true then return nil,why or "The vessel is out of reach" end
+    end
+    local live=entryFor(player,item,holder,call(item,"getID"),call(holder,"getType")=="floor",amountOnly)
+    if not live then return nil,"The vessel cannot be used now" end
+    if amountOnly then return live end
+    local scope="loot"
     if place=="carried" then
         local main=player:getInventory()
         scope=holder==main and (Items.equipped(player,item) and "equipped" or "main") or "carried"
-    else
-        local ok,why=world:consumptionSource(item,holder)
-        if ok~=true then return nil,why or "The vessel is out of reach" end
-        scope="loot"
     end
-    local live=entryFor(player,item,holder,call(item,"getID"),call(holder,"getType")=="floor")
-    if live then return located(live,entry.fullType,scope) end
-    return nil,"The vessel cannot be used now"
+    return located(live,entry.fullType,scope)
+end
+
+function Pour.current(player, world, entry)
+    return current(player,world,entry,false)
+end
+
+function Pour.currentAmount(player, world, entry)
+    return current(player,world,entry,true)
 end
 
 function Pour.mix(entry)
