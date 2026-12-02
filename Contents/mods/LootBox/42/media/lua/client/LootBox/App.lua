@@ -1013,14 +1013,17 @@ local function closing(playerIndex)
     return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
 end
 -- A spent Escape also stays spent while the key is held, however long, so holding
--- it after it closed something never reaches Cancel Action. The tick clears this
--- on release.
-local escapeHeld, anyHeld = {}, false
+-- it after it closed something never reaches Cancel Action. A tick that runs even
+-- while the game is paused clears this on release.
+local heldBy
 function App.spendEscape(playerIndex, now)
     escapeSpentAt[playerIndex] = now or getTimestampMs()
-    escapeHeld[playerIndex], anyHeld = true, true
+    heldBy = playerIndex
 end
-function App.escapeHeld(playerIndex) return escapeHeld[playerIndex] == true end
+function App.escapeHeld(playerIndex) return heldBy ~= nil and heldBy == playerIndex end
+function App.escapeHoldTick()
+    if heldBy ~= nil and not (Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE)) then heldBy = nil end
+end
 function App.escapeRecentlySpent(playerIndex, now)
     now = now or getTimestampMs()
     local last = escapeSpentAt[playerIndex]
@@ -1089,7 +1092,6 @@ function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
     local escapeDown = Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE) or false
     if escapeDown and not App.escapeDown then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
-    if not escapeDown and anyHeld then escapeHeld, anyHeld = {}, false end
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()
     Act = Act or require("LootBox/Act")
@@ -1126,11 +1128,12 @@ function App.reset()
     end
     sessions, definitions, graph, loadError, merged, nativeCatalog = {}, nil, nil, nil, nil, nil
     preferences, preferencesError = nil, nil
-    App.escapeDown, lastNeedsUpdate, escapeHeld, anyHeld = false, {}, {}, false
+    App.escapeDown, lastNeedsUpdate, heldBy = false, {}, nil
 end
 
 if Events then
     Events.OnTick.Add(App.tick)
+    if Events.OnTickEvenPaused then Events.OnTickEvenPaused.Add(App.escapeHoldTick) else Events.OnTick.Add(App.escapeHoldTick) end
     if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(App.onNeedsUpdate); Events.OnPlayerUpdate.Add(App.onHomeUpdate) end
     if Events.OnKeyStartPressed then Events.OnKeyStartPressed.Add(App.onKeyStartPressed) end
     if Events.OnSave then Events.OnSave.Add(App.save) end

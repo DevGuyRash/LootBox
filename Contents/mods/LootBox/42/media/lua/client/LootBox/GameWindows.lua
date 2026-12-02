@@ -71,19 +71,23 @@ local function pauseKey(key)
 end
 function GameWindows.menuConsumes(menu, key)
     if App.preference("escapeClosesMenus") == false or menu:isEmpty() or not pauseKey(key) or not isKeyPressed(key) then return false end
-    return not (JoypadState and JoypadState.players and JoypadState.players[(menu.player or 0) + 1])
+    local player, cell = menu.player or 0, getCell and getCell()
+    -- The game's Escape first drops a placement cursor; a menu open beside one leaves it that.
+    if cell and cell:getDrag(player) ~= nil then return false end
+    return not (JoypadState and JoypadState.players and JoypadState.players[player + 1])
 end
 function GameWindows.menuKeyPress(menu, key)
-    if not menu:isVisible() or not GameWindows.menuConsumes(menu, key) then return false end
+    if not GameWindows.menuConsumes(menu, key) then return false end
     if key == Keyboard.KEY_ESCAPE then App.spendEscape(menu.player or 0) end
     menu:closeAll()
     if GameKeyboard and GameKeyboard.eatKeyPress then GameKeyboard.eatKeyPress(key) end
     return true
 end
 -- Every menu the game shows comes from these two: the player's menu and its
--- submenus. With the option off they are left as the game made them.
+-- submenus. With the option off they do not ask for keys, as the game made them;
+-- the player's menu is made once, so turning the option off takes effect here too.
 function GameWindows.wantsKeys(menu)
-    if menu and App.preference("escapeClosesMenus") ~= false then menu:setWantKeyEvents(true) end
+    if menu then menu:setWantKeyEvents(App.preference("escapeClosesMenus") ~= false) end
     return menu
 end
 

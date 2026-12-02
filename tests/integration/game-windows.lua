@@ -384,6 +384,18 @@ test("the pause menu key as bound closes the menu; Escape counts as spent only w
     assert(menus.paused == 0 and #f.spent == 1, "With the pause key unbound the game uses Escape, and so does the menu")
 end)
 
+test("a placement cursor keeps the game's Escape even with a menu open beside it", function()
+    menuFixture()
+    installMenus()
+    local root = show(0)
+    f.drag[0] = {}
+    key(Keyboard.KEY_ESCAPE)
+    assert(root.visible and menus.paused == 1 and #f.spent == 0, "The Escape goes on to the game, which drops the cursor first")
+    f.drag[0] = nil
+    key(Keyboard.KEY_ESCAPE)
+    assert(not root.visible and menus.paused == 1, "With the cursor gone the menu closes")
+end)
+
 test("an Escape held before the menu opened is released to the game", function()
     menuFixture()
     installMenus()
@@ -401,6 +413,10 @@ test("with the option off menus are left as the game made them", function()
     assert(root.wantKeyEvents == false, "A menu shown with the option off does not ask for keys")
     key(Keyboard.KEY_ESCAPE)
     assert(root.visible and menus.paused == 1 and #f.spent == 0)
+    App.preferences.escapeClosesMenus = nil
+    assert(show(0).wantKeyEvents == true, "Turned on, the same menu asks again")
+    App.preferences.escapeClosesMenus = false
+    assert(show(0).wantKeyEvents == false, "Turned off during play, the menu the game made once stops asking")
 end)
 
 test("other keys, the option off and a controller player's menu leave keys to the game", function()
