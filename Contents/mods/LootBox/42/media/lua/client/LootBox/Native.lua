@@ -66,24 +66,22 @@ local function onSquare(player, square)
         and current:getY() == square:getY() and current:getZ() == square:getZ()
 end
 
-local function location(value)
+local function coordinate(value)
+    return type(value) == "number" and value == value and math.abs(value) <= 2147483647 and value == math.floor(value)
+end
+
+local function coordinates(value)
     if type(value) ~= "table" then return nil end
-    local result = {}
-    for _, field in ipairs({ "x", "y", "z" }) do
-        local coordinate = value[field]
-        if type(coordinate) ~= "number" or coordinate ~= coordinate or math.abs(coordinate) > 2147483647
-            or coordinate ~= math.floor(coordinate) then return nil end
-        result[field] = coordinate
-    end
-    return result
+    local x, y, z = value.x, value.y, value.z
+    if coordinate(x) and coordinate(y) and coordinate(z) then return x, y, z end
 end
 
 local function approachLocations(op)
     if op.square then return { { x = op.square:getX(), y = op.square:getY(), z = op.square:getZ() } } end
     if op.location ~= nil then
-        local point = location(op.location)
-        if not point then return nil, "Approach coordinates must be finite native integers" end
-        return { point }
+        local x, y, z = coordinates(op.location)
+        if not x then return nil, "Approach coordinates must be finite native integers" end
+        return { { x = x, y = y, z = z } }
     end
     if type(op.locations) ~= "table" or #op.locations < 1 or #op.locations > 16 then
         return nil, "Choose between one and sixteen loaded frontier locations"
@@ -97,12 +95,12 @@ local function approachLocations(op)
     end
     if count ~= #op.locations then return nil, "Frontier locations must form a dense list" end
     for _, entry in ipairs(op.locations) do
-        local point = location(entry)
-        if not point then return nil, "Approach coordinates must be finite native integers" end
-        if not getCell():getGridSquare(point.x, point.y, point.z) then
+        local x, y, z = coordinates(entry)
+        if not x then return nil, "Approach coordinates must be finite native integers" end
+        if not getCell():getGridSquare(x, y, z) then
             return nil, "A frontier location is no longer loaded"
         end
-        result[#result + 1] = point
+        result[#result + 1] = { x = x, y = y, z = z }
     end
     return result
 end
@@ -129,37 +127,45 @@ local function observeWalk(self, state)
     end
 end
 
+local carriedAnchor = { carried = true }
+
 local function containerAnchor(player, container)
-    local visited = {}
-    while container and not visited[container] do
-        visited[container] = true
-        if container == player:getInventory() or container:getOutermostContainer() == player:getInventory()
+    local main = container and player:getInventory()
+    local visited
+    while container and not (visited and visited[container]) do
+        if container == main or container:getOutermostContainer() == main
             or container:isInCharacterInventory(player) then
-            return { carried = true, container = container }
+            return carriedAnchor
         end
         if container:isLockedToCharacter(player) then return nil end
         local item = container:getContainingItem()
         if item then
             local world = item:getWorldItem()
-            if world and world:getSquare() then
-                return { square = world:getSquare(), object = world, floorBag = true, container = container }
+            local square = world and world:getSquare()
+            if square then
+                return { square = square, container = container }
             end
+            visited = visited or {}
+            visited[container] = true
             container = item:getContainer()
         else
             local object = container:getParent()
-            return { container = container, object = object,
+            return { container = container,
                 square = object and object:getSquare() or container:getSourceGrid() }
         end
     end
 end
 
-local function containerReachable(player, container)
-    local anchor = containerAnchor(player, container)
+local function anchorReachable(player, anchor)
     if not anchor then return false end
     if anchor.carried then return true end
     local part = anchor.container:getVehiclePart()
     if part then return part:getVehicle():canAccessContainer(part:getIndex(), player) end
     return nearSquare(player, anchor.square)
+end
+
+local function containerReachable(player, container)
+    return anchorReachable(player, containerAnchor(player, container))
 end
 
 local function trashObject(self, state)
@@ -184,8 +190,8 @@ local function trashObject(self, state)
     return object
 end
 
-local function sameItem(item, state)
-    return item and item:getID() == state.itemId and tostring(item:getFullType()) == state.fullType
+local function sameItem(item, id, fullType)
+    return item and item:getID() == id and tostring(item:getFullType()) == fullType
 end
 
 local function trashObserved(state)
@@ -198,37 +204,39 @@ local function trashObserved(state)
     end
     for _, original in ipairs(state.trashItems) do
         local present = container:getItemWithID(original.itemId)
-        if sameItem(present, original) then return nil end
+        if sameItem(present, original.itemId, original.fullType) then return nil end
     end
     return true
 end
 
-local function worldItem(square, state)
+local function worldItem(square, id, fullType)
     if not square then return nil end
     local objects = square:getWorldObjects()
     for index = 0, objects:size() - 1 do
         local item = objects:get(index):getItem()
-        if sameItem(item, state) then return item end
+        if sameItem(item, id, fullType) then return item end
     end
 end
 
 local function transferred(self, state)
-    local op, complete = state.op, true
+    local op = state.op
     for index, entry in ipairs(state.entries) do
         local item = self:transferResult(op, entry.itemId, entry.fullType)
         if index == 1 then op.resultItem = item end
-        complete = complete and item ~= nil
+        if not item then return false end
     end
-    return complete
+    return true
 end
 
 -- The game drops on and around the player's tile.
 local function freezeFloorDestinations(self, op, action)
     local here, result = self.player:getCurrentSquare(), {}
+    local centerX, centerY, z = here:getX(), here:getY(), here:getZ()
+    local cell = getCell()
     for dy = -1, 1 do
         for dx = -1, 1 do
-            local x, y, z = here:getX() + dx, here:getY() + dy, here:getZ()
-            local square = getCell():getGridSquare(x, y, z)
+            local x, y = centerX + dx, centerY + dy
+            local square = cell:getGridSquare(x, y, z)
             if square and action:canDropOnFloor(square) then
                 result[#result + 1] = {x = x, y = y, z = z}
             end
@@ -367,8 +375,8 @@ local function approach(self, state)
         return nil, "Choose one approach target"
     end
     if op.container then
-        if containerReachable(self.player, op.container) then return true end
         local anchor = containerAnchor(self.player, op.container)
+        if anchorReachable(self.player, anchor) then return true end
         if not anchor then return nil, "The container is locked or has no live outer location" end
         if self.player:getVehicle() then return nil, SEATED, "seated" end
         local part = anchor.container:getVehiclePart()
@@ -422,8 +430,8 @@ end
 
 local function approachAccess(self, state, container, arrivedPhase)
     container = container or state.op.container
-    if containerReachable(self.player, container) then state.phase = arrivedPhase or "done"; return true end
     local anchor = containerAnchor(self.player, container)
+    if anchorReachable(self.player, anchor) then state.phase = arrivedPhase or "done"; return true end
     local part = anchor and anchor.container:getVehiclePart()
     if not part then return nil, "The container is no longer reachable" end
     local vehicle = part:getVehicle()
@@ -659,7 +667,7 @@ local function gearResult(self, state)
         end
     else
         item = op.resultItem or player:getInventory():getItemWithID(state.itemId)
-        if not sameItem(item, state) then return false end
+        if not sameItem(item, state.itemId, state.fullType) then return false end
     end
     local complete = op.mode == "unequip" and not player:isEquipped(item)
         or op.mode == "wear" and Carry.wornAt(player, state.slot, item) == item
@@ -674,8 +682,10 @@ local function gearStep(self, state)
     if gearResult(self, state) then state.phase = "done"; return true end
     local main = player:getInventory()
     local item = main:getItemWithID(state.itemId)
-    if not sameItem(item, state) then item = op.source and op.source:getItemWithID(state.itemId) end
-    if not sameItem(item, state) then return nil, "The selected gear is no longer in its source" end
+    if not sameItem(item, state.itemId, state.fullType) then
+        item = op.source and op.source:getItemWithID(state.itemId)
+        if not sameItem(item, state.itemId, state.fullType) then return nil, "The selected gear is no longer in its source" end
+    end
     if op.mode == "wear" then
         local target = op.variant and Carry.prototype(op.variant) or item
         if not target then return nil, "The native gear variant is unavailable" end
@@ -705,8 +715,8 @@ local function gearStep(self, state)
         local source = item:getContainer()
         if not source or not source:isRemoveItemAllowed(item) or source:isLockedToCharacter(player)
             or not main:isItemAllowed(item) or main:isInside(item) then return nil, "The native container rules refuse this gear" end
-        if not containerReachable(player, source) then
-            local anchor = containerAnchor(player, source)
+        local anchor = containerAnchor(player, source)
+        if not anchorReachable(player, anchor) then
             if player:getVehicle() then return nil, SEATED, "seated" end
             if not anchor or not anchor.square then return nil, "The gear source is unreachable" end
             local part = anchor.container:getVehiclePart()
@@ -721,7 +731,6 @@ local function gearStep(self, state)
             return submitPath(self, state, walkNear(self, anchor.square),
                 function() return containerReachable(player, source) end, "prepare")
         end
-        local anchor = containerAnchor(player, source)
         if isClient() and anchor and not anchor.carried and (not SafeHouse
             or not SafeHouse.isSafehouseAllowLoot or not SafeHouse.isSafehouseAllowLoot(anchor.square, player)) then
             return nil, "Safehouse permissions do not allow taking this gear"
@@ -730,7 +739,7 @@ local function gearStep(self, state)
         return submit(self, state, ISInventoryTransferUtil.newInventoryTransferAction(player, item, source, main),
             function()
                 local present = main:getItemWithID(state.itemId)
-                return sameItem(present, state) and present:getContainer() == main
+                return sameItem(present, state.itemId, state.fullType) and present:getContainer() == main
             end, "prepare")
     end
     if op.mode == "unequip" then
@@ -764,28 +773,27 @@ end
 
 function Native:transferResult(op, itemId, fullType)
     if not op or (op.source and op.source == op.destination) then return nil end
-    local identity = {itemId = itemId, fullType = fullType}
     if op.sourcePoint then
-        local point = location(op.sourcePoint)
-        if not point then return nil end
-        local square = getCell():getGridSquare(point.x, point.y, point.z)
-        if not square or worldItem(square, identity) then return nil end
+        local x, y, z = coordinates(op.sourcePoint)
+        if not x then return nil end
+        local square = getCell():getGridSquare(x, y, z)
+        if not square or worldItem(square, itemId, fullType) then return nil end
     elseif not op.source or op.source:containsID(itemId) then return nil end
     if op.destinationPoint then
-        local origin = location(op.destinationPoint)
-        if not origin then return nil end
-        local points = op.floorDestinations or {origin}
-        for _, candidate in ipairs(points) do
-            local point = location(candidate)
-            if point and point.z == origin.z and math.abs(point.x - origin.x) <= 2 and math.abs(point.y - origin.y) <= 2 then
-                local item = worldItem(getCell():getGridSquare(point.x, point.y, point.z), identity)
+        local x, y, z = coordinates(op.destinationPoint)
+        if not x then return nil end
+        if not op.floorDestinations then return worldItem(getCell():getGridSquare(x, y, z), itemId, fullType) end
+        for _, candidate in ipairs(op.floorDestinations) do
+            local cx, cy, cz = coordinates(candidate)
+            if cx and cz == z and math.abs(cx - x) <= 2 and math.abs(cy - y) <= 2 then
+                local item = worldItem(getCell():getGridSquare(cx, cy, cz), itemId, fullType)
                 if item then return item end
             end
         end
         return nil
     end
     local item = op.destination and op.destination:getItemWithID(itemId)
-    return sameItem(item, identity) and item or nil
+    return sameItem(item, itemId, fullType) and item or nil
 end
 
 function Native:isPlayerBusy()
@@ -889,9 +897,9 @@ function Native:begin(op)
                     if not square then return nil, "The destination floor is no longer loaded" end
                     op.destinationPoint = {x = square:getX(), y = square:getY(), z = square:getZ()}
                 end
-                local point = location(op.destinationPoint)
-                if not point then return nil, "The destination floor coordinates are invalid" end
-                state.destinationSquare = getCell():getGridSquare(point.x, point.y, point.z)
+                local x, y, z = coordinates(op.destinationPoint)
+                if not x then return nil, "The destination floor coordinates are invalid" end
+                state.destinationSquare = getCell():getGridSquare(x, y, z)
                 if not state.destinationSquare then return nil, "The destination floor is no longer loaded" end
             end
             if transferred(self, state) then state.phase = "done"; return true end
@@ -905,7 +913,7 @@ function Native:begin(op)
             for _, entry in ipairs(state.entries) do
                 local item = op.source:getItemWithID(entry.itemId)
                 local refusal, refusalCode = "The item is no longer in its selected source", nil
-                if sameItem(item, entry) then refusal, refusalCode = transferRefusal(self, op, item) end
+                if sameItem(item, entry.itemId, entry.fullType) then refusal, refusalCode = transferRefusal(self, op, item) end
                 if not refusal then
                     items[#items + 1], entries[#entries + 1] = item, entry
                 elseif #items == 0 then return nil, refusal, refusalCode end
