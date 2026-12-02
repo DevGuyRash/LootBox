@@ -635,16 +635,20 @@ local function gearResult(self, state)
         state.slot = Carry.slot(player, op.slot or Carry.wornSlot(target))
         if not state.slot then return false end
     end
-    local item = op.resultItem or player:getInventory():getItemWithID(state.itemId)
+    local item
     if op.variant then
         if not op.gearIdentity.conversionDispatched then return false end
         if player:getInventory():containsID(state.itemId) then return false end
-        item = nil
         local worn = player:getWornItems()
         for index = 0, worn:size() - 1 do
-            local entry, current = worn:get(index), worn:get(index):getItem()
-            if entry:getLocation() == state.slot and tostring(current:getFullType()) == op.variant
-                and not state.previousIds[tostring(current:getID())] then item = current; break end
+            local entry = worn:get(index)
+            if entry:getLocation() == state.slot then
+                local current = entry:getItem()
+                if tostring(current:getFullType()) == op.variant and not op.gearIdentity.previousIds[tostring(current:getID())] then
+                    item = current
+                    break
+                end
+            end
         end
         if not item then return false end
         local contents = item:getInventory()
@@ -653,7 +657,10 @@ local function gearResult(self, state)
             local present = contents:getItemWithID(original.id)
             if not present or tostring(present:getFullType()) ~= original.fullType then return false end
         end
-    elseif not sameItem(item, state) then return false end
+    else
+        item = op.resultItem or player:getInventory():getItemWithID(state.itemId)
+        if not sameItem(item, state) then return false end
+    end
     local complete = op.mode == "unequip" and not player:isEquipped(item)
         or op.mode == "wear" and Carry.wornAt(player, state.slot, item) == item
         or op.mode == "primary" and player:getPrimaryHandItem() == item and (not op.twoHands or player:getSecondaryHandItem() == item)
@@ -918,11 +925,11 @@ function Native:begin(op)
         elseif op.kind == "gear" then
             if not op.item then return nil, "Choose an item to equip or remove" end
             state.itemId, state.fullType = op.item:getID(), tostring(op.item:getFullType())
-            if not op.gearIdentity then
+            if op.variant and not op.gearIdentity then
                 op.gearIdentity = {previousIds = {}, contents = {}}
                 local items = self.player:getInventory():getItems()
                 for index = 0, items:size() - 1 do op.gearIdentity.previousIds[tostring(items:get(index):getID())] = true end
-                if op.variant and op.item:IsInventoryContainer() then
+                if op.item:IsInventoryContainer() then
                     local contents = op.item:getInventory():getItems()
                     for index = 0, contents:size() - 1 do
                         local child = contents:get(index)
@@ -930,7 +937,7 @@ function Native:begin(op)
                     end
                 end
             end
-            state.previousIds, state.contents = op.gearIdentity.previousIds, op.gearIdentity.contents
+            if op.variant then state.contents = op.gearIdentity.contents end
             return gearStep(self, state)
         elseif op.kind == "trash" then
             local object, err = trashObject(self, state)
