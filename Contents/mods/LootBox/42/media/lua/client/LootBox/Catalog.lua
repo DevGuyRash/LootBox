@@ -1,16 +1,21 @@
 local Sort = require "LootBox/Sort"
 
 local Catalog = {}
+local nativeIds = {}
 
 local function rawCategory(item)
     local category = item:getDisplayCategory()
-    if category ~= nil and tostring(category) ~= "" then return tostring(category) end
+    if category ~= nil then
+        category = tostring(category)
+        if category ~= "" then return category end
+    end
     if item.getItemType then return tostring(item:getItemType():toString()) end
     return tostring(item:getCategory())
 end
 
 function Catalog.categoryId(item)
-    return "native:" .. rawCategory(item)
+    local raw = rawCategory(item)
+    return nativeIds[raw] or "native:" .. raw
 end
 
 local function categoryName(raw)
@@ -35,14 +40,14 @@ function Catalog.read()
             if not seen[fullType] then
                 seen[fullType] = true
                 local raw = rawCategory(item)
-                local id = "native:" .. raw
+                local id = categories[raw] or "native:" .. raw
                 result.items[#result.items + 1] = {
                     fullType = fullType,
                     name = tostring(item:getDisplayName() or item:getName()),
                     categoryId = id,
                 }
-                if not categories[id] then
-                    categories[id] = true
+                if not categories[raw] then
+                    categories[raw] = id
                     result.categories[#result.categories + 1] = { id = id, name = categoryName(raw), kind = "native" }
                 end
             end
@@ -50,6 +55,7 @@ function Catalog.read()
     end
     Sort(result.items, ordered)
     Sort(result.categories, ordered)
+    nativeIds = categories
     return result
 end
 

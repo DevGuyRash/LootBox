@@ -142,6 +142,24 @@ case("Empty custom categories select nothing", function()
     equal(graph:matches("custom:empty", item("Base.Apple", "native:Food")), false)
 end)
 
+case("Shared custom memberships follow current item labels and keep definition order", function()
+    local graph = assert(Categories.new({
+        { id = "custom:both", name = "Both", includes = { "custom:left", "custom:right" } },
+        { id = "custom:right", name = "Right", includes = { "custom:base" } },
+        { id = "custom:base", name = "Base", types = { "Mod.Direct" }, includes = { "native:Marked" } },
+        { id = "custom:left", name = "Left", includes = { "custom:base" } },
+    }))
+    local descriptor = item("Mod.Other", "native:Other", { "native:Marked" })
+    local all = { "custom:both", "custom:right", "custom:base", "custom:left" }
+    same(graph:customMatches(descriptor), all)
+    descriptor.labels[1] = "custom:left"
+    same(graph:customMatches(descriptor), { "custom:both", "custom:left" })
+    descriptor.labels[1] = nil
+    same(graph:customMatches(descriptor), {})
+    descriptor.fullType = "Mod.Direct"
+    same(graph:customMatches(descriptor), all)
+end)
+
 case("Category definitions cannot be changed by mutating returned editor data", function()
     local definitions = { { id = "custom:keep", name = "Keep", types = { "Base.Nails" } } }
     local graph = assert(Categories.new(definitions))

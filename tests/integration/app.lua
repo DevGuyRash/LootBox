@@ -721,5 +721,17 @@ test("the game item catalog is read once and custom categories refresh it", func
     assert(second ~= first and reads == 1 and second.categories[#second.categories].name == "Fresh")
     getAllItems = original
 end)
+
+test("an item's current display category may differ from its catalog entry", function()
+    local catalog = require "LootBox/Catalog"
+    local category = "ModdedCategory"
+    local value = { getDisplayCategory = function() return category end, getCategory = function() return "Fallback" end }
+    assert(catalog.read())
+    assert(catalog.categoryId(value) == "native:ModdedCategory")
+    category = "Unlisted"
+    assert(catalog.categoryId(value) == "native:Unlisted")
+    category = ""
+    assert(catalog.categoryId(value) == "native:Fallback")
+end)
 print(passed .. " App integration cases passed (explicit world/action and file doubles)")
 

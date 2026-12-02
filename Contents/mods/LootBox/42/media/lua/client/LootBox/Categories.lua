@@ -4,6 +4,7 @@ local Sort = require "LootBox/Sort"
 local Categories = {}
 local Graph = {}
 Graph.__index = Graph
+local EMPTY = {}
 
 local function nonempty(value)
     return type(value) == "string" and value:find("%S") ~= nil
@@ -97,6 +98,7 @@ function Categories.new(definitions)
             if remaining[definition.id] > 0 then return nil, "Category cycle includes " .. definition.name end
         end
     end
+    graph.childrenFirst = ready
     return graph
 end
 
@@ -175,41 +177,52 @@ function Categories.salvage(definitions)
     return Categories.new(kept), notes
 end
 
+local function direct(id, descriptor, labels)
+    return labels and labels[id] or descriptor.categoryId == id or id == Labels.REST
+        or Labels.typeOf(id) == descriptor.fullType
+end
+
 local function matches(graph, id, descriptor, labels, visited)
-    local stack = { id }
-    while #stack > 0 do
-        local current = table.remove(stack)
-        if not visited[current] then
-            visited[current] = true
-            if labels[current] or descriptor.categoryId == current or current == Labels.REST
-                or Labels.typeOf(current) == descriptor.fullType then return true end
-            local definition = graph.byId[current]
+    local stack
+    while id ~= nil do
+        if not visited or not visited[id] then
+            if direct(id, descriptor, labels) then return true end
+            local definition = graph.byId[id]
             if definition then
                 if definition.typeSet[descriptor.fullType] then return true end
-                for _, child in ipairs(definition.includes) do stack[#stack + 1] = child end
+                if definition.includes[1] then
+                    visited, stack = visited or {}, stack or {}
+                    visited[id] = true
+                    for _, child in ipairs(definition.includes) do stack[#stack + 1] = child end
+                end
             end
         end
+        if not stack or #stack == 0 then break end
+        id = table.remove(stack)
     end
     return false
 end
 
 local function labelSet(descriptor)
+    if not descriptor.labels or not descriptor.labels[1] then return nil end
     local result = {}
-    for _, id in ipairs(descriptor.labels or {}) do result[id] = true end
+    for _, id in ipairs(descriptor.labels) do result[id] = true end
     return result
 end
 
 function Graph:matches(id, descriptor)
-    return matches(self, id, descriptor, labelSet(descriptor), {})
+    return matches(self, id, descriptor, labelSet(descriptor))
 end
 
 function Graph:matchesFilter(filter, descriptor)
     if filter.all == true then return true end
-    for _, fullType in ipairs(filter.types or {}) do
+    for _, fullType in ipairs(filter.types or EMPTY) do
         if descriptor.fullType == fullType then return true end
     end
-    local labels, visited = labelSet(descriptor), {}
-    for _, id in ipairs(filter.ids or {}) do
+    local ids = filter.ids
+    if not ids or not ids[1] then return false end
+    local labels, visited = labelSet(descriptor), ids[2] and {}
+    for _, id in ipairs(ids) do
         if matches(self, id, descriptor, labels, visited) then return true end
     end
     return false
@@ -217,9 +230,21 @@ end
 
 -- IDs of the custom categories this item belongs to.
 function Graph:customMatches(descriptor)
-    local result, labels = {}, labelSet(descriptor)
+    local result = {}
+    if not self.childrenFirst[1] then return result end
+    local included = labelSet(descriptor) or {}
+    if descriptor.categoryId ~= nil then included[descriptor.categoryId] = true end
+    for _, id in ipairs(self.childrenFirst) do
+        local definition = self.byId[id]
+        if direct(id, descriptor, included) or definition.typeSet[descriptor.fullType] then included[id] = true
+        else
+            for _, child in ipairs(definition.includes) do
+                if included[child] then included[id] = true; break end
+            end
+        end
+    end
     for _, definition in ipairs(self.definitions) do
-        if matches(self, definition.id, descriptor, labels, {}) then result[#result + 1] = definition.id end
+        if included[definition.id] then result[#result + 1] = definition.id end
     end
     return result
 end
