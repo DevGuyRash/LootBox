@@ -3,9 +3,13 @@ local Labels = require "LootBox/Labels"
 
 local Describe = {}
 
+local function dispatch(object, method, ...)
+    return object[method](object, ...)
+end
+
 local function call(object, method, ...)
     if not object then return nil end
-    local ok, value = pcall(function(...) return object[method](object, ...) end, ...)
+    local ok, value = pcall(dispatch, object, method, ...)
     if ok then return value end
 end
 
