@@ -548,6 +548,21 @@ test("a closing Escape the window consumed is still seen by the tick and protect
     Keyboard, getCore, App.gameEscape, isKeyDown = nil, nil, nil, nil
 end)
 
+test("a spent Escape stays held until the key comes up, separately from the grace", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    local held = true
+    isKeyDown = function(key) return held and key == 1 end
+    clock = 90000; App.escapeDown = true; App.spendEscape(0)
+    assert(App.escapeHeld(0) and not App.escapeHeld(1), "Held for the player who spent it")
+    clock = 92500; App.tick()
+    assert(App.escapeHeld(0) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
+    held = false; App.tick()
+    assert(not App.escapeHeld(0), "Released")
+    Keyboard, getCore, isKeyDown = nil, nil, nil
+end)
+
 test("a closing Escape is recorded before any LootBox session exists", function()
     App.reset()
     Keyboard = {KEY_ESCAPE = 1}

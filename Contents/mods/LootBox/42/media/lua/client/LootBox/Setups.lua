@@ -9,7 +9,7 @@ Setups.defaults = { pourLootToLoot = false, pourMainOnly = false, pourEquippedFi
     smartTakeAllContainers = true, matchingTransferButtons = true, jobBar = true, rememberLastSetup = true, detailedLog = true,
     condenseButton = true, condenseRebalance = false, condenseUseUnequipped = false, condenseNested = false,
     storageTitles = true, storageTips = true, itemCard = true, putAwayButton = true, autoPutAway = false,
-    escapeLeavesGameWindows = true, rightClickWhileMoving = true }
+    escapeLeavesGameWindows = true, escapeClosesMenus = true, rightClickWhileMoving = true }
 
 local scopes = { inventory = true, container = true, lootPane = true, reach = true, room = true, floor = true,
     building = true, area = true, labeled = true }

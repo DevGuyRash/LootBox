@@ -10,8 +10,9 @@ Keyboard = {KEY_ESCAPE = 1}
 function getTimestampMs() return f.now end
 function isKeyDown(key) return f.down[key] == true end
 function isKeyPressed(key) return f.pressed[key] == true end
-KeybindId = {CANCEL_ACTION = "CANCEL_ACTION"}
-function getCore() return {isKey = function(_, id, key) return id == KeybindId.CANCEL_ACTION and key == f.cancelKey end} end
+KeybindId = {CANCEL_ACTION = "CANCEL_ACTION", MAIN_MENU = "MAIN_MENU"}
+local function bound(id) return id == KeybindId.CANCEL_ACTION and f.cancelKey or id == KeybindId.MAIN_MENU and f.menuKey or 0 end
+function getCore() return {isKey = function(_, id, key) return bound(id) == key end, getKey = function(_, id) return bound(id) end} end
 function getCell() return {getDrag = function(_, index) return f.drag[index] end} end
 function getSpecificPlayer() return {isPlayerMoving = function() return f.moving == true end} end
 UIManager = {getUI = function()
@@ -21,6 +22,7 @@ local App = {preferences = {}}
 function App.preference(key) return App.preferences[key] end
 function App.spendEscape(index) f.spent[#f.spent + 1] = index end
 function App.escapeRecentlySpent(index) return f.recent[index] == true end
+function App.escapeHeld(index) return f.held[index] == true end
 package.loaded["LootBox/App"] = App
 package.loaded["LootBox/Log"] = {guard = function(_, run, ...) return run(...) end}
 local events = {}
@@ -55,7 +57,7 @@ local function box(parent)
 end
 
 local function fixture()
-    f = {now = 100000, down = {}, pressed = {}, cancelKey = Keyboard.KEY_ESCAPE, drag = {}, ui = {}, spent = {}, recent = {}, moving = false}
+    f = {now = 100000, down = {}, pressed = {}, cancelKey = Keyboard.KEY_ESCAPE, menuKey = Keyboard.KEY_ESCAPE, drag = {}, ui = {}, spent = {}, recent = {}, held = {}, moving = false}
     App.preferences = {}
     ISEntityUI = {players = {[0] = {windows = {}}}}
     return f
@@ -135,6 +137,9 @@ test("a walk keeps going while Escape is spent closing something, and stops othe
     assert(GameWindows.holdsCancel(keyboard) == true, "The press that closes a crafting window")
     f.ui = {}; f.recent[0] = true
     assert(GameWindows.holdsCancel(keyboard) == true, "A press right after it")
+    f.recent[0], f.held[0] = false, true
+    assert(GameWindows.holdsCancel(keyboard) == true, "The closing press still held after the grace")
+    f.held[0] = false; f.recent[0] = true
     f.down[Keyboard.KEY_ESCAPE] = false
     assert(GameWindows.holdsCancel(keyboard) == false, "Another Cancel Action key")
     f.down[Keyboard.KEY_ESCAPE], f.cancelKey = true, 45
@@ -238,6 +243,197 @@ test("installed after the game's files: the search box, Cancel Action and right-
     fire("OnGameStart")
     ISTextEntryBox.onOtherKey(box({}), 28)
     assert(#seen == 2, "A second game start does not wrap again")
+end)
+
+-- The game's right-click menus, shaped after ISContextMenu: one menu per player
+-- from get, submenus from getNew, closeAll hiding a menu, its submenus and its
+-- parents, and an empty menu still visible. Keys go the way GameKeyboard.update
+-- sends them, calling only the handlers an element has. A press: unless eaten, to each visible element that wants keys,
+-- topmost first (onKeyPress, then isKeyConsumed); unless consumed or eaten by then,
+-- OnKeyStartPressed, where Cancel Action starts. A release: if eaten, nowhere;
+-- otherwise to those elements (onKeyRelease, then isKeyConsumed), and unless
+-- consumed, OnKeyPressed, where ToggleEscapeMenu opens the pause menu.
+local menus
+local function menuFixture(joypads)
+    menus = {ui = {}, paused = 0, started = {}, released = {}, eaten = {}}
+    JoypadState = {players = joypads or {}}
+    GameKeyboard = {eatKeyPress = function(code) menus.eaten[code] = true end}
+    local Menu = {}
+    Menu.__index = Menu
+    local function new(player)
+        local m = setmetatable({player = player, visible = false, wantKeyEvents = false, rows = 0, children = {}}, Menu)
+        menus.ui[#menus.ui + 1] = m
+        return m
+    end
+    function Menu:isVisible() return self.visible end
+    function Menu:isEmpty() return self.rows == 0 end
+    function Menu:setWantKeyEvents(want) self.wantKeyEvents = want end
+    function Menu:closeAll()
+        local function hide(m) m.visible = false; for _, child in ipairs(m.children) do hide(child) end end
+        hide(self)
+        local parent = self.parent
+        while parent do parent.visible = false; parent = parent.parent end
+    end
+    local roots = {}
+    ISContextMenu = Menu
+    function ISContextMenu.get(player)
+        local root = roots[player] or new(player)
+        roots[player], root.visible, root.children, root.rows = root, true, {}, 0
+        return root
+    end
+    function ISContextMenu:getNew(parent)
+        local sub = new(parent.player)
+        sub.parent, sub.visible, sub.rows = parent, true, 0
+        parent.children[#parent.children + 1] = sub
+        return sub
+    end
+    ToggleEscapeMenu = function(code)
+        if code == f.menuKey or f.menuKey == 0 and code == Keyboard.KEY_ESCAPE then menus.paused = menus.paused + 1 end
+    end
+end
+-- A game window under the menu that closes on the Escape release, as crafting windows do.
+local function windowBelow()
+    local w = {visible = true, wantKeyEvents = true}
+    function w:isVisible() return self.visible end
+    function w:onKeyPress() end
+    function w:isKeyConsumed(code) return code == Keyboard.KEY_ESCAPE end
+    function w:onKeyRelease(code) if code == Keyboard.KEY_ESCAPE then self.visible = false end end
+    table.insert(menus.ui, 1, w)
+    return w
+end
+local function deliver(code, release)
+    local listening = {}
+    for index = #menus.ui, 1, -1 do
+        local element = menus.ui[index]
+        if element:isVisible() and element.wantKeyEvents then listening[#listening + 1] = element end
+    end
+    for _, element in ipairs(listening) do
+        local handler = release and element.onKeyRelease or not release and element.onKeyPress
+        if handler then handler(element, code) end
+        if element.isKeyConsumed and element:isKeyConsumed(code) then return true end
+    end
+    return false
+end
+local function down(code)
+    f.pressed[code] = true
+    if not menus.eaten[code] and not deliver(code, false) and not menus.eaten[code] then
+        menus.started[#menus.started + 1] = code
+    end
+    f.pressed[code] = false
+end
+local function up(code)
+    if menus.eaten[code] then menus.eaten[code] = nil; return end
+    if deliver(code, true) then return end
+    menus.released[#menus.released + 1] = code
+    ToggleEscapeMenu(code)
+end
+local function key(code) down(code); up(code) end
+local function show(player, rows)
+    local menu = ISContextMenu.get(player)
+    menu.rows = rows or 2
+    return menu
+end
+local function installMenus()
+    GameWindows.menusHooked = nil
+    fire("OnGameStart")
+end
+
+test("Escape closes an open right-click menu and its submenus and nothing else", function()
+    menuFixture()
+    installMenus()
+    local below = windowBelow()
+    local root = show(0)
+    local sub = root:getNew(root); sub.rows = 3
+    assert(root.wantKeyEvents and sub.wantKeyEvents, "The player's menu and its submenus ask for keys")
+    key(Keyboard.KEY_ESCAPE)
+    assert(not root.visible and not sub.visible, "Both closed")
+    assert(menus.paused == 0 and #menus.released == 0, "The release reached neither the pause menu nor any key handler")
+    assert(#menus.started == 0, "Nor did the press reach Cancel Action")
+    assert(below.visible, "The window under the menu stays open")
+    assert(#f.spent == 1 and f.spent[1] == 0, "The press counts as spent, so a job keeps going")
+    key(Keyboard.KEY_ESCAPE)
+    assert(not below.visible and menus.paused == 0, "The next Escape closes the window under it, as before")
+    key(Keyboard.KEY_ESCAPE)
+    assert(menus.paused == 1, "With nothing open, Escape opens the pause menu as before")
+    show(0)
+    key(Keyboard.KEY_ESCAPE)
+    assert(menus.paused == 1 and #f.spent == 2, "A menu shown again takes Escape again")
+end)
+
+test("an empty menu the game leaves showing off screen leaves Escape to the game", function()
+    menuFixture()
+    installMenus()
+    local empty = show(0, 0)
+    key(Keyboard.KEY_ESCAPE)
+    assert(empty.visible and menus.paused == 1 and #f.spent == 0, "Right-clicking the Floor button shows nothing, so Escape pauses")
+    assert(GameWindows.takesEscape(0) == false)
+end)
+
+test("the pause menu key as bound closes the menu; Escape counts as spent only when it is Escape", function()
+    menuFixture()
+    installMenus()
+    f.menuKey = 25
+    local root = show(0)
+    key(Keyboard.KEY_ESCAPE)
+    assert(root.visible and menus.paused == 0 and menus.started[1] == Keyboard.KEY_ESCAPE, "Escape is not the pause key here and passes through")
+    key(25)
+    assert(not root.visible and menus.paused == 0 and #f.spent == 0, "The rebound pause key closes the menu")
+    f.menuKey = 0
+    show(0)
+    key(Keyboard.KEY_ESCAPE)
+    assert(menus.paused == 0 and #f.spent == 1, "With the pause key unbound the game uses Escape, and so does the menu")
+end)
+
+test("an Escape held before the menu opened is released to the game", function()
+    menuFixture()
+    installMenus()
+    down(Keyboard.KEY_ESCAPE)
+    local root = show(0)
+    up(Keyboard.KEY_ESCAPE)
+    assert(root.visible and menus.paused == 1 and #f.spent == 0, "The menu never saw the press, so the release opens the pause menu as before")
+end)
+
+test("with the option off menus are left as the game made them", function()
+    menuFixture()
+    installMenus()
+    App.preferences.escapeClosesMenus = false
+    local root = show(0)
+    assert(root.wantKeyEvents == false, "A menu shown with the option off does not ask for keys")
+    key(Keyboard.KEY_ESCAPE)
+    assert(root.visible and menus.paused == 1 and #f.spent == 0)
+end)
+
+test("other keys, the option off and a controller player's menu leave keys to the game", function()
+    menuFixture({[2] = {}})
+    installMenus()
+    local root = show(0)
+    key(17)
+    assert(root.visible and menus.started[1] == 17 and menus.released[1] == 17, "Another key reaches the game and the menu stays")
+    App.preferences.escapeClosesMenus = false
+    key(Keyboard.KEY_ESCAPE)
+    assert(root.visible and menus.paused == 1, "Option off: the pause menu opens over the menu, as in the base game")
+    App.preferences.escapeClosesMenus = nil
+    root.visible = false
+    local pad = show(1)
+    key(Keyboard.KEY_ESCAPE)
+    assert(pad.visible and menus.paused == 2, "A controller player's menu is closed with B, not the keyboard's Escape")
+    assert(#f.spent == 0)
+end)
+
+test("menu handlers that were there before still get what LootBox does not take", function()
+    menuFixture()
+    local seen = {}
+    function ISContextMenu:onKeyPress(code) seen[#seen + 1] = code end
+    function ISContextMenu:isKeyConsumed(code) return code == 30 end
+    installMenus()
+    local root = show(0)
+    key(30)
+    assert(seen[1] == 30 and #menus.started == 0, "A key another mod's handler consumes stays with it")
+    key(Keyboard.KEY_ESCAPE)
+    assert(not root.visible and menus.paused == 0 and #seen == 1, "Escape is LootBox's and goes no further")
+    local wrapped = ISContextMenu.get
+    fire("OnGameStart")
+    assert(ISContextMenu.get == wrapped, "A second game start does not wrap the menu again")
 end)
 
 print(passed .. " GameWindows integration cases passed (game UI, cursor and click doubles)")

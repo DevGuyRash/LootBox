@@ -49,6 +49,7 @@ local groups = {
         { "pourMainOnly", "Pour into all: main inventory only" } } },
     { "Game controls", {
         { "escapeLeavesGameWindows", "Escape leaves crafting, building and station windows from their search box", "Escape outside the box closes them either way." },
+        { "escapeClosesMenus", "Escape closes a right-click menu", "Off, Escape opens the pause menu over it, as in the base game." },
         { "rightClickWhileMoving", "Right-click while walking, running or sprinting", "Opens the menu even when the view moves under the cursor." } } },
     { "Troubleshooting", {
         { "detailedLog", "Keep a detailed log", "Records what you asked for, your state, the containers involved and every step, in Zomboid/Lua/LootBox/log." } } },

@@ -1012,7 +1012,15 @@ local function closing(playerIndex)
     if App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true then return true end
     return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
 end
-function App.spendEscape(playerIndex, now) escapeSpentAt[playerIndex] = now or getTimestampMs() end
+-- A spent Escape also stays spent while the key is held, however long, so holding
+-- it after it closed something never reaches Cancel Action. The tick clears this
+-- on release.
+local escapeHeld, anyHeld = {}, false
+function App.spendEscape(playerIndex, now)
+    escapeSpentAt[playerIndex] = now or getTimestampMs()
+    escapeHeld[playerIndex], anyHeld = true, true
+end
+function App.escapeHeld(playerIndex) return escapeHeld[playerIndex] == true end
 function App.escapeRecentlySpent(playerIndex, now)
     now = now or getTimestampMs()
     local last = escapeSpentAt[playerIndex]
@@ -1081,6 +1089,7 @@ function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
     local escapeDown = Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE) or false
     if escapeDown and not App.escapeDown then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
+    if not escapeDown and anyHeld then escapeHeld, anyHeld = {}, false end
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()
     Act = Act or require("LootBox/Act")
@@ -1117,7 +1126,7 @@ function App.reset()
     end
     sessions, definitions, graph, loadError, merged, nativeCatalog = {}, nil, nil, nil, nil, nil
     preferences, preferencesError = nil, nil
-    App.escapeDown, lastNeedsUpdate = false, {}
+    App.escapeDown, lastNeedsUpdate, escapeHeld, anyHeld = false, {}, {}, false
 end
 
 if Events then

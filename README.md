@@ -137,9 +137,11 @@ Escape that closes a crafting, building or station window (a forge, furnace, kil
 
 **Escape leaves crafting, building and station windows from their search box** (on by default) closes the window even while you type in its recipe search box. Without it, the game sends every key to the box and Escape does nothing until you click elsewhere. Escape outside the box closes these windows either way.
 
+**Escape closes a right-click menu** (on by default) closes any open right-click menu and its submenus, as a controller's B button does, with Escape or whichever key you bound to the pause menu. Without it, that key opens the pause menu over the menu, as in the base game. A job keeps running either way.
+
 **Right-click while walking, running or sprinting** (on by default) opens the world menu even when the view scrolls under the cursor between press and release. The game drops such a click because the release lands on a different tile; LootBox opens the menu for what was under the cursor when you pressed the button. A click held half a second or longer, a double click, and dragging off while standing still behave as before.
 
-Both are under **Settings > Game controls**.
+All three are under **Settings > Game controls**.
 
 ## Details
 
