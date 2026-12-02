@@ -122,8 +122,9 @@ function Vessels.giveBack(flow, loan, done, failed)
             ISTimedActionQueue.add(ISInventoryTransferUtil.newInventoryTransferAction(player, item, player:getInventory(), loan.from))
         end
     end }, function()
+        local function sameVessel(candidate) return candidate:getID() == loan.id end
         flow:await(function()
-            if loan.spot then return (Items.eachNearby(player, function(candidate) return candidate:getID() == loan.id end)) end
+            if loan.spot then return (Items.eachNearby(player, sameVessel)) end
             return loan.from:getItemWithID(loan.id)
         end, function(back)
             loan.item = back
@@ -139,8 +140,7 @@ end
 -- A vessel that was fetched and is still with the player.
 function Vessels.held(flow, loan)
     if not loan or not loan.item then return false end
-    local _, _, place = Items.find(flow.player, loan.id)
-    return place == "carried"
+    return Items.eachCarried(flow.player, function(item) return item:getID() == loan.id end) ~= nil
 end
 
 return Vessels

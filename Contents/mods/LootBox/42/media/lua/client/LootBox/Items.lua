@@ -9,10 +9,7 @@ local Log = require "LootBox/Log"
 local Items = {}
 local MAX_CONTAINERS, MAX_ITEMS = 128, 8192
 
--- Calls visit(item, holder) for everything carried, outermost first, until it
--- returns something true. Returns that item and its holder.
-function Items.eachCarried(player, visit)
-    local main = player:getInventory()
+local function eachCarried(main, visit)
     local queue, seen, count = { main }, { [main] = true }, 0
     for _, holder in ipairs(queue) do
         local list = holder:getItems()
@@ -32,6 +29,21 @@ function Items.eachCarried(player, visit)
     end
 end
 
+-- Calls visit(item, holder) for everything carried, outermost first, until it
+-- returns something true. Returns that item and its holder.
+function Items.eachCarried(player, visit)
+    return eachCarried(player:getInventory(), visit)
+end
+
+local function eachOnSquare(square, visit)
+    local list = square and square:getWorldObjects()
+    for index = 0, (list and list:size() or 0) - 1 do
+        local object = list:get(index)
+        local item = object and object:getItem()
+        if item and visit(item, square) then return item, square end
+    end
+end
+
 -- Calls visit(item, square) for the items lying on and around the player's tile.
 function Items.eachNearby(player, visit)
     local here, cell = player:getCurrentSquare(), getCell and getCell()
@@ -40,12 +52,8 @@ function Items.eachNearby(player, visit)
     for dx = -1, 1 do
         for dy = -1, 1 do
             local square = cell:getGridSquare(x + dx, y + dy, z)
-            local list = square and square:getWorldObjects()
-            for index = 0, (list and list:size() or 0) - 1 do
-                local object = list:get(index)
-                local item = object and object:getItem()
-                if item and visit(item, square) then return item, square end
-            end
+            local item = eachOnSquare(square, visit)
+            if item then return item, square end
         end
     end
 end
@@ -96,13 +104,6 @@ function Items.watch(player, opts)
     return watch
 end
 
--- A carried answer before one on the ground. The game drops a result on the
--- player's own tile when they are overloaded.
-local function rank(player, place)
-    if not place.getItems then return place == player:getCurrentSquare() and 0 or nil end
-    return place == player:getInventory() and 2 or 1
-end
-
 -- The result: an item, its holder (nil on the ground), and whether it is the
 -- original. Two equally good new items are equally good answers: both are the
 -- player's, and neither existed when the action started.
@@ -113,23 +114,27 @@ function Watch:find()
     end
     if not self.makes then return nil end
     local best, bestHolder, bestScore, bestRank, matches = nil, nil, nil, nil, 0
+    local main = self.player:getInventory()
+    local bestId, here
     local function consider(item, place)
         local id = item:getID()
         if self.known[id] then return end
         local score = self.makes(item)
         if not score then return end
         score = type(score) == "number" and score or 0
-        local placed = rank(self.player, place)
-        if not placed then return end
+        local placed = place == here and 0 or place == main and 2 or 1
         matches = matches + 1
         local carried, bestCarried = placed > 0, bestRank ~= nil and bestRank > 0
         if not best or carried and not bestCarried or carried == bestCarried and (score > bestScore
-            or score == bestScore and (placed > bestRank or placed == bestRank and id < best:getID())) then
-            best, bestHolder, bestScore, bestRank = item, place.getItems and place or nil, score, placed
+            or score == bestScore and (placed > bestRank or placed == bestRank and id < bestId)) then
+            best, bestHolder, bestScore, bestRank, bestId = item, placed > 0 and place or nil, score, placed, id
         end
     end
-    Items.eachCarried(self.player, consider)
-    Items.eachNearby(self.player, consider)
+    eachCarried(main, consider)
+    -- The game drops a new result on the player's own tile when they are overloaded.
+    here = self.player:getCurrentSquare()
+    local cell = here and getCell and getCell()
+    if cell and cell:getGridSquare(here:getX(), here:getY(), here:getZ()) == here then eachOnSquare(here, consider) end
     if best and not self.logged then
         self.logged = true
         Log.trace(self.interaction, "RESULT", "item", Log.item(best, self.player), "matches", matches, "score", bestScore, "place", bestRank)
