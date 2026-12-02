@@ -14,8 +14,8 @@ local function eachCarried(main, visit, id)
     for _, holder in ipairs(queue) do
         local list = holder:getItems()
         local size, check = list:size(), visit
-        -- Let the container search only when its entire contents fit in the traversal budget.
-        if id and count + size <= MAX_ITEMS then
+        -- Let a container search itself only when it holds something and all of it fits in the traversal budget.
+        if id and size > 0 and count + size <= MAX_ITEMS then
             local ok, item = pcall(holder.getItemWithID, holder, id)
             if ok then
                 if item and item:getID() == id then return item, holder end

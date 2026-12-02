@@ -379,6 +379,14 @@ local beyond = packed.inside:put(Game.item('Base.Z'))
 assert(Items.find(player, last.id) == last, 'the last item within the budget is visible')
 assert(Items.find(player, beyond.id) == nil, 'a matching ID beyond the budget is still out of reach')
 
+-- An empty bag has nothing to search, so the game is not asked to search it.
+player = Game.reset(false)
+local empty = player.main:put(Game.item('Base.Bag'))
+empty.inside = Game.container('bag', { bag = empty })
+local asked = 0
+function empty.inside:getItemWithID(id) asked = asked + 1 end
+assert(Items.find(player, 999999) == nil and asked == 0, 'an empty bag is not searched')
+
 -- Of several new matches: the best fit, then the main inventory, then the floor.
 player = Game.reset(false)
 local old = player.main:put(Game.item('Base.Jug', { litres = 5, capacity = 20 }))
