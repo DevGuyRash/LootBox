@@ -1719,6 +1719,8 @@ case("menu questions describe containers, the place and what is carried without 
     local bag = f.item(f.inventory, "Base.Bag", {bag = true})
     f.item(bag.inside, "Base.Rope"); f.item(f.inventory, "Base.Rope"); f.item(f.inventory, "Base.Rope", {favorite = true})
     assert(f.world:countCarried("Base.Rope") == 2 and f.world:countCarried("Base.Rope", bag.inside) == 1)
+    assert(f.world:countCarried(nil, bag.inside) == 1 and f.world:countCarried("Base.Rope", f.inventory) == 0)
+    assert(f.world:countCarried(nil, crate) == 2 and f.world:countCarried("Base.Soup", crate) == 0)
     assert(f.world:countCarried(nil) == 2, "The filled carried bag and the favorite are protected")
     assert(f.world:countCarriedCategory("custom:camp") == 2 and f.world:countCarriedCategory("native:Material", f.inventory) == 0)
     assert(f.world:countCarriedFilter({ids = {}, types = {"Base.Rope"}}) == 2 and f.world:countCarriedFilter({all = true}) == 2)
