@@ -385,6 +385,21 @@ test("a coat compares its insulation and vision with both layers it displaces", 
     assert(row(model, "Vision impairment").delta == "+0.5")
 end)
 
+test("a hovering clothing card picks up changes in coverage and worn layers on its next refresh", function()
+    local coat = clothing("Coat", "Jacket", { Neck = { 5, 10 }, Torso_Upper = { 20, 30 } })
+    local covered = { "Torso_Upper", "Torso_Upper" }
+    coat.getCoveredParts = function() return list(covered) end
+    local vest = clothing("Vest", "Vest", { Torso_Upper = { 10, 20 } })
+    f.worn = { { item = vest, location = "Vest" } }
+    local first = Card.model(coat, 0)
+    assert(row(first, "Upper torso").text == "30 / 50" and not row(first, "Neck"))
+    covered = { "Neck" }
+    f.worn = { { item = clothing("Scarf", "Scarf", { Neck = { 15, 25 } }), location = "Scarf" } }
+    f.now = f.now + Card.CACHE_MS
+    local refreshed = Card.model(coat, 0)
+    assert(row(refreshed, "Neck").text == "20 / 35" and not row(refreshed, "Upper torso"))
+end)
+
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
     f.secondary = bat()
     assert(Stats.card(axe(), f.chr, {}).vs == "vs Baseball Bat")
