@@ -365,8 +365,12 @@ local laid = Game.lay(Game.item('Base.Y'), Game.square(11, 10))
 found, holder, place = Items.find(player, laid.id)
 assert(found == laid and holder == nil and place == 'ground')
 assert(Items.find(player, 999999) == nil)
-bag.inside:put(bag) -- a bag inside itself must not hang the search
-assert(Items.find(player, 999999) == nil)
+-- A bag inside itself, still carried, must not hang the search or be read twice.
+bag.inside.items:add(bag)
+local reads, getItems = 0, bag.inside.getItems
+function bag.inside:getItems() reads = reads + 1; return getItems(self) end
+assert(Items.find(player, 999999) == nil and reads == 1, 'a bag inside itself is searched once')
+bag.inside.getItems = nil
 
 -- The lookup budget is shared by the main inventory and all its bags.
 player = Game.reset(false)
@@ -378,6 +382,14 @@ local last = packed.inside:put(Game.item('Base.Y'))
 local beyond = packed.inside:put(Game.item('Base.Z'))
 assert(Items.find(player, last.id) == last, 'the last item within the budget is visible')
 assert(Items.find(player, beyond.id) == nil, 'a matching ID beyond the budget is still out of reach')
+
+-- An empty bag has nothing to search, so the game is not asked to search it.
+player = Game.reset(false)
+local empty = player.main:put(Game.item('Base.Bag'))
+empty.inside = Game.container('bag', { bag = empty })
+local asked = 0
+function empty.inside:getItemWithID(id) asked = asked + 1 end
+assert(Items.find(player, 999999) == nil and asked == 0, 'an empty bag is not searched')
 
 -- Of several new matches: the best fit, then the main inventory, then the floor.
 player = Game.reset(false)
