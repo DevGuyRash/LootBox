@@ -349,7 +349,7 @@ local function current(player, world, entry, amountOnly)
         local ok,why=world:consumptionSource(item,holder)
         if ok~=true then return nil,why or "The vessel is out of reach" end
     end
-    local live=entryFor(player,item,holder,call(item,"getID"),call(holder,"getType")=="floor",amountOnly)
+    local live=entryFor(player,item,holder,entry.id,call(holder,"getType")=="floor",amountOnly)
     if not live then return nil,"The vessel cannot be used now" end
     if amountOnly then return live end
     local scope="loot"

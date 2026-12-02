@@ -70,8 +70,11 @@ function Pour:fetch(vessel, live)
     Vessels.fetch(self, loan, function() end, function(why) self:unwind(why) end)
 end
 
-local function out(self, vessel)
-    return vessel.loan and not vessel.loan.lost and Vessels.held(self, vessel.loan)
+local function out(self, vessel, live)
+    local loan = vessel.loan
+    if not loan or loan.lost or not loan.item then return false end
+    if live then return live.scope ~= "loot" end
+    return Vessels.held(self, loan)
 end
 
 function Pour:next()
@@ -87,8 +90,8 @@ function Pour:next()
     if not self.ending then
         local live, why = self:live(target)
         if not live then self:unwind(why)
-        elseif self.source.loan and not out(self, self.source) then return self:fetch(self.source, source)
-        elseif target.loan and not out(self, target) then return self:fetch(target, live)
+        elseif self.source.loan and not out(self, self.source, source) then return self:fetch(self.source, source)
+        elseif target.loan and not out(self, target, live) then return self:fetch(target, live)
         else
             return Vessels.pour(self, source.item, live.item, {
                 done = function() self.count, target.done = self.count + 1, true end,
