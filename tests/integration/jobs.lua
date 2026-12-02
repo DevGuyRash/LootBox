@@ -2643,6 +2643,18 @@ test("Condense packs heavy loose items into the strongest useful bags first", fu
     assert(finish(f).state == "finished" and #f.transfers == 3)
 end)
 
+test("Condense picks interchangeable copies in their original container order", function()
+    local f = condenseFixture()
+    local bag = f:addBag("Pack", 2, 0.2)
+    local first = item(f.inventory, "Test.Copy", 1)
+    local second = item(f.inventory, "Test.Copy", 1)
+    local third = item(f.inventory, "Test.Copy", 1)
+    f:startCondense()
+    assert(finish(f).state == "finished" and #f.transfers == 2)
+    assert(f.transfers[1].item == first and f.transfers[2].item == second)
+    assert(bag:contains(first) and bag:contains(second) and f.inventory:contains(third))
+end)
+
 test("Condense default leaves bag contents and protected loose items in place", function()
     local f = condenseFixture()
     local strong = f:addBag("Strong", 8, 0.1)

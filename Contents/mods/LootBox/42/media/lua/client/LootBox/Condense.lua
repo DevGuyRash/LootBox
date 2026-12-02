@@ -1,5 +1,6 @@
 local Log = require "LootBox/Log"
 local call = require "LootBox/Safe"
+local Labels = require "LootBox/Labels"
 local Pack = require "LootBox/Pack"
 
 local Condense = {}
@@ -9,9 +10,16 @@ local EPS = 0.0001
 local MAX_ROUNDS, MAX_REFUSALS = 128, 64
 
 local function isBag(item) return call(item, "IsInventoryContainer") == true or call(item, "getCategory") == "Container" end
-local function itemKey(item) return tostring(item:getID()) .. ":" .. tostring(item:getFullType()) end
+local function itemKey(id, fullType) return tostring(id) .. ":" .. tostring(fullType) end
 local function units(weight) return math.floor(weight / EPS + 0.5) end
 local function pairKey(item, node) return item.key .. ">" .. node.key end
+
+local function enqueue(items, node, entry)
+    local queue = items[node]
+    if not queue then queue = {first = 1, last = 0}; items[node] = queue end
+    queue.last = queue.last + 1
+    queue[queue.last] = entry
+end
 
 -- Reads what is carried now. Returns nil and why when it cannot be read.
 local function capture(self)
@@ -20,29 +28,34 @@ local function capture(self)
     if not main or not world:owns(main) then return nil, "Your inventory cannot be read right now" end
     local carried, limit = world:carrying()
     local nodes, byContainer = {{key = "main", ref = main, factor = 1, room = math.huge}}, {[main] = 1}
+    local byKey = {main = 1}
     for _, bag in ipairs(world:bags(self.options)) do
-        nodes[#nodes + 1] = {key = itemKey(bag.item), ref = bag.container, bag = bag.item, rules = bag, parent = byContainer[bag.source],
+        local key = itemKey(bag.item:getID(), bag.item:getFullType())
+        nodes[#nodes + 1] = {key = key, ref = bag.container, bag = bag.item, rules = bag, parent = byContainer[bag.source],
             factor = bag.factor, worn = bag.worn, held = call(bag.item, "getEquipParent") ~= nil,
             maxItem = call(bag.item, "getMaxItemSize") or 0,
             -- Rounded as the game rounds it when it checks for room.
             room = units(bag.container:getEffectiveCapacity(player) - math.floor(bag.container:getCapacityWeight() * 100 + 0.5) / 100)}
-        byContainer[bag.container] = #nodes
+        byContainer[bag.container], byKey[key] = #nodes, #nodes
     end
+    local blocked = not Labels.none(self.blocked) and self.blocked
     local kinds, lots, byLot, eligible = {}, {}, {}, 0
     for node, place in ipairs(nodes) do
         local values, names = place.ref:getItems(), world:kinds(place.ref)
         for index = 0, values:size() - 1 do
             local item = values:get(index)
             local types = names(item)
-            local movable = not isBag(item) and (self.options.rebalance or node == 1) and not world:protected(item)
+            local movable = (self.options.rebalance or node == 1) and not isBag(item) and not world:protected(item)
                 and call(item, "isHumanCorpse") ~= true and call(place.ref, "isRemoveItemAllowed", item) == true
             if movable then
                 local weight = math.max(0, item:getUnequippedWeight())
-                local entry = {key = itemKey(item), id = item:getID(), fullType = tostring(item:getFullType()), ref = item,
+                local itemId, fullType = item:getID(), tostring(item:getFullType())
+                local entry = {key = itemKey(itemId, fullType), id = itemId, fullType = fullType, ref = item,
                     weight = weight, name = tostring(item:getName())}
-                local fits, parts = {}, {units(weight), table.concat(types, ",")}
+                local rounded = units(weight)
+                local fits, parts = {}, {rounded, table.concat(types, ",")}
                 for at, target in ipairs(nodes) do
-                    if not self.blocked[pairKey(entry, target)] and call(target.ref, "isItemAllowed", item) == true
+                    if (not blocked or not blocked[pairKey(entry, target)]) and call(target.ref, "isItemAllowed", item) == true
                         and (at == 1 or (target.maxItem <= 0 or weight <= target.maxItem) and world:meantFor(target.rules, item)) then
                         fits[at] = true
                         parts[#parts + 1] = at
@@ -51,7 +64,7 @@ local function capture(self)
                 local id = table.concat(parts, "|")
                 local lot = byLot[id]
                 if not lot then
-                    lot = {weight = units(weight), kinds = types, fits = fits, cost = {}, start = {}, home = {}, items = {}}
+                    lot = {weight = rounded, kinds = types, fits = fits, cost = {}, start = {}, home = {}, items = {}}
                     for at, target in ipairs(nodes) do
                         -- Main inventory is the last choice among places that weigh the same.
                         lot.cost[at] = lot.weight * math.floor(target.factor * 10000 + 0.5) + (at == 1 and math.max(1, lot.weight) or 0)
@@ -59,25 +72,16 @@ local function capture(self)
                     byLot[id], lots[#lots + 1] = lot, lot
                 end
                 self.home[entry.key] = self.home[entry.key] or place.key
+                local home = byKey[self.home[entry.key]] or node
+                lot.home[home] = (lot.home[home] or 0) + 1
                 lot.start[node] = (lot.start[node] or 0) + 1
-                lot.items[node] = lot.items[node] or {}
-                table.insert(lot.items[node], entry)
+                enqueue(lot.items, node, entry)
                 eligible = eligible + 1
             else
                 for _, kind in ipairs(types) do
                     kinds[kind] = kinds[kind] or {}
                     kinds[kind][node] = (kinds[kind][node] or 0) + 1
                 end
-            end
-        end
-    end
-    local byKey = {}
-    for node, place in ipairs(nodes) do byKey[place.key] = node end
-    for _, lot in ipairs(lots) do
-        for node, list in pairs(lot.items) do
-            for _, entry in ipairs(list) do
-                local at = byKey[self.home[entry.key]] or node
-                lot.home[at] = (lot.home[at] or 0) + 1
             end
         end
     end
@@ -99,9 +103,10 @@ local function arrange(self)
     local steps = {}
     for _, step in ipairs(plan and plan.steps or {}) do
         local items = self.lots[step.index].items
-        local entry = table.remove(items[step.from], 1)
-        items[step.to] = items[step.to] or {}
-        table.insert(items[step.to], entry)
+        local source = items[step.from]
+        local entry = source[source.first]
+        source[source.first], source.first = nil, source.first + 1
+        enqueue(items, step.to, entry)
         steps[#steps + 1] = {item = entry, source = step.from, destination = step.to, parked = step.parked}
     end
     self.steps, self.index, self.parked, self.saving = steps, 1, {}, plan and plan.saving / 10000 * EPS or 0
