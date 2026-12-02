@@ -365,8 +365,12 @@ local laid = Game.lay(Game.item('Base.Y'), Game.square(11, 10))
 found, holder, place = Items.find(player, laid.id)
 assert(found == laid and holder == nil and place == 'ground')
 assert(Items.find(player, 999999) == nil)
-bag.inside:put(bag) -- a bag inside itself must not hang the search
-assert(Items.find(player, 999999) == nil)
+-- A bag inside itself, still carried, must not hang the search or be read twice.
+bag.inside.items:add(bag)
+local reads, getItems = 0, bag.inside.getItems
+function bag.inside:getItems() reads = reads + 1; return getItems(self) end
+assert(Items.find(player, 999999) == nil and reads == 1, 'a bag inside itself is searched once')
+bag.inside.getItems = nil
 
 -- The lookup budget is shared by the main inventory and all its bags.
 player = Game.reset(false)
