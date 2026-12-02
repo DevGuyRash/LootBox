@@ -130,13 +130,17 @@ function App.customCategories()
     return graph:list()
 end
 
-function App.categoryName(id) return Describe.category(id, App.category(id)) end
+local function category(id)
+    initialize()
+    return graph.byId[id]
+end
+
+function App.categoryName(id) return Describe.category(id, category(id)) end
 
 function App.category(id)
-    initialize()
-    for _, definition in ipairs(graph:list()) do
-        if definition.id == id then return definition end
-    end
+    local definition = category(id)
+    if definition then return { id = definition.id, name = definition.name,
+        types = copy(definition.types), includes = copy(definition.includes) } end
 end
 
 local function saveDefinitions(nextDefinitions)
@@ -200,10 +204,6 @@ local function escaped(text)
     return hex:gsub(string.rep(".", 96), "%0/"):gsub("/$", "")
 end
 
-local function identityOf(player)
-    return tostring(getWorld():getWorld()) .. ":" .. tostring(player:getUsername()) .. ":" .. player:getPlayerNum()
-end
-
 -- While the categories cannot be read nothing says which custom ones exist, so all of them are kept,
 -- and their numbers are not given out again.
 local function knownCategory(id)
@@ -211,7 +211,7 @@ local function knownCategory(id)
     if Labels.direct(id) then return true end
     local number = loadError and tonumber(id:match("^custom:(%d+)$"))
     if number then nextCategoryId = math.max(nextCategoryId, number + 1); return true end
-    return id:match("^native:.+") ~= nil or App.category(id) ~= nil
+    return id:match("^native:.+") ~= nil or category(id) ~= nil
 end
 
 -- Keep every readable entry. One damaged value must not cost the player the rest.
@@ -273,9 +273,12 @@ end
 -- checked each time and only its encoding is remembered.
 local paths = {}
 local function pathOf(player)
-    local identity = identityOf(player)
-    if not paths[identity] then paths[identity] = "LootBox/world/" .. escaped(identity) end
-    return paths[identity]
+    local world, username, index = getWorld():getWorld(), player:getUsername(), player:getPlayerNum()
+    local cached = paths[index]
+    if cached and cached.world == world and cached.username == username then return cached.path end
+    local path = "LootBox/world/" .. escaped(tostring(world) .. ":" .. tostring(username) .. ":" .. index)
+    paths[index] = {world = world, username = username, path = path}
+    return path
 end
 
 function App.get(playerIndex, passiveNeeds)
@@ -357,7 +360,7 @@ end
 
 function Instance:labels(target)
     local key = keyOf(self, target)
-    return key and copy(self.state.containerLabels[key] or {}) or {}
+    return copy(self.state.containerLabels[key]) or {}
 end
 
 local function validLabels(ids)
@@ -371,14 +374,22 @@ end
 
 -- A mark on one item means nothing once no container and no list names it.
 local function dropMarks(self, gone)
-    local used = {}
-    for _, labels in pairs(self.state.containerLabels) do for _, id in ipairs(labels) do used[id] = true end end
-    for _, id in ipairs((self.state.checklist or {}).ids or {}) do used[id] = true end
-    for _, id in ipairs(gone) do
-        if Labels.itemOf(id) and not used[id] then
-            for item, labels in pairs(self.state.itemLabels) do
-                local kept = without(labels, id)
-                if #kept ~= #labels then self.state.itemLabels[item] = #kept > 0 and kept or nil end
+    local unused = {}
+    for _, id in ipairs(gone) do if Labels.itemOf(id) then unused[id] = true end end
+    if Labels.none(unused) then return end
+    for _, labels in pairs(self.state.containerLabels) do for _, id in ipairs(labels) do unused[id] = nil end end
+    local listed = self.state.checklist and self.state.checklist.ids
+    if listed then
+        for _, id in ipairs(listed) do unused[id] = nil end
+    end
+    if Labels.none(unused) then return end
+    for item, labels in pairs(self.state.itemLabels) do
+        for _, id in ipairs(labels) do
+            if unused[id] then
+                local kept = {}
+                for _, label in ipairs(labels) do if not unused[label] then kept[#kept + 1] = label end end
+                self.state.itemLabels[item] = #kept > 0 and kept or nil
+                break
             end
         end
     end
@@ -414,7 +425,7 @@ end
 
 function Instance:storageDetails(target)
     local key = keyOf(self, target)
-    return key and copy(self.state.storage[key] or {}) or {}
+    return copy(self.state.storage[key]) or {}
 end
 
 -- details: {name, order}; only the fields given change. An empty name takes the name off.
@@ -466,7 +477,7 @@ function Instance:setItemPlace(item, target, on)
 end
 
 function Instance:itemLabels(item)
-    return copy(self.state.itemLabels[self.world:itemId(item)] or {})
+    return copy(self.state.itemLabels[self.world:itemId(item)]) or {}
 end
 
 function Instance:setItemLabels(item, ids)
@@ -503,7 +514,7 @@ function Instance:rememberVehicle(vehicle)
     return self:persist()
 end
 function Instance:getChecklist()
-    return copy(self.state.checklist or { ids = {}, types = {}, all = false })
+    return copy(self.state.checklist) or { ids = {}, types = {}, all = false }
 end
 function Instance:setChecklist(filter)
     if type(filter) ~= "table" or type(filter.ids) ~= "table" or type(filter.types) ~= "table" then
@@ -541,10 +552,30 @@ function Instance:setItemWanted(item, on)
 end
 
 local function unmarkCarried(self)
-    for _, mark in ipairs(copy((self.state.checklist or {}).ids or {})) do
-        local id, fullType = Labels.itemOf(mark)
-        if id and Items.eachCarried(self.player, function(item)
-            return tostring(item:getID()) == id and tostring(item:getFullType()) == fullType end) then
+    local marks = self.state.checklist and self.state.checklist.ids
+    if not marks or #marks == 0 then return end
+    local wantedIds, carried, remaining = {}, {}, 0
+    for _, mark in ipairs(marks) do
+        local id = Labels.itemOf(mark)
+        if id and carried[mark] == nil then
+            wantedIds[id], carried[mark] = true, false
+            remaining = remaining + 1
+        end
+    end
+    if remaining == 0 then return end
+    Items.eachCarried(self.player, function(item)
+        local id = tostring(item:getID())
+        if wantedIds[id] then
+            local mark = Labels.ofItem(id, tostring(item:getFullType()))
+            if carried[mark] == false then
+                carried[mark] = true
+                remaining = remaining - 1
+                return remaining == 0
+            end
+        end
+    end)
+    for _, mark in ipairs(marks) do
+        if carried[mark] then
             Log.info(nil, "picked-up", "mark", mark)
             self:toggleChecklist("ids", mark)
         end
@@ -635,7 +666,7 @@ function Instance:resolveSetup(setup, context)
     if not request then return nil, err end
     for _, ids in ipairs({ request.filter.ids, request.sourceLabels, request.destination.labels }) do
         for _, id in ipairs(ids) do
-            if id:match("^custom:") and not App.category(id) then return nil, "This preset uses a category that no longer exists" end
+            if id:match("^custom:") and not category(id) then return nil, "This preset uses a category that no longer exists" end
         end
     end
     context = context or {}
@@ -693,7 +724,7 @@ function Instance:preview(request)
     local runner = self:planner()
     runner.graph = graph
     local plan, err = runner:preview(request)
-    if plan then plan.owner, plan.label = runner, Describe.title(request, App.category)
+    if plan then plan.owner, plan.label = runner, Describe.title(request, category)
     else Log.info(request.interaction, "PLAN-REFUSED", "reason", err, "request", Log.request(request)) end
     return plan, err
 end
@@ -940,7 +971,10 @@ function Instance:status()
         self.problemState = self.problem and job.state or nil
     end
     if self.problem then status.reason = self.problem end
-    if self.parked then status.previous = { label = self.parked.label, done = self.parked:status().done, total = self.parked:status().total } end
+    if self.parked then
+        local previous = self.parked:status()
+        status.previous = { label = self.parked.label, done = previous.done, total = previous.total }
+    end
     status.warning = self.warning
     status.recovery = self:recoveryStatus()
     return status
@@ -1005,6 +1039,7 @@ end
 
 -- OnPlayerUpdate also fires when the manager has never been opened. Defaults
 -- cost no inventory reads or session creation; each local player has its own clock.
+local NEEDS_QUIET_MS, NEEDS_INTERVAL_MS = 1000, 4000
 function App.onNeedsUpdate(player)
     local options = currentPreferences()
     if not (options.autoDrinkEquipped or options.autoConsumeCarried) or not player or not player:isLocalPlayer() then return end
@@ -1012,16 +1047,18 @@ function App.onNeedsUpdate(player)
     AutoNeeds.interruptObservation(sessions[index])
     local activity = lastNeedsUpdate[index]
     if not activity or activity.player ~= player then
-        activity = {player=player, quietAt=now + 1000}
+        activity = {player=player, quietAt=now + NEEDS_QUIET_MS}
         lastNeedsUpdate[index] = activity
     end
+    -- Once quiet, activity that would settle by the next check cannot delay it.
+    if activity.nextCheck and now >= activity.quietAt and now + NEEDS_QUIET_MS <= activity.nextCheck then return end
     if player:isMoving() or player:isRunning() or player:isSprinting() or player:isAttacking()
         or player:isAiming() or player:hasTimedActions() then
-        activity.quietAt = now + 1000
+        activity.quietAt = now + NEEDS_QUIET_MS
         return
     end
-    if now < activity.quietAt or (activity.checked and now - activity.checked < 4000) then return end
-    activity.checked = now
+    if now < activity.quietAt or (activity.nextCheck and now < activity.nextCheck) then return end
+    activity.nextCheck = now + NEEDS_INTERVAL_MS
     if player ~= getSpecificPlayer(index) or not player:getCurrentSquare() then return end
     local instance = App.get(index, true)
     if not instance or instance.takeover or instance.borrowed then return end
@@ -1039,13 +1076,15 @@ function App.onHomeUpdate(player)
     if instance then AutoPutAway.update(instance, getTimestampMs()) end
 end
 
+local Act
 function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
     local escapeDown = Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE) or false
     if escapeDown and not App.escapeDown then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()
-    require("LootBox/Act").restore()
+    Act = Act or require("LootBox/Act")
+    Act.restore()
     for _, instance in pairs(sessions) do
         local consumption = instance.consumption
         if consumption then
