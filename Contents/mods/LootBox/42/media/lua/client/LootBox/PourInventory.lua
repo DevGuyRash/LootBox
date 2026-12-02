@@ -77,12 +77,19 @@ local function located(entry,fullType,scope,path)
     return entry
 end
 
-local function round(n) return Vessels.amount(n, n) or 0 end
+local function pourableAmount(n,amounts)
+    if n==0 then return false end
+    local known=amounts and amounts[n]
+    if known~=nil then return known end
+    local pourable=Vessels.amount(n,n)~=nil
+    if amounts then amounts[n]=pourable end
+    return pourable
+end
 
-function Pour.compatible(source, target)
+function Pour.compatible(source, target, amounts)
     if not source or not target or source.item == target.item or source.id == target.id
         or source.fluid == target.fluid or (source.object ~= source.item and target.object ~= target.item)
-        or round(math.min(source.amount, target.free)) <= 0
+        or not pourableAmount(math.min(source.amount, target.free),amounts)
         or not FluidContainer or not FluidContainer.CanTransfer then return false end
     local ok, allowed = pcall(FluidContainer.CanTransfer, source.fluid, target.fluid)
     return ok and allowed == true
@@ -104,7 +111,8 @@ local function scan(player, world, loot, allowLoot)
             or type(name)=="string" and name~="" and ("Displayed " .. name) or "Displayed loot"
         todo[#todo+1] = {container=loot, scope="loot", depth=0, path=label}
     end
-    local result, refs, ids, ambiguous, containers, countSeen = {}, {}, {}, {}, {}, 0
+    local result, refs, ids, containers, countSeen = {}, {}, {}, {}, 0
+    local ambiguous
     local truncated = false
     for pos=1, MAX_CONTAINERS do
         local current = todo[pos]
@@ -123,7 +131,10 @@ local function scan(player, world, loot, allowLoot)
                     refs[item]=true
                     local id = call(item, "getID")
                     if finite(id) then
-                        if ids[id] then ambiguous[id]=true end
+                        if ids[id] then
+                            ambiguous=ambiguous or {}
+                            ambiguous[id]=true
+                        end
                         ids[id]=true
                     end
                     local bag = scope~="loot" and call(item,"getInventory") or nil
@@ -145,6 +156,7 @@ local function scan(player, world, loot, allowLoot)
             end
         end
     end
+    if not ambiguous then return result,truncated end
     local exact={}
     for _, entry in ipairs(result) do
         if not ambiguous[entry.id] then exact[#exact+1]=entry end
@@ -171,11 +183,11 @@ end
 function Pour.snapshot(player, world, container, lootPane)
     local entries,truncated=scan(player,world,lootPane,container~=nil and container==lootPane)
     table.sort(entries,order)
-    local sources={}
+    local sources,amounts={},{}
     for _,entry in ipairs(entries) do
-        if entry.container==container and round(entry.amount)>0 then sources[entry.item]=entry end
+        if entry.container==container and pourableAmount(entry.amount,amounts) then sources[entry.item]=entry end
     end
-    return {entries=entries,sources=sources,truncated=truncated,mixtures={}}
+    return {entries=entries,sources=sources,truncated=truncated,mixtures={},amounts=amounts}
 end
 
 function Pour.source(snapshot, item)
@@ -214,7 +226,7 @@ function Pour.fillFrom(snapshot,receivers,options)
     local wanted,targets={},{}
     for _,item in ipairs(receivers) do wanted[item]=true end
     for _,e in ipairs(snapshot.entries) do
-        if wanted[e.item] and round(e.free)>0 and (e.scope~="loot" or #receivers==1) then
+        if wanted[e.item] and pourableAmount(e.free,snapshot.amounts) and (e.scope~="loot" or #receivers==1) then
             local target=copy(e)
             local mix=mixture(snapshot,target)
             if mix then
@@ -226,12 +238,12 @@ function Pour.fillFrom(snapshot,receivers,options)
     if #targets==0 then return nil end
     local donors,refs,truncated,work={},{},snapshot.truncated,MAX_CHOICE_WORK
     for _,e in ipairs(snapshot.entries) do
-        local mix=not wanted[e.item] and not refs[e.fluid] and round(e.amount)>0 and mixture(snapshot,e)
+        local mix=not wanted[e.item] and not refs[e.fluid] and pourableAmount(e.amount,snapshot.amounts) and mixture(snapshot,e)
         if mix then
             local accepts={}
             for _,target in ipairs(targets) do
                 work=work-1
-                if Pour.legalScope(e,target,options,target.item) and Pour.compatible(e,target) then
+                if Pour.legalScope(e,target,options,target.item) and Pour.compatible(e,target,snapshot.amounts) then
                     local choice=copy(target)
                     choice.relation=Pour.relation(mix,choice.amount,choice.pourSignature)
                     accepts[#accepts+1]=choice
@@ -285,7 +297,7 @@ local function plan(snapshot, sourceItem, options, budget)
             if budget.left<=0 then return nil,"Too many vessel combinations; select one exact vessel." end
             budget.left=budget.left-1
         end
-        if not refs[template.fluid] and Pour.legalScope(source,template,options) and Pour.compatible(source,template) then
+        if not refs[template.fluid] and Pour.legalScope(source,template,options) and Pour.compatible(source,template,snapshot.amounts) then
             refs[template.fluid]=true
             local signature=mixture(snapshot,template)
             if signature then
@@ -356,21 +368,24 @@ function Pour.currentAmount(player, world, entry)
     return current(player,world,entry,true)
 end
 
+local function readSample(sample)
+    local size=sample:size()
+    if size<1 or size>128 then return nil end
+    local result,nonempty={},false
+    for index=0,size-1 do
+        local kind,ratio=sample:getFluid(index),sample:getPercentage(index)
+        if not kind or not finite(ratio) or ratio<0 or result[kind]~=nil then return nil end
+        if ratio>0 then result[kind]=ratio;nonempty=true end
+    end
+    if nonempty then return result end
+end
+local function releaseSample(sample) sample:release() end
+
 function Pour.mix(entry)
     local sample=entry and call(entry.fluid,"createFluidSample")
     if not sample then return nil end
-    local ok, ratios=pcall(function()
-        local size=sample:size()
-        if size<1 or size>128 then return nil end
-        local result,nonempty={},false
-        for index=0,size-1 do
-            local kind,ratio=sample:getFluid(index),sample:getPercentage(index)
-            if not kind or not finite(ratio) or ratio<0 or result[kind]~=nil then return nil end
-            if ratio>0 then result[kind]=ratio;nonempty=true end
-        end
-        if nonempty then return result end
-    end)
-    local released=pcall(function() sample:release() end)
+    local ok, ratios=pcall(readSample,sample)
+    local released=pcall(releaseSample,sample)
     if ok and released then return ratios end
 end
 

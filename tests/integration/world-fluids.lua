@@ -313,6 +313,15 @@ check("destinations name contents and litres, own liquid and empty first; batche
     rows=opt(open({src}),"Pour Into").child.options
     assert(#rows==2 and rows[1].name=="Jar, 0 / 1 L","one fillable destination is not a batch")
 end)
+check("a reopened pour menu uses the current donor amount and receiver room at the game's rounding boundary",function()
+    local src=item(P.main,"Bucket",1,.00001)
+    local dest=item(P.main,"Bottle",1,0)
+    assert(not opt(open({src}),"Pour Into",true))
+    src.fluid.amount=.5
+    assert(opt(opt(open({src}),"Pour Into").child,"Bottle, 0 / 1 L"))
+    dest.fluid.amount=.99999
+    assert(not opt(open({src}),"Pour Into",true))
+end)
 check("more than eight rows become groups by type, and identical vessels are one row",function()
     local src=item(P.main,"Bucket",30,30)
     for _=1,12 do item(P.main,"Empty Bottle",1,0) end
