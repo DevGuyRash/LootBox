@@ -89,7 +89,7 @@ function tile(x, y)
     function t:getY() return self.y end
     function t:getZ() return self.z end
     function t:isFree() return not (f.walls and f.walls[self.x .. "," .. self.y] == "solid") end
-    function t:getWorldObjects() return list({}) end
+    function t:getWorldObjects() return list(self.x == 100 and self.y == 100 and f.ground or nil) end
     function t:isBlockedTo(other)
         local w = f.walls or {}
         return w[self.x .. "," .. self.y .. ">" .. other.x .. "," .. other.y] or w[other.x .. "," .. other.y .. ">" .. self.x .. "," .. self.y] or false
@@ -370,6 +370,16 @@ test("only what was spotted and recognised, still there, on this floor and withi
     assert(ids(Spotted.finds(f.player)) == "near,far")
     f.perk = 6
     assert(ids(Spotted.finds(f.player)) == "unknown,near,far", "Recognised by skill as the game does")
+end)
+
+test("each forage category uses its own recognition perk and threshold", function()
+    forageSystem.catDefs.Other = { identifyCategoryPerk = "Woodwork", identifyCategoryLevel = 6 }
+    function f.player:getPerkLevel(perk) return perk == "Woodwork" and 7 or 3 end
+    spot(find("junk", 101, 100, 0, "Base.Nails", 1, "Junk"), false)
+    spot(find("mushroom", 102, 100, 0, "Base.MushroomGeneric1", 1, "Mushrooms"), false)
+    spot(find("other", 103, 100, 0, "Base.Twigs", 1, "Other"), false)
+    assert(ids(Spotted.finds(f.player)) == "junk,other")
+    forageSystem.catDefs.Other = nil
 end)
 
 test("finds stay listed when search mode wipes its markers, and go when the game takes them away", function()
@@ -707,6 +717,17 @@ test("an action holding a wrapper of a copy waits for the real item", function()
     assert(f.fluidOf == bottle.itemList:get(0))
 end)
 
+test("one queued action can hold several copies through the same item list", function()
+    spot(find("stones", 103, 100, 0, "Base.Stone", 2))
+    refresh()
+    local copies = f.buttons[1].inventory.items
+    local trial = Spotted.trial(function()
+        ISTimedActionQueue.add({ items = { wrapper(copies[2]), copies[1], copies[2] } })
+    end, 0)
+    assert(#f.queue.queue == 0 and #trial.held == 2)
+    assert(trial.held[1] == copies[2] and trial.held[2] == copies[1])
+end)
+
 test("a window opened on a copy is closed, and opened again on the real item once picked up", function()
     local stone = find("stone", 103, 100, 0, "Base.Stone", 1)
     spot(stone)
@@ -773,6 +794,27 @@ test("in multiplayer two waiting rows never get the same new item", function()
     f.main:AddItem(instanceItem("Base.Stone")); f.main:AddItem(instanceItem("Base.Stone"))
     Spotted.tick()
     assert(f.eats and #f.eats == 2 and f.eats[1] ~= f.eats[2], "One new stone each")
+end)
+
+test("multiplayer matches each kind in selection order across carried and ground arrivals", function()
+    f.client = true
+    spot(find("stones", 103, 100, 0, "Base.Stone", 2))
+    spot(find("twigs", 104, 100, 0, "Base.Twigs", 1))
+    refresh()
+    local copies = f.buttons[1].inventory.items
+    f.main:AddItem(instanceItem("Base.Stone"))
+    local result
+    Spotted.realize(0, { copies[2], copies[3], copies[1] }, function(real) result = real end)
+    f.queue.queue = {}
+    f.zone.forageIcons.stones, f.zone.forageIcons.twigs = nil, nil
+    local twig = f.main:AddItem(instanceItem("Base.Twigs"))
+    local carried = f.main:AddItem(instanceItem("Base.Stone"))
+    Spotted.tick()
+    assert(Spotted.waiting() and result == nil, "The second stone has not arrived")
+    local dropped = instanceItem("Base.Stone")
+    f.ground = { { getItem = function() return dropped end } }
+    Spotted.tick()
+    assert(result[copies[2]] == carried and result[copies[3]] == twig and result[copies[1]] == dropped)
 end)
 
 test("a menu the game cannot build on copies still offers the pick-up rows", function()

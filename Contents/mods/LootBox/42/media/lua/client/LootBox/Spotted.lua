@@ -29,7 +29,7 @@ local function pack(...) return { n = select("#", ...), ... } end
 -- its list of what the player spotted. A spotted find's record holds the
 -- items it gives. Where it is and whether it was recognised are noted here
 -- while its marker is around.
-local state, namesCopy, takeAll
+local state, takeAll
 local originalOf = {} -- copy -> the record's own item it copies
 local retired = {} -- copies let go while a row chosen on them still waits
 local walking -- forage action -> the walk that goes just before it
@@ -72,12 +72,17 @@ local function keepNear(s, id, zones, x, y, nearby)
     if near then s.near[id] = now() end
 end
 
-local function recognised(player, s, id, record)
-    if s.known[id] then return true end
+local function recognisedBySkill(player, record, levels)
     local category = forageSystem and forageSystem.catDefs and forageSystem.catDefs[record.catName]
-    if not category or not category.identifyCategoryPerk then return false end
-    local perk = Perks.FromString(category.identifyCategoryPerk)
-    return perk ~= nil and player:getPerkLevel(perk) >= (category.identifyCategoryLevel or math.huge)
+    local name = category and category.identifyCategoryPerk
+    if not name then return false end
+    local level = levels[name]
+    if level == nil then
+        local perk = Perks.FromString(name)
+        level = perk ~= nil and player:getPerkLevel(perk)
+        levels[name] = level
+    end
+    return level and level >= (category.identifyCategoryLevel or math.huge)
 end
 
 -- What the player spotted and recognised and is still there, on this floor
@@ -89,7 +94,7 @@ local function collectFinds(player)
     local s = state(player:getPlayerNum())
     for id, icon in pairs(m.forageIcons) do if m.seenIcons[id] then note(icon) end end
     local zones = forageData
-    local x, y, z, nearby
+    local x, y, z, nearby, levels
     local result = {}
     -- (Kahlua has no weak tables, so what is gone is let go here.)
     for id, zoneId in pairs(s.zoneOf) do
@@ -113,8 +118,13 @@ local function collectFinds(player)
         elseif list and math.floor(record.z or 0) == z and not (icon and icon.isBeingRemoved) then
             local dx, dy = (record.x or 0) + 0.5 - x, (record.y or 0) + 0.5 - y
             local away = math.sqrt(dx * dx + dy * dy)
-            if away <= Spotted.RANGE and list:size() > 0 and recognised(player, s, id, record) then
-                result[#result + 1] = { id = id, record = record, zone = zone, away = away }
+            if away <= Spotted.RANGE and list:size() > 0 then
+                local known = s.known[id]
+                if not known then
+                    levels = levels or {}
+                    known = recognisedBySkill(player, record, levels)
+                end
+                if known then result[#result + 1] = { id = id, record = record, zone = zone, away = away } end
             end
         end
     end
@@ -126,10 +136,20 @@ local function nearer(a, b)
     return tostring(a.id) < tostring(b.id)
 end
 
-function Spotted.finds(player)
-    local finds = collectFinds(player)
+local function nearestFirst(finds)
     if #finds > 1 then table.sort(finds, nearer) end
     return finds
+end
+
+function Spotted.finds(player)
+    return nearestFirst(collectFinds(player))
+end
+
+local function sameFinds(finds, copies)
+    for _, find in ipairs(finds) do if not copies[find.id] then return false end end
+    local count = 0
+    for _ in pairs(copies) do count = count + 1 end
+    return #finds == count
 end
 
 -- Each player has a list of their own, as each has a search manager.
@@ -167,7 +187,9 @@ end
 -- while it lasts, so a selection in the window survives a refresh.
 function Spotted.sync(playerIndex, player)
     local s = state(playerIndex)
-    local finds, current = Spotted.finds(player), {}
+    local finds = collectFinds(player)
+    if sameFinds(finds, s.copies) then return s.container, #finds end
+    local current = {}
     for _, find in ipairs(finds) do current[find.id] = find end
     for id, items in pairs(s.copies) do
         if not current[id] then
@@ -180,7 +202,7 @@ function Spotted.sync(playerIndex, player)
             asked[id] = nil
         end
     end
-    for _, find in ipairs(finds) do
+    for _, find in ipairs(nearestFirst(finds)) do
         if not s.copies[find.id] then
             local items, list = {}, find.record.itemList
             for i = 0, list:size() - 1 do
@@ -462,10 +484,13 @@ function Spotted.realize(playerIndex, copies, done)
         if not ids[id] then ids[id], zones[id] = true, s.zoneOf[id]; firsts[#firsts + 1] = copy end
     end
     if #firsts == 0 then return done(nil) end
-    local known = {}
-    local function remember(item) known[item:getID()] = true end
-    Items.eachCarried(character, remember)
-    Items.eachNearby(character, remember)
+    local known
+    if isClient and isClient() then
+        known = {}
+        local function remember(item) known[item:getID()] = true end
+        Items.eachCarried(character, remember)
+        Items.eachNearby(character, remember)
+    end
     takeAll(playerIndex, firsts)
     pending[#pending + 1] = { player = character, ids = ids, zones = zones, copies = copies, originals = originals,
         known = known, done = done, since = now() }
@@ -504,34 +529,41 @@ local function settle(follow)
             return true
         end
     end
-    local real, complete = {}, true
-    if not (isClient and isClient()) then
+    local real
+    if not follow.known then
+        real = follow.originals
         for _, copy in ipairs(follow.copies) do
-            local item = follow.originals[copy]
-            if item and arrived(follow.player, item) then real[copy] = item else complete = false end
+            local item = real[copy]
+            if not item or not arrived(follow.player, item) then real = nil; break end
         end
     else
-        local fresh = {}
+        real = {}
+        local needed, used, remaining = {}, {}, #follow.copies
+        -- The first copy of a kind gets the first new item of that kind.
+        for i = remaining, 1, -1 do
+            local copy = follow.copies[i]
+            local kind = copy:getFullType()
+            needed[kind] = needed[kind] or {}
+            table.insert(needed[kind], copy)
+        end
         local function consider(item)
-            if not follow.known[item:getID()] and not claimed[item] then
-                local kind = item:getFullType()
-                fresh[kind] = fresh[kind] or {}
-                table.insert(fresh[kind], item)
+            if not claimed[item] and not used[item] and not follow.known[item:getID()] then
+                local copies = needed[item:getFullType()]
+                if copies and #copies > 0 then
+                    real[table.remove(copies)] = item
+                    used[item] = true
+                    remaining = remaining - 1
+                    return remaining == 0
+                end
             end
         end
         Items.eachCarried(follow.player, consider)
-        Items.eachNearby(follow.player, consider)
-        local used = {}
-        for _, copy in ipairs(follow.copies) do
-            local found
-            for _, item in ipairs(fresh[copy:getFullType()] or {}) do
-                if not used[item] then found = item; break end
-            end
-            if found then used[found], real[copy] = true, found else complete = false end
-        end
-        if complete then for item in pairs(used) do claimed[item] = true end end
+        if remaining > 0 then Items.eachNearby(follow.player, consider) end
+        if remaining == 0 then
+            for item in pairs(used) do claimed[item] = true end
+        else real = nil end
     end
-    if complete then finish(follow, real); return true end
+    if real then finish(follow, real); return true end
     follow.idle = follow.idle or now()
     if now() - follow.idle >= SETTLE_MS then
         Log.trace(nil, "SPOTTED", "follow-up", "no real items", "copies", #follow.copies)
@@ -665,64 +697,56 @@ end
 -- The item a game object stands for, if it has a getOwner (a fluid container's
 -- wrapper). Asked without calling what is not there: the game prints a stack
 -- trace for every failed call, even one that is caught.
+local function getOwnerMethod(value) return value.getOwner end
+
 function Spotted.ownerOf(value)
     local kind = type(value)
     if value == nil or kind == "string" or kind == "number" or kind == "boolean" or kind == "function" then return nil end
     if kind == "table" and getmetatable(value) == nil then return nil end
-    local ok, get = pcall(function() return value.getOwner end)
+    local ok, get = pcall(getOwnerMethod, value)
     if not ok or get == nil then return nil end
     local done, owner = pcall(get, value)
     return done and owner or nil
 end
 
-local function isCopy(value)
-    if findOf[value] ~= nil or retired[value] == true then return true end
-    -- A game object that stands for an item (a fluid container's wrapper) names its owner.
-    local owner = Spotted.ownerOf(value)
-    return owner ~= nil and (findOf[owner] ~= nil or retired[owner] == true)
-end
--- The copies an action names, for a row being tried.
-local function hold(action)
-    if not trying then return end
-    for _, value in pairs(action) do
-        local function add(found)
-            if findOf[found] or retired[found] then return enlist(trying.held, found) end
-            local owner = Spotted.ownerOf(found)
-            if owner then enlist(trying.held, owner) end
-        end
-        if isCopy(value) then add(value)
-        elseif type(value) == "table" then
-            for _, inner in ipairs(value) do if isCopy(inner) then add(inner) end end
-        end
+local function holdCopy(value)
+    if findOf[value] == nil and not retired[value] then
+        -- A fluid container's wrapper names the item that owns it.
+        value = Spotted.ownerOf(value)
+        if value == nil or (findOf[value] == nil and not retired[value]) then return false end
     end
+    if trying then enlist(trying.held, value) end
+    return true
 end
-function namesCopy(action)
+
+local function namesCopy(action)
     if type(action) ~= "table" then return false end
     -- Nothing to look for while there are no copies at all.
     local any = false
     for _ in pairs(findOf) do any = true; break end
     if not any then for _ in pairs(retired) do any = true; break end end
     if not any then return false end
+    local found = false
     for _, value in pairs(action) do
-        if isCopy(value) then return true end
-        if type(value) == "table" then
-            for _, inner in ipairs(value) do if isCopy(inner) then return true end end
+        if holdCopy(value) then
+            if not trying then return true end
+            found = true
+        elseif type(value) == "table" then
+            for _, inner in ipairs(value) do
+                if holdCopy(inner) then
+                    if not trying then return true end
+                    found = true
+                end
+            end
         end
     end
-    return false
+    return found
 end
 
 -- A refresh the moment something is spotted or picked up, at most once a tick.
 local dirty = false
 local function changed() dirty = true end
 local nextNote, nextLook = 0, 0
-
-local function sameFinds(finds, copies)
-    for _, find in ipairs(finds) do if not copies[find.id] then return false end end
-    local count = 0
-    for _ in pairs(copies) do count = count + 1 end
-    return #finds == count
-end
 
 -- Whether the finds in range are no longer the ones the list shows. Not every
 -- inventory window redraws the loot list as the player walks, so the list
@@ -732,9 +756,8 @@ local function moved(index, s)
     if not player then return false end
     local finds = collectFinds(player)
     if sameFinds(finds, s.copies) then return false end
-    if #finds > 1 then table.sort(finds, nearer) end
     local ids = {}
-    for _, find in ipairs(finds) do ids[#ids + 1] = tostring(find.id) end
+    for _, find in ipairs(nearestFirst(finds)) do ids[#ids + 1] = tostring(find.id) end
     local wanted = table.concat(ids, ",")
     -- Asked once for a given set: a window that does not rebuild its list is
     -- not asked again every half second.
@@ -839,7 +862,7 @@ function Spotted.hook()
         return true
     end
     ISTimedActionQueue.add = function(action, ...)
-        if namesCopy(action) then hold(action); return nil end
+        if namesCopy(action) then return nil end
         if waits(action) then return nil end
         local walkThere = walking and type(action) == "table" and walking[action]
         if walkThere then walking[action] = nil; add(walkThere) end
@@ -847,7 +870,7 @@ function Spotted.hook()
     end
     if addAfter then
         ISTimedActionQueue.addAfter = function(previous, action, ...)
-            if namesCopy(action) then hold(action); return nil end
+            if namesCopy(action) then return nil end
             if waits(action) then return nil end
             -- After something a tried row's own queue holds back: picking up comes first.
             if trying then
