@@ -75,7 +75,7 @@ local function test(name, run)
         getSecondaryHandItem = function() return f.secondary end,
         isAnimalCheat = function() return f.cheat == true end,
     })
-    Fishing, AllInfo, TrapAnimals, ISCampingMenu, farming_vegetableconf, LootSense = nil, nil, nil, nil, nil, nil
+    Fishing, AllInfo, AutoMindful, TrapAnimals, ISCampingMenu, farming_vegetableconf, LootSense = nil, nil, nil, nil, nil, nil, nil
     AnimalContextMenu = nil
     Card.forget()
     run()
@@ -177,20 +177,43 @@ end)
 test("bait catch shares use habitat, skill and reeling, while trap compatibility stays independent", function()
     f.levels.Fishing = 3
     local bait = "Base.Worm"
-    Fishing = { lure = { All = { [bait] = true } }, Utils = { skillSizeLimit = { [3] = 2.2 } }, fishes = {
-        { itemType = "Base.Catfish", maxWeight = 2, isRiver = true, lure = { [bait] = 1 } },
-        { itemType = "Base.Bass", maxWeight = 2.2, isRiver = true, isPredator = true, lure = { [bait] = 3 } },
-        { itemType = "Base.Panfish", maxWeight = 1, isLake = true, lure = { [bait] = 4 } },
-        { itemType = "Base.LargePike", maxWeight = 9, isRiver = true, isLake = true, lure = { [bait] = 100 } },
+    local worm = { chanceModifier = 1, amountOfFoodHunger = -1 }
+    Fishing = { lure = { All = { [bait] = worm }, Worms = { [bait] = worm } } }
+    local mode = "label"
+    package.loaded["AutoMindful/Options"] = { foodHover = function() return mode end }
+    AutoMindful = { FoodHover = {
+        isBait = function(item) return Fishing.lure.Worms[item:getFullType()] ~= nil end,
+        catches = function(item, level, water)
+            assert(item:getFullType() == bait and level == 3)
+            if water == "river" then
+                return { { name = "Bass", share = 0.75, predator = true }, { name = "Catfish", share = 0.25 } }
+            end
+            assert(water == "lake")
+            return { { name = "Panfish", share = 1 } }
+        end,
     } }
     TrapAnimals = { { type = "bird", baits = { [bait] = 25 } }, { type = "rabbit", baits = {} } }
     local food = obj({ "Food" }, { getFullType = bait, isCooked = false })
     local model = card(food)
+    assert(not row(model, "Bait for river fish") and not row(model, "Attracts"))
+    shows(model, "As bait", "used up on 80% of catches")
+    f.active["\\SecondNature"], f.active["\\AllInfo"] = true, true
+    AllInfo = { enabled = function(option) return option == "TrapAttracts" end }
+    model = card(food)
     -- With the skill gate's maximum 2.2 kg, river weights are 3:1, lake has one fish.
     shows(model, "Bait for river fish", "While reeling at Fishing 3, Bass 75% (reel only), Catfish 25%")
     shows(model, "Bait for lake fish", "While reeling at Fishing 3, Panfish 100%")
     shows(model, "As bait", "used up on 80% of catches")
     shows(model, "Attracts", "Bird")
+    mode = "off"
+    model = card(food)
+    assert(not row(model, "Bait for river fish") and not row(model, "Bait for lake fish"))
+    shows(model, "Attracts", "Bird")
+    shows(model, "As bait", "used up on 80% of catches")
+    mode = "always"
+    AllInfo.enabled = function() return false end
+    model = card(food)
+    assert(row(model, "Bait for river fish") and not row(model, "Attracts"))
     function food:isCooked() return true end
     model = card(food)
     shows(model, "As bait", "Cooked, no longer fishing bait")
