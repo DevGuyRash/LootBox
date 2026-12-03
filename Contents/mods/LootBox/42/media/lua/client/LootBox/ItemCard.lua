@@ -92,6 +92,8 @@ function Card.layout(model, maxHeight, maxWidth)
                 layout.lines[row] = lines
                 units[#units + 1] = { label = row, height = K.LINE, keep = true }
                 for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
+                -- A wrapped value keeps its bar, under its lines.
+                if row.bar then units[#units + 1] = { bar = row, height = Card.BAR + 2 } end
             else
                 units[#units + 1] = { row = row, height = rowHeight(row) }
             end
@@ -214,6 +216,8 @@ function Card.draw(tip, model, layout)
                 if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
             elseif unit.line then
                 text(tip, K.fit(unit.line.text, layout.inner - COLUMN), cx + COLUMN, cy, tone(unit.line.tone))
+            elseif unit.bar then
+                bar(tip, unit.bar, cx, cy, layout.inner)
             else
                 local row = unit.row
                 text(tip, K.fit(row.label, valueRight - cx - layout.value - COLUMN), cx, cy, K.colors.dim)

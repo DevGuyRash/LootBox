@@ -586,6 +586,19 @@ test("a rebuilt card reads the current kind of the same weapon", function()
     assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
 end)
 
+test("a value written under its name still draws its bar", function()
+    local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Macronutrients", rows = {
+        { label = "Carbohydrates (Second Nature)", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
+    local layout = Card.layout(model)
+    local tip = tooltip(nil, 100, 100)
+    Card.draw(tip, model, layout)
+    local filled = false
+    for _, rect in ipairs(tip.drawn) do
+        if rect.h == Card.BAR and math.abs(rect.w - layout.inner * 0.4) < 1 then filled = true end
+    end
+    assert(filled, "The bar is drawn at 40% of the card's inner width")
+end)
+
 test("a type without its module, as a mask's fitted filter reports it, is named without the game's lookup throwing", function()
     local F = require "LootBox/ItemFormulas"
     assert(F.nameOf("GasmaskFilter") == "GasmaskFilter")
