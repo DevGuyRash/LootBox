@@ -514,6 +514,24 @@ test("Escape pauses a job unless that press is closing something", function()
     Keyboard, getCore, App.escapeGuard = nil, nil, nil
 end)
 
+test("an empty right-click menu left visible does not stop Escape pausing a job", function()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    local empty = true
+    getPlayerContextMenu = function()
+        return {isAnyVisible = function() return true end, isEmpty = function() return empty end}
+    end
+    local app = working("running")
+    clock = 70000; App.onKeyStartPressed(1)
+    assert(app.jobs.state == "paused" and app.jobs.trigger == "escape", "An empty menu is not closed by Escape")
+    assert(not App.escapeRecentlySpent(0, 70100), "The press was not spent")
+    empty = false
+    app = working("running")
+    clock = 80000; App.onKeyStartPressed(1)
+    assert(app.jobs.state == "running", "A menu with rows is closed by it")
+    Keyboard, getCore, getPlayerContextMenu = nil, nil, nil
+end)
+
 test("Escape that closes a game window, and the presses right after it, leave a job running", function()
     local app = working("running")
     Keyboard = {KEY_ESCAPE = 1}

@@ -12,13 +12,9 @@ local hex = {}
 
 local function checksum(value)
     local first, second = 1, 0
-    -- Within a block both sums remain exact even with Kahlua's 16-bit characters.
-    for start = 1, #value, 4096 do
-        for index = start, math.min(start + 4095, #value) do
-            first = first + value:byte(index)
-            second = second + first
-        end
-        first, second = first % 65521, second % 65521
+    for index = 1, #value do
+        first = (first + value:byte(index)) % 65521
+        second = (second + first) % 65521
     end
     return string.format("%08x", second * 65536 + first)
 end

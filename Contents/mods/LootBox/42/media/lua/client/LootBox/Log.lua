@@ -72,24 +72,21 @@ local function distance(player, square)
     return math.sqrt((px - x - 0.5) ^ 2 + (py - y - 0.5) ^ 2)
 end
 
-local function location(container, bag, parent)
+-- Short identity, used inside item lines.
+function Log.where(container)
+    if container == nil then return "nowhere" end
+    local bag = try(container, "getContainingItem")
     if bag then return "bag:" .. tostring(try(bag, "getFullType")) .. "#" .. tostring(try(bag, "getID")) end
     local part = try(container, "getVehiclePart")
     if part then
         return "vehicle:" .. tostring(try(try(part, "getVehicle"), "getScriptName")) .. "/" .. tostring(try(part, "getId"))
     end
-    parent = parent or try(container, "getParent")
+    local parent = try(container, "getParent")
     if is(parent, "IsoPlayer") then return "main-inventory" end
     local kind = tostring(try(container, "getType"))
     if is(parent, "IsoDeadBody") then kind = "corpse" end
     local square = try(parent, "getSquare") or try(container, "getSourceGrid")
     return kind .. (square and ("@" .. Log.point(square)) or "")
-end
-
--- Short identity, used inside item lines.
-function Log.where(container)
-    if container == nil then return "nowhere" end
-    return location(container, try(container, "getContainingItem"))
 end
 
 local function listSize(list)
@@ -99,17 +96,15 @@ end
 
 function Log.container(container, player)
     if container == nil then return "{none}" end
-    local bag, parent = try(container, "getContainingItem"), try(container, "getParent")
-    local out = { location(container, bag, parent) }
+    local out = { Log.where(container) }
+    local parent = try(container, "getParent")
     local custom = parent and try(container, "getCustomName") -- the game throws without an owner
     if custom and custom ~= "" then out[#out + 1] = "named=" .. quote(custom) end
-    if parent and not bag and not is(parent, "IsoPlayer") then
+    if parent and not is(parent, "IsoPlayer") and not try(container, "getContainingItem") then
         local sprite = try(parent, "getSpriteName") or try(try(parent, "getSprite"), "getName")
         if sprite then out[#out + 1] = "sprite=" .. tostring(sprite) end
-        local count = try(parent, "getContainerCount")
-        if type(count) == "number" and count > 1 then
-            out[#out + 1] = "compartment=" .. tostring(try(parent, "getContainerIndex", container)) .. "/" .. tostring(count)
-        end
+        local slotIndex, count = try(parent, "getContainerIndex", container), try(parent, "getContainerCount")
+        if type(count) == "number" and count > 1 then out[#out + 1] = "compartment=" .. tostring(slotIndex) .. "/" .. tostring(count) end
         local index = try(parent, "getObjectIndex")
         if type(index) == "number" then out[#out + 1] = "object=" .. tostring(index) end
     end

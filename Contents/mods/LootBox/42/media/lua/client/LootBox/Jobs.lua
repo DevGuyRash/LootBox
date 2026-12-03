@@ -742,6 +742,8 @@ end
 
 -- Walks to a place and waits out interruptions: callback(container or square),
 -- or callback(nil, reason, code); code is "unreachable" when the way there failed.
+-- place, when given, is the anchor's place resolved in this same step (recordSource passes the
+-- source it just resolved); never one kept across ticks, since resumed work resolves afresh.
 function Jobs:reach(anchor, callback, place)
     local execution, phase = self.execution, self.execution.phase
     local function done(place, reason, code)
@@ -1469,6 +1471,7 @@ end
 
 -- Where this item would be delivered, counting what is already carried for delivery.
 -- Returns the room it would take on top of base, to keep once the item has moved.
+-- loaded, when given, is findDestination() resolved in this same step, never kept across ticks.
 function Jobs:reserveDelivery(record, base, loaded)
     local execution, request = self.execution, self.plan.request
     record.target = nil
