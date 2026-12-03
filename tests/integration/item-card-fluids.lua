@@ -17,13 +17,14 @@ function getCore()
 end
 function getSandboxOptions()
     return {
-        getDayLengthMinutes = function() return f.day end,
+        getDayLengthMinutes = function() return 60 end, -- the game counts from GameTime, which the tests move on their own
         getOptionByName = function(_, name)
             if name == "EnableTaintedWaterText" then return { getValue = function() return f.revealTaint end } end
         end,
     }
 end
 function isKeyDown() return false end
+function getGameTime() return { getMinutesPerDay = function() return f.day end } end
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 CharacterTrait = { IRON_GUT = "IronGut", WEAK_STOMACH = "WeakStomach" }
 CharacterStat = { HUNGER = "Hunger", INTOXICATION = "Intoxication" }
@@ -110,6 +111,7 @@ local function fixture()
         getSecondaryHandItem = function() return nil end,
         getDepressEffect = function() return f.depress or 0 end,
         getSleepingPillsTaken = function() return f.taken or 0 end,
+        isGodMod = function() return f.god == true end,
         getBodyDamage = obj({}, { getDrunkIncreaseValue = 400, getInfectionGrowthRate = function() return f.growth or 0.001 end }),
         getStats = obj({}, { get = function(_, stat)
             if stat == "Hunger" then return f.hunger end
@@ -421,23 +423,41 @@ test("a beta blocker's cut to incoming panic halves above 10 intoxication, as Ju
 end)
 
 test("a sleeping tablet says what the next dose costs, and sleeping ends it and a beta blocker", function()
-    -- JustTookPill counts the dose, and getDamageFromPills charges 40 at 10 counted, 80 at 11 and 100 from 12.
+    -- JustTookPill passes the count + 1 to IsoPlayer.setSleepingPillsTaken, which adds one more above 10
+    -- intoxication, and getDamageFromPills charges 40 at a count of 10, 80 at 11 and 100 from 12.
     local tablets = pills("PillsSleepingTablets")
-    for _, case in ipairs({ { 8, nil }, { 9, "40" }, { 10, "80" }, { 11, "100" }, { 15, "100" } }) do
-        f.taken = case[1]
-        local model = Stats.card(tablets, f.chr)
-        if case[2] then
-            expect(model, "Medical", "Health cost of the next dose", case[2], "bad")
-        else
-            assert(not row(model, "Medical", "Health cost of the next dose"), "Nothing before the tenth")
-        end
+    local function cost(taken, drunk, god)
+        f.taken, f.drunk, f.god = taken, drunk, god
+        local row = row(Stats.card(tablets, f.chr), "Medical", "Health cost of the next dose")
+        return row and row.text
     end
+    for _, case in ipairs({ { 8, 0, nil }, { 9, 0, "40" }, { 10, 0, "80" }, { 11, 0, "100" }, { 15, 0, "100" } }) do
+        assert(cost(case[1], case[2]) == case[3], "sober after " .. case[1])
+    end
+    -- Above 10 intoxication each dose counts two: after 7 the next is the 9th count, after 8 the 10th.
+    for _, case in ipairs({ { 7, 11, nil }, { 8, 11, "40" }, { 9, 11, "80" }, { 10, 11, "100" } }) do
+        assert(cost(case[1], case[2]) == case[3], "drunk after " .. case[1])
+    end
+    assert(cost(9, 10) == "40" and cost(8, 10) == nil, "10 intoxication is not above 10")
+    -- In god mode the setter resets the count to 0, so there is no cost to give.
+    assert(cost(9, 0, true) == nil and cost(9, 11, true) == nil)
+    f.taken, f.drunk, f.god = nil, nil, nil
     -- IsoGameCharacter.updateInternal zeroes sleepingTabletEffect and betaEffect while asleep, and nothing else here.
     expect(Stats.card(tablets, f.chr), "Medical", "Sleeping ends the effect", "Yes")
     expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Sleeping ends the effect", "Yes")
     assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Sleeping ends the effect"))
     assert(not row(Stats.card(pills("PillsAntiDep"), f.chr), "Medical", "Sleeping ends the effect"))
     assert(not row(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Health cost of the next dose"))
+end)
+
+test("painkillers and antibiotics say the two things BodyDamage does with them", function()
+    -- BodyDamage.update: while a painkiller's effect (painEffect) lasts, pain is not worked out from the wounds.
+    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Wound pain", "Not worked out while it lasts")
+    assert(not row(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Wound pain"))
+    -- BodyDamage.JustAteFood sets (not adds) the infection-reduction power to the new dose's.
+    local antibiotics = obj({ "InventoryItem", "Food" }, { getFullType = "Base.Antibiotics", getReduceInfectionPower = 50 })
+    expect(Stats.card(antibiotics, f.chr), "Medical", "Another dose", "Replaces the power left")
+    assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Another dose"))
 end)
 
 test("caffeine tablets report an instant dose and intoxication halves fatigue relief", function()

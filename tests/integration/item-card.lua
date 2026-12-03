@@ -927,18 +927,33 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     assert(seen == 6, tostring(seen))
 end)
 
-test("the summary writes a relative change by the card's percent rule and leaves out one that rounds to nothing", function()
+test("the summary writes a relative change by the card's percent rule and leaves out a change that reads as nothing", function()
     local Catalog = require "LootBox/ItemCatalog"
-    local power
-    for _, stat in ipairs(Catalog.stats) do if stat.id == "yourDamage" then power = stat end end
-    -- 6.24% more is written to two places under 10%; 0.24% reads 0.24%, and 0.004% reads nothing at all.
+    local power, vision, wait
+    for _, stat in ipairs(Catalog.stats) do
+        if stat.id == "yourDamage" then power = stat elseif stat.id == "vision" then vision = stat
+        elseif stat.id == "medicineWait" then wait = stat end
+    end
+    -- 6.24% more is written to two places under 10%; 0.004% reads nothing at all.
     assert(Catalog.phrase(power, 1.0624, 1, 0.06) == "+6.24% hit power")
     assert(Catalog.phrase(power, 1, 1.5, -0.33) == "-33% hit power")
     assert(Catalog.phrase(power, 1.00004, 1, 0.00004) == nil)
-    -- and the card's summary skips such an entry for the next biggest change.
-    f.primary = weapon({ getDisplayName = "Held", getMinDamage = 1, getMaxDamage = 1, getBaseSpeed = 1, getCriticalChance = 20 })
-    local model = Stats.card(weapon({ getDisplayName = "New", getMinDamage = 1, getMaxDamage = 1, getBaseSpeed = 1, getCriticalChance = 20.0001 }), f.chr, {})
-    for _, line in ipairs(model and model.summary or {}) do assert(not line.text:find("+0%", 1, true), line.text) end
+    -- A custom phrase is held to the same zero: 0.99996 against 1 retained vision is 0.004%.
+    assert(Catalog.phrase(vision, 0.99996, 1, 0.00004) == nil)
+    assert(Catalog.phrase(vision, 0.5, 1, 0.5) == "+50% vision impairment")
+    -- A change under a minute is no size on a clock, and a whole one is.
+    assert(Catalog.phrase(wait, 0.9, 0.2, 1) == nil and Catalog.phrase(wait, 90, 30, 1) == "+1h first dose takes effect in")
+    -- The card's summary: the vision change is nothing, the insulation change is 25 points, and the card keeps
+    -- the one entry (an empty summary would make this loop prove nothing).
+    local function layer(name, insulation, vision)
+        return obj({ "InventoryItem", "Clothing" }, { getDisplayName = name, getBodyLocation = "Jacket",
+            getInsulation = insulation, getVisionModifier = vision })
+    end
+    f.worn = { { item = layer("Old coat", 0.25, 1), location = "Jacket" } }
+    local model = Card.model(layer("New coat", 0.5, 0.99996), 0)
+    assert(#model.summary == 1 and model.summary[1].text == "+25% insulation", #model.summary)
+    local seen = row(model, "Vision impairment")
+    assert(seen == nil or (seen.delta == nil and seen.tone == nil), tostring(seen and seen.delta))
 end)
 
 print(passed .. " item card cases passed")

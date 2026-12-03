@@ -31,9 +31,9 @@ function getSpecificPlayer(index) if index == 0 then return f.chr end end
 function getTimestampMs() return 1000 end
 function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift == true end
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
-function getGameTime() return obj({}, { getHour = 6, getMinutes = 29 }) end
+function getGameTime() return obj({}, { getHour = 6, getMinutes = 29, getMinutesPerDay = function() return f.day or 60 end }) end
 function getSandboxOptions()
-    return { isUnstableScriptNameSpam = function() return f.report end, getDayLengthMinutes = function() return f.day or 60 end,
+    return { isUnstableScriptNameSpam = function() return f.report end, getDayLengthMinutes = function() return 60 end, -- the clock is GameTime's, which the tests move on their own
         getOptionByName = function(_, key)
         if f.options[key] ~= nil then return { getValue = function() return f.options[key] end } end
     end }
@@ -140,7 +140,8 @@ test("a light's hours follow the game's drains: by ten minutes in a hand, by the
     f.primary = candle
     shows(card(candle), "Light lasts", "1h 21m")
     f.primary = nil
-    -- On a 120 minute day a game minute holds 240 ticks: 8 uses a minute, 333 / 8 = 41.6 minutes.
+    -- The game clock runs on GameTime, not the sandbox setting (which stays 60): on a 120 minute day a game
+    -- minute holds 240 ticks, 8 uses a minute, 333 / 8 = 41.6 minutes.
     f.day = 120
     shows(card(candle), "Light lasts", "41 min")
     f.day = 60

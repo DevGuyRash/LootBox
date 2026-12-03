@@ -44,7 +44,7 @@ CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemSt
 MOD_NAMES = [(re.compile(pattern), hook_may) for pattern, hook_may in (
     (r"getActivatedMods", False), (r"AllInfo", False), (r"AutoMindful", False), (r"ShelfAware", False), (r"\bNH_", False),
     (r"NutritionHelper", False), (r"LootSense", False), (r"SecondNature", False), (r"Second Nature", False),
-    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"(?i)\bninv", True))]
+    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"(?i)ninv", True))]
 TOOLTIP_HOOK = ("StorageView", "local function hookTooltip()")
 LUA_CLIENT = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
 
@@ -70,12 +70,67 @@ def card_names_no_mod(evidence: Path) -> dict:
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
-# Every text key the card asks the game for must be one the game has. A key is a literal given to one of
-# the card's text functions, or any literal that starts like the game's own keys; a key built with ".."
-# can only have its prefix checked, which must begin at least one game key. A key from another mod's
-# translation files is in neither place.
-TEXT_CALL = re.compile(r'\b(?:getText|getTextOrNull|text|localized|readingText|message)\(\s*"([^"]+)"(\s*\.\.)?')
-QUOTED = re.compile(r'"([A-Za-z]+_[A-Za-z0-9_]*)"')
+# Every text key the card asks the game for must be one the game has. A key is a string given to one of
+# the card's text functions, in any quotes or long brackets, or any string that starts like the game's own
+# keys; a key built with ".." can only have its prefix checked, which must begin at least one game key. A
+# key from another mod's translation files is in neither place. Lua is read by a small lexer so that comments
+# are skipped and every kind of string is seen.
+TEXT_CALLERS = {"getText", "getTextOrNull", "text", "localized", "readingText", "message"}
+KEY_SHAPE = re.compile(r"^[A-Za-z]+_[A-Za-z0-9_]*$")
+
+
+def lua_tokens(text: str) -> list:
+    """Strings, names and the .. operator of Lua source with its line, comments dropped."""
+    tokens, i, line = [], 0, 1
+    while i < len(text):
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif c.isspace():
+            i += 1
+        elif text.startswith("--", i):
+            long = re.match(r"--\[(=*)\[", text[i:])
+            if long:
+                end = text.find("]" + long.group(1) + "]", i)
+                end = len(text) if end < 0 else end + len(long.group(1)) + 2
+                line += text.count("\n", i, end)
+                i = end
+            else:
+                end = text.find("\n", i)
+                i = len(text) if end < 0 else end
+        elif c in "\"'":
+            j, value = i + 1, []
+            while j < len(text) and text[j] != c:
+                if text[j] == "\\":
+                    value.append(text[j + 1:j + 2])
+                    j += 2
+                else:
+                    value.append(text[j])
+                    j += 1
+            tokens.append(("str", "".join(value), line))
+            i = j + 1
+        elif c == "[" and re.match(r"\[=*\[", text[i:]):
+            equals = re.match(r"\[(=*)\[", text[i:]).group(1)
+            start = i + len(equals) + 2
+            end = text.find("]" + equals + "]", start)
+            end = len(text) if end < 0 else end
+            tokens.append(("str", text[start:end], line))
+            line += text.count("\n", i, end)
+            i = end + len(equals) + 2
+        elif text.startswith("..", i):
+            tokens.append(("op", "..", line))
+            i += 2
+        elif c.isalpha() or c == "_":
+            j = i
+            while j < len(text) and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            tokens.append(("name", text[i:j], line))
+            i = j
+        else:
+            tokens.append(("op", c, line))
+            i += 1
+    return tokens
 
 
 def card_text_keys(evidence: Path, game: Path) -> dict:
@@ -89,23 +144,26 @@ def card_text_keys(evidence: Path, game: Path) -> dict:
     sizes = {}
     for key in keys:
         sizes[key.split("_")[0]] = sizes.get(key.split("_")[0], 0) + 1
-    prefixes = {prefix for prefix, size in sizes.items() if size >= 50}
+    families = {prefix for prefix, size in sizes.items() if size >= 50}
     missing, unchecked = [], []
     for module in CARD_MODULES:
         path = LUA_CLIENT / f"{module}.lua"
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            called = {m.group(1): bool(m.group(2)) for m in TEXT_CALL.finditer(line)}
-            for literal in QUOTED.findall(line):
-                if literal.split("_")[0] in prefixes and literal not in called:
-                    called[literal] = line.count('"' + literal + '" ..') > 0
-            for key, built in called.items():
-                where = f"{path.relative_to(ROOT)}:{number}: {key}"
-                if built or key.endswith("_"):
-                    unchecked.append(where)
-                    if not any(known.startswith(key) for known in keys):
-                        missing.append(where + " (no game key begins with it)")
-                elif key not in keys:
-                    missing.append(where)
+        tokens = lua_tokens(path.read_text(encoding="utf-8"))
+        for index, (kind, value, line) in enumerate(tokens):
+            if kind != "str":
+                continue
+            called = (index >= 2 and tokens[index - 1][:2] == ("op", "(") and tokens[index - 2][0] == "name"
+                      and tokens[index - 2][1] in TEXT_CALLERS)
+            if not called and not (KEY_SHAPE.match(value) and value.split("_")[0] in families):
+                continue
+            built = index + 1 < len(tokens) and tokens[index + 1][:2] == ("op", "..")
+            where = f"{path.relative_to(ROOT)}:{line}: {value}"
+            if built:
+                unchecked.append(where)
+                if not any(known.startswith(value) for known in keys):
+                    missing.append(where + " (no game key begins with it)")
+            elif value not in keys:
+                missing.append(where)
     log = evidence / "card-text-keys.log"
     lines = [f"{len(keys)} game keys read from {translations}"]
     lines += ["MISSING " + entry for entry in missing]
@@ -114,6 +172,12 @@ def card_text_keys(evidence: Path, game: Path) -> dict:
     print(f"card-text-keys: {'PASS' if not missing else 'FAIL'}", flush=True)
     return {"name": "card-text-keys", "passed": not missing, "exitCode": 1 if missing else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
+def skipped(name: str, reason: str) -> dict:
+    """A check that did not run says so, in the output and in the report; it is never a pass."""
+    print(f"{name}: SKIPPED ({reason})", flush=True)
+    return {"name": name, "status": "skipped", "passed": None, "reason": reason}
 
 
 def verify(evidence: Path, game: Path | None) -> bool:
@@ -132,6 +196,8 @@ def verify(evidence: Path, game: Path | None) -> bool:
     checks.append(card_names_no_mod(evidence))
     if game:
         checks.append(card_text_keys(evidence, game.expanduser().resolve()))
+    else:
+        checks.append(skipped("card-text-keys", "needs --game, for the game's translation files"))
     native = "not requested"
     if game:
         game = game.expanduser().resolve()
@@ -153,7 +219,9 @@ def verify(evidence: Path, game: Path | None) -> bool:
                     "-cp", os.pathsep.join((str(classes), str(jar))), "NativeStoreCheck", str(ROOT)], env=env, cwd=game))
         native = "installed interpreter with explicit native-boundary doubles; not a gameplay or multiplayer proof"
     stable = before == fingerprint()
-    report = {"passed": stable and all(check["passed"] for check in checks), "sourceStable": stable,
+    ran = [check for check in checks if check.get("status") != "skipped"]
+    report = {"passed": stable and all(check["passed"] for check in ran), "sourceStable": stable,
+              "skipped": [check["name"] for check in checks if check.get("status") == "skipped"],
               "sourceSha256": before, "checks": checks, "nativeScope": native}
     (evidence / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"Report: {evidence / 'report.json'}", flush=True)

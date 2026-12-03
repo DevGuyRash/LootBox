@@ -472,6 +472,16 @@ test("each skill a tape trains is named once: under the experience left, or as t
     value(model, "Teaches", "Carpentry, Cooking")
 end)
 
+test("a kind of code counts once in a line, as the game's cooldown lets it", function()
+    -- ISRadioInteractions starts a 30 tick cooldown for a kind when it applies one, so a second COO in the
+    -- same line does nothing: COO=1 is 50 experience and COO+1 after it adds none.
+    value(card(tape({ { "x", "COO=1,COO+1" } })), "Base XP left", "Cooking: +50 XP")
+    -- A first code of a kind that gives nothing still starts the cooldown.
+    value(card(tape({ { "x", "COO-1,COO+2,CMB+1" } })), "Base XP left", "Combat: +50 XP")
+    -- Two lines are two applications (the cooldown has run out between them).
+    value(card(tape({ { "x", "COO+1" }, { "y", "COO+1" } })), "Base XP left", "Cooking: +100 XP")
+end)
+
 test("a tape's codes are read exactly as ISRadioInteractions reads them", function()
     -- Nothing is trimmed: " RCP=..." is a code of three characters ' RC' and never learns a recipe. A skill gives
     -- experience for any operator but "-" (COO=1 is 50), a code of four characters or fewer is nothing, and a

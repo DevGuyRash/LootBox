@@ -105,10 +105,11 @@ function F.uses(item)
     return current
 end
 
--- The game minutes in a day's real minutes setting (sandbox DayLength), for the drains the game counts in ticks.
+-- The day's length in real minutes as the game's clock runs on it: GameTime.update, ISReadABook, the
+-- medicine timers and the gas mask drain all count from GameTime.getMinutesPerDay, which can differ
+-- from the sandbox setting (the tutorial sets it on its own), so the setting is not read.
 local function dayMinutes()
-    local options = getSandboxOptions and getSandboxOptions()
-    local day = number(call(options, "getDayLengthMinutes"))
+    local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
     if day and day > 0 then return day end
 end
 
@@ -257,15 +258,15 @@ function F.tackle(item)
 end
 -- How many more wear events a line lasts: FishingRod:damageLine takes the line type's wear off its
 -- condition (1 when new) and the line goes at 0 or less, counted as the game does it. (A high tension
--- update applies wear only one time in ten, so these are not tugs.)
+-- update applies wear only one time in ten, so they are wear events, not tugs.)
 function F.lineWears(wear, condition)
     if not wear or wear <= 0 or not condition or condition <= 0 then return nil end
-    local tugs = 0
-    while condition > 0 and tugs < 100000 do
+    local wears = 0
+    while condition > 0 and wears < 100000 do
         condition = condition - wear
-        tugs = tugs + 1
+        wears = wears + 1
     end
-    return tugs
+    return wears
 end
 -- What a loose line or hook does on a rod: its kind and the number that goes with it.
 function F.tackleValue(item)
@@ -457,8 +458,7 @@ function F.readMinutes(item, ctx)
     if read == nil or F.bookNote(item, ctx) then return nil end
     local total = call(item, "getNumberOfPages")
     local chr = ctx and ctx.chr
-    -- ISReadABook counts its ticks from GameTime's own minutes per day, not the sandbox option read by dayMinutes.
-    local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
+    local day = dayMinutes()
     local instant = call(chr, "isTimedActionInstant")
     if instant then return day and day > 0 and 0.4 / day or nil end
     local factor = readFactor(chr)
@@ -659,7 +659,7 @@ local MEDIA_PERKS = {
 -- of the rest (so a fraction counts), negated by "-". A skill gives experience for a positive amount,
 -- whatever the other operator; RCP gives the recipe named after the "RCP" and its operator.
 local function radioCodes(line)
-    local found = {}
+    local found, cooling = {}, {}
     for code in string.gmatch(call(line, "getCodes") or "", "[^,]+") do
         if #code > 4 then
             local kind, op, rest = code:sub(1, 3), code:sub(4, 4), code:sub(5)
@@ -668,7 +668,12 @@ local function radioCodes(line)
             else
                 local amount = tonumber(rest)
                 if amount and op == "-" then amount = -amount end
-                if MEDIA_PERKS[kind] and amount and amount > 0 then found[#found + 1] = { field = MEDIA_PERKS[kind], amount = amount } end
+                -- Each kind of code starts a cooldown when it is applied, so only the first of a kind in a
+                -- line counts, whatever its amount.
+                if amount and MEDIA_PERKS[kind] and not cooling[kind] then
+                    cooling[kind] = true
+                    if amount > 0 then found[#found + 1] = { field = MEDIA_PERKS[kind], amount = amount } end
+                end
             end
         end
     end
@@ -2478,6 +2483,9 @@ function F.medicineType(item)
     return call(item, "getType")
 end
 
+-- BodyDamage.update: while a painkiller's effect lasts, pain is not worked out from the wounds.
+function F.painkillerHoldsWounds(item) return F.medicineType(item) == "Pills" end
+
 function F.antibioticPower(item)
     local power = instanceof(item, "Food") and number(call(item, "getReduceInfectionPower"))
     if power and power > 0 then return power end
@@ -2522,14 +2530,15 @@ function F.caffeineFatigue(item, ctx)
     return fatigue * (drunkOver10(ctx) and 50 or 100)
 end
 
--- What the next sleeping tablet costs in health: JustTookPill counts it (IsoPlayer.getSleepingPillsTaken
--- + 1) and BodyDamage.getDamageFromPills charges 40 for the 10th, 80 for the 11th and 100 from the 12th.
+-- What the next sleeping tablet costs in health: JustTookPill passes the count + 1 to
+-- IsoPlayer.setSleepingPillsTaken, which adds one more above 10 intoxication, and (in god mode) resets
+-- it to 0 instead; BodyDamage.getDamageFromPills charges 40 at a count of 10, 80 at 11 and 100 from 12.
 function F.overdoseCost(item, ctx)
-    if F.medicineType(item) ~= "PillsSleepingTablets" then return nil end
+    if F.medicineType(item) ~= "PillsSleepingTablets" or call(ctx.chr, "isGodMod") == true then return nil end
     local taken = number(call(ctx.chr, "getSleepingPillsTaken"))
     if not taken then return nil end
-    local next = taken + 1
-    local cost = next >= 12 and 100 or next == 11 and 80 or next == 10 and 40 or 0
+    local count = taken + 1 + (drunkOver10(ctx) and 1 or 0)
+    local cost = count >= 12 and 100 or count == 11 and 80 or count == 10 and 40 or 0
     return cost > 0 and cost or nil
 end
 

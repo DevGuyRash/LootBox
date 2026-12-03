@@ -101,13 +101,15 @@ local function difference(stat, mine, other)
     local label
     if Stats.readsSame(stat, mine, other) then return nil, 0 end
     if not same(mine, other) then
-        if stat.deltaText then label = stat.deltaText(change, mine, other)
+        if stat.deltaText then
+            label = stat.deltaText(change, mine, other)
         else
             local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.size(change, stat.unit)
-            -- A change that rounds to nothing is none.
-            if not size:find("[1-9]") then return nil, 0 end
+            if not size then return nil, 0 end
             label = (change > 0 and "+" or "-") .. size
         end
+        -- A change that reads as nothing is none.
+        if Catalog.readsZero(label) or label and stat.unit == "times" and not label:find("[1-9]") then return nil, 0 end
     end
     if not stat.better then return label, 0 end
     local base = math.max(math.abs(other), math.abs(mine), stat.scale or 0, Stats.EPSILON)

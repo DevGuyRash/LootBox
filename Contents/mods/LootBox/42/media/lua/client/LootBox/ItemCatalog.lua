@@ -169,14 +169,29 @@ Catalog.text = text
 local ABSOLUTE = { whole = true, tiles = true, share = true, percent = true, signedPercent = true,
     seconds = true, days = true, hours = true, minutes = true }
 
--- A change is written with its own sign, so its size is written without one.
+-- A change is written with its own sign, so its size is written without one. A size that reads as
+-- nothing (a zero, or under a minute on a clock) is none.
+local CLOCK = { minutes = 1, hours = 60, days = 1440 }
 function Catalog.size(change, unit)
-    return Catalog.format(math.abs(change), unit == "signedPercent" and "percent" or unit)
+    if CLOCK[unit] and math.abs(change) * CLOCK[unit] < 1 then return nil end
+    local size = Catalog.format(math.abs(change), unit == "signedPercent" and "percent" or unit)
+    if not size:find("[1-9]") then return nil end
+    return size
+end
+
+-- Whether a written change is a zero: its number reads 0.
+function Catalog.readsZero(label)
+    local number = label and label:match("^[+-]?([%d%.]+)")
+    return number ~= nil and tonumber(number) == 0
 end
 
 -- What the summary says about one change: "+38% damage", "2 fewer hits to fell a tree".
 function Catalog.phrase(stat, mine, other, gain)
-    if stat.phrase then return stat.phrase(mine, other, gain) end
+    if stat.phrase then
+        local phrase = stat.phrase(mine, other, gain)
+        if Catalog.readsZero(phrase) then return nil end
+        return phrase
+    end
     local short = stat.short or (type(stat.label) == "string" and stat.label:lower()) or tostring(stat.id)
     if type(mine) ~= "number" or type(other) ~= "number" then return short end
     -- A part's numbers are added to the gun's, so their change is an amount too.
@@ -188,7 +203,7 @@ function Catalog.phrase(stat, mine, other, gain)
     end
     local change = mine - other
     local size = Catalog.size(change, stat.unit)
-    if not size:find("[1-9]") then return nil end
+    if not size then return nil end
     return (change > 0 and "+" or "-") .. size .. " " .. short
 end
 
@@ -1179,6 +1194,10 @@ add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = tru
         end
     end }
 
+add { id = "painkillerWounds", group = HEAL, label = "Wound pain", minor = true,
+    value = function(item) if F.painkillerHoldsWounds(item) then return "Not worked out while it lasts" end end }
+add { id = "antibioticRepeat", group = HEAL, label = "Another dose", minor = true,
+    value = function(item) if F.antibioticPower(item) then return "Replaces the power left" end end }
 add { id = "overdoseCost", group = HEAL, label = "Health cost of the next dose", unit = "whole", value = F.overdoseCost,
     tone = function() return "bad" end }
 add { id = "endsOnSleep", group = HEAL, label = "Sleeping ends the effect", minor = true,
@@ -1205,7 +1224,7 @@ add { id = "fishLine", group = FISH, label = text("Tooltip_fishing_line", "Line"
     value = F.rodLine, always = true }
 add { id = "fishLineCondition", group = FISH,
     label = text("Tooltip_fishing_line_Condition", "Line condition"), value = F.rodLineCondition, unit = "share", better = 1, bar = 1, health = true }
-add { id = "rodLineTugs", group = FISH, label = "Fitted line wears out after", value = F.rodLineWears, unit = "wears" }
+add { id = "rodLineWears", group = FISH, label = "Fitted line wears out after", value = F.rodLineWears, unit = "wears" }
 add { id = "fishHook", group = FISH, label = text("Tooltip_fishing_hook", "Hook"),
     value = F.rodHook, always = true }
 add { id = "rodHookChance", group = FISH, label = "Fitted hook bite multiplier", value = F.rodHookChance, unit = "times" }
