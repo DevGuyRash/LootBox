@@ -692,7 +692,8 @@ local function mediaLessons(data, chr, count)
         local keyed = guid ~= nil and guid ~= ""
         local known = hasHistory and keyed and call(chr, "isKnownMediaLine", guid)
         if known then heard = heard + 1 end
-        if known or not keyed or not met[guid] then
+        -- A repeat of a line met earlier, heard or not, is skipped whole.
+        if not keyed or not met[guid] then
             if keyed then met[guid] = true end
             for _, entry in ipairs(radioCodes(line)) do
                 -- What a tape teaches is in every line, heard or not; what is left is in the unheard ones.

@@ -976,16 +976,19 @@ test("a summary slot left by a phrase that reads as nothing goes to the next cha
     end
     stat("zzFirst", 10, function() return nil end)
     stat("zzSecond", 5, function() return "+5 second" end)
-    stat("zzThird", 1, function() return "+1 third" end)
-    local function thing(a, b, c)
-        return obj({ "InventoryItem" }, { getDisplayName = "Thing", zzFirst = a, zzSecond = b, zzThird = c })
+    stat("zzThird", 3, function() return "+3 third" end)
+    stat("zzFourth", 1, function() return "+1 fourth" end)
+    local function thing(a, b, c, d)
+        return obj({ "InventoryItem" }, { getDisplayName = "Thing", zzFirst = a, zzSecond = b, zzThird = c, zzFourth = d })
     end
-    local model = Stats.card(thing(10, 10, 2), f.chr, { against = thing(5, 5, 1) })
+    local model = Stats.card(thing(10, 10, 10, 10), f.chr, { against = thing(5, 5, 5, 5) })
     for _, entry in ipairs(added) do
         for index, candidate in ipairs(Catalog.stats) do if candidate == entry then table.remove(Catalog.stats, index) break end end
     end
-    assert(#model.summary == 2 and model.summary[1].text == "+5 second" and model.summary[2].text == "+1 third",
-        #model.summary .. " entries")
+    -- Three entries, the heaviest's empty phrase left out: taking the first three changes and then dropping
+    -- the empty one would leave two.
+    assert(#model.summary == 3 and model.summary[1].text == "+5 second" and model.summary[2].text == "+3 third"
+        and model.summary[3].text == "+1 fourth", #model.summary .. " entries")
 end)
 
 print(passed .. " item card cases passed")

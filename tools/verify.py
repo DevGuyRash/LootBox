@@ -44,7 +44,7 @@ CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemSt
 MOD_NAMES = [(re.compile(pattern), hook_may) for pattern, hook_may in (
     (r"getActivatedMods", False), (r"AllInfo", False), (r"AutoMindful", False), (r"ShelfAware", False), (r"\bNH_", False),
     (r"NutritionHelper", False), (r"LootSense", False), (r"SecondNature", False), (r"Second Nature", False),
-    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"(?i)(?<![a-z])ninv", True))]
+    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"NInv|Ninv", True), (r"(?<![a-z])ninv", True))]
 TOOLTIP_HOOK = ("StorageView", "local function hookTooltip()")
 LUA_CLIENT = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
 

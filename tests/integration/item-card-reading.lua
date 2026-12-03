@@ -495,6 +495,11 @@ test("a line the tape repeats counts once, as the game records its GUID the firs
     local heard = card(tape({ { "k", "COO+1" }, { "k", "COO+2" }, { "m", "CMB+1" } }))
     value(heard, "Lines heard", "2/3")
     value(heard, "Base XP left", "Combat: +50 XP")
+    -- Once the first of two lines sharing a GUID is in the history, the game skips the second before its
+    -- codes: COO+1 is taught, CMB+4 on the same GUID is not.
+    f.lines.r = true
+    local repeated = card(tape({ { "r", "COO+1" }, { "r", "CMB+4" } }))
+    value(repeated, "Teaches", "Cooking")
 end)
 
 test("a tape's codes are read exactly as ISRadioInteractions reads them", function()

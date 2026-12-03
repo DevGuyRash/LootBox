@@ -83,17 +83,20 @@ function Stats.level(share)
     return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end
 
--- Two numbers that a row writes the same way have no change between them, judged by the row's own
--- display. A row whose text reads the item rather than the value (a damage range, a sight range) is
+-- Two numbers that a row writes the same way have no change between them. Each is written as the row writes
+-- it for its own item: the hovered one with the hovered item, the compared one with the compared item. A row
+-- with a text but no single item to write the other number for (nothing, or several items, replaced) is
 -- judged on its numbers.
-function Stats.readsSame(stat, a, b, item, ctx)
-    if stat.diff or stat.itemText or type(a) ~= "number" or type(b) ~= "number" then return false end
-    if stat.text then return text(stat, a, item, ctx) == text(stat, b, item, ctx) end
-    return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit)
+function Stats.readsSame(stat, a, b, item, ctx, other)
+    if stat.diff or type(a) ~= "number" or type(b) ~= "number" then return false end
+    if not stat.text then return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit) end
+    if not other then return false end
+    local ok, mine, theirs = pcall(function() return text(stat, a, item, ctx), text(stat, b, other.item, other.ctx) end)
+    return ok and mine == theirs
 end
 
 -- The change to show and how much better it is, as a signed share.
-local function difference(stat, mine, other, item, ctx)
+local function difference(stat, mine, other, item, ctx, against)
     if stat.diff and mine ~= nil and other ~= nil then
         local label, gain = stat.diff(mine, other)
         return label, gain or 0
@@ -101,7 +104,7 @@ local function difference(stat, mine, other, item, ctx)
     if type(mine) ~= "number" or type(other) ~= "number" then return nil, 0 end
     local change = mine - other
     local label
-    if Stats.readsSame(stat, mine, other, item, ctx) then return nil, 0 end
+    if Stats.readsSame(stat, mine, other, item, ctx, against) then return nil, 0 end
     if not same(mine, other) then
         if stat.deltaText then
             label = stat.deltaText(change, mine, other)
@@ -144,10 +147,12 @@ function Stats.card(item, chr, opts)
     local itemKind = Catalog.kindOf(item)
     readStats(item, ctx, itemKind, mine)
     local compared = #others > 0 or (opts.against == nil and Slots.compares(item, chr))
+    local against
     if compared then
         for _, other in ipairs(others) do
             local otherCtx = Catalog.context(chr, other)
             readStats(other, otherCtx, Catalog.kindOf(other), theirs, true)
+            if #others == 1 then against = { item = other, ctx = otherCtx } end
         end
     end
     -- Stats about the character as a whole (a body part's protection) say
@@ -165,7 +170,7 @@ function Stats.card(item, chr, opts)
         if shown and value == nil and stat.zero ~= nil then value = stat.zero end
         if shown and value ~= nil then
             local otherValue = other == nil and stat.zero or other
-            local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue, item, ctx)
+            local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue, item, ctx, against)
             if compared and not changed and not opts.all and not stat.always then
                 folded = folded + 1
             else
@@ -184,7 +189,7 @@ function Stats.card(item, chr, opts)
                 end
                 if compared then
                     local g
-                    row.delta, g = difference(stat, value, otherValue, item, ctx)
+                    row.delta, g = difference(stat, value, otherValue, item, ctx, against)
                     row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }

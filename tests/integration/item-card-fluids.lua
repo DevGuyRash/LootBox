@@ -443,6 +443,9 @@ test("a sleeping tablet says what the next dose costs, and sleeping ends it and 
     -- It never costs more than the health left.
     f.health = 30
     assert(cost(9, 11) == "30" and cost(10, 0) == "30")
+    -- A lethal remainder is not written as nothing.
+    f.health = 0.4
+    assert(cost(9, 0) == "0.4", tostring(cost(9, 0)))
     f.health = nil
     -- In god mode the setter resets the count to 0, so there is no cost to give.
     assert(cost(9, 0, true) == nil and cost(9, 11, true) == nil)

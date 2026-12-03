@@ -249,6 +249,18 @@ test("damage and sight ranges keep their changes when their text reads the weapo
     assert(sights.delta == "-2 tiles" and sights.tone == "bad", tostring(sights.delta))
 end)
 
+test("two swing speeds that read alike but are written with their own grips are not folded together", function()
+    -- calculateCombatSpeed with no skills: 0.8 x base speed, x1.15. 0.9996 gives 0.91963 and 1.0054 gives 0.92497,
+    -- both "x0.92" to two places, but one weapon is swung in both hands and the other in one.
+    local function swung(base, twoHanded)
+        return obj("HandWeapon", { getBaseSpeed = base, isTwoHandWeapon = twoHanded, getMinDamage = 1, getMaxDamage = 1 })
+    end
+    f.primary = swung(1.0054, false)
+    local row = expect(card(swung(0.9996, true)), "Swing speed", "x0.92 (both hands, rested)")
+    -- Each is written for its own weapon, so the change stays: 0.00534 reads 0.01, and less speed is worse.
+    assert(row.delta == "-0.01" and row.tone == "bad", tostring(row.delta))
+end)
+
 test("a change that both rows write the same way is not a change", function()
     local function gun(range)
         return obj("HandWeapon", { isRanged = true, getMaxRange = range })
