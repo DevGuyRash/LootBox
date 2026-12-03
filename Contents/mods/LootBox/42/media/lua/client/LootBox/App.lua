@@ -1032,7 +1032,7 @@ function App.spendEscape(playerIndex, now)
 end
 -- Whether a key a player's spent press took is still held down.
 function App.keyHeld(playerIndex, key) return held[playerIndex] ~= nil and held[playerIndex][key] == true end
--- The keys a player's spent presses are still holding down: { key -> true }.
+-- The keys a player's spent presses are still holding down: { key -> true }. Read only.
 function App.heldKeys(playerIndex) return held[playerIndex] or {} end
 function App.escapeHoldTick()
     for index, keys in pairs(held) do
@@ -1051,7 +1051,7 @@ end
 function App.escapeCloses(playerIndex, now)
     now = now or getTimestampMs()
     if closing(playerIndex) or App.escapeRecentlySpent(playerIndex, now) then
-        escapeSpentAt[playerIndex] = now
+        App.spendEscape(playerIndex, now)
         return true
     end
     return false

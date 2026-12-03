@@ -640,6 +640,7 @@ test("a closing Escape is recorded before any LootBox session exists", function(
     clock = 70000; App.onKeyStartPressed(1)
     App.gameEscape = function() return false end
     assert(App.escapeRecentlySpent(0, 70400), "The game's Cancel Action is held back after it")
+    assert(App.keyHeld(0, 1), "And while that Escape is held, however long")
     assert(not App.escapeRecentlySpent(0, 71000))
     Keyboard, getCore, App.gameEscape = nil, nil, nil
 end)
