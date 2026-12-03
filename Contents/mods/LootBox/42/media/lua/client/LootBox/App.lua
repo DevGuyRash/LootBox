@@ -204,6 +204,10 @@ local function escaped(text)
     return hex:gsub(string.rep(".", 96), "%0/"):gsub("/$", "")
 end
 
+local function identityOf(player)
+    return tostring(getWorld():getWorld()) .. ":" .. tostring(player:getUsername()) .. ":" .. player:getPlayerNum()
+end
+
 -- While the categories cannot be read nothing says which custom ones exist, so all of them are kept,
 -- and their numbers are not given out again.
 local function knownCategory(id)
@@ -273,12 +277,9 @@ end
 -- checked each time and only its encoding is remembered.
 local paths = {}
 local function pathOf(player)
-    local world, username, index = getWorld():getWorld(), player:getUsername(), player:getPlayerNum()
-    local cached = paths[index]
-    if cached and cached.world == world and cached.username == username then return cached.path end
-    local path = "LootBox/world/" .. escaped(tostring(world) .. ":" .. tostring(username) .. ":" .. index)
-    paths[index] = {world = world, username = username, path = path}
-    return path
+    local identity = identityOf(player)
+    if not paths[identity] then paths[identity] = "LootBox/world/" .. escaped(identity) end
+    return paths[identity]
 end
 
 function App.get(playerIndex, passiveNeeds)
