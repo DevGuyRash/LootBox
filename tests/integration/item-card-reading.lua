@@ -341,12 +341,24 @@ test("a publication is read only when all of its recipes are listed as known", f
     assert(recipes[3].text == "Herbalist" and recipes[4].text == "Automatic" and recipes[5].text == "Sew")
     local lessons = F.recipeLessons(item, { chr = f.chr })
     assert(lessons.read == false and not lessons.granted)
+    -- Literature.DoTooltip: getKnownRecipes():containsAll(learned recipes) decides the line under them.
+    -- Automatic is only craftable by rule, so the card cannot call the publication read, nor count it as new.
+    local status = value(card(item), "Recipe status", "Unread.")
+    assert(status.valueTone == "dim")
+    assert(row(card(item), "Recipes (5)") and not row(card(item), "Recipes (5, 1 new)"))
     f.known = { "Wire", "Hammer", "Herbalist", "Sew" }
     lessons = F.recipeLessons(item, { chr = f.chr })
     assert(lessons.read == false and not lessons.granted, "rule-known Automatic is absent from the game's list")
+    value(card(item), "Recipe status", "Unread.")
     f.known = { "Wire", "Hammer", "Herbalist", "Automatic", "Sew" }
     lessons = F.recipeLessons(item, { chr = f.chr })
     assert(lessons.read == true and lessons.granted == true)
+    -- Read, and the profession (Wire) and trait (Herbalist) grant some: the game adds its notice after it.
+    status = value(card(item), "Recipe status", "Already read. Some recipes known from profession or traits.")
+    assert(status.valueTone == "good")
+    CharacterProfessionDefinition = { getCharacterProfessionDefinition = function() return obj({}, { isGrantedRecipe = false }) end }
+    CharacterTraitDefinition = { getCharacterTraitDefinition = function() return obj({}, { isGrantedRecipe = false }) end }
+    value(card(item), "Recipe status", "Already read.")
     local folded = card(item, { against = other })
     assert(folded.folded >= 1 and not row(folded, "Recipes (5)"))
     assert(row(card(item, { against = other, all = true }), "Recipes (5)"))
@@ -360,12 +372,30 @@ test("instance schematics use mod data and the known list independently of publi
     assert(lessons.schematic == "Sew" and lessons.schematicRead == false)
     local listRow = assert(row(card(item), "Recipes (1)"))
     assert(#listRow.items == 1 and listRow.items[1].text == "Sew")
+    -- Craftable by rule is not read: the game asks the known list for the schematic's recipe.
+    value(card(item), "Schematic status", "Unread.")
+    assert(not row(card(item), "Recipe status"), "an instance schematic has no publication recipes")
     f.known = { "Sew" }
     lessons = F.recipeLessons(item, { chr = f.chr })
     assert(lessons.schematicRead == true and not lessons.schematicGranted)
+    value(card(item), "Schematic status", "Already read.")
+    -- A profession that grants Sew adds the game's notice, but only once the schematic is read.
+    f.chr.getDescriptor = function() return obj({}, { getCharacterProfession = "Tailor" }) end
+    CharacterProfessionDefinition = { getCharacterProfessionDefinition = function()
+        return obj({}, { isGrantedRecipe = function(_, recipe) return recipe == "Sew" end })
+    end }
+    value(card(item), "Schematic status", "Already read. Some recipes known from profession or traits.")
+    f.known = {}
+    value(card(item), "Schematic status", "Unread.")
+    f.known = { "Sew" }
+    f.chr.getDescriptor, CharacterProfessionDefinition = nil, nil
     item.getLearnedRecipes = function() return list({ "Wire" }) end
     lessons = F.recipeLessons(item, { chr = f.chr })
     assert(lessons.read == false and lessons.schematicRead == true)
+    -- Both are judged apart, each under its own label.
+    local both = card(item)
+    value(both, "Recipe status", "Unread.")
+    value(both, "Schematic status", "Already read.")
     f.traits.Illiterate = true
     local model = card(item)
     value(model, "Recipes", "You can't read")

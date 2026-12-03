@@ -800,6 +800,19 @@ do
             if not call(item, "isFrozen") and F.foodFreshness(item) == "Stale" then return "bad" end
         end }
     food { id = "foodAging", group = FRESH, label = "Aging", value = F.foodAging, tone = fixed("dim") }
+    -- Second Nature's own forecast for this item, with the basis it gives:
+    -- measured from the item as it ages and cooks, or its first-hover estimate.
+    -- LootBox's rows above follow the game's rules instead.
+    local function secondTiming(id, label, field, group, tone, minor)
+        food { id = id, group = group, label = label .. " (Second Nature)", wrap = true, minor = minor, tone = tone,
+            value = function(item, ctx)
+                local timing = F.secondNatureTiming(item, ctx)
+                return timing and timing[field] or nil
+            end }
+    end
+    secondTiming("secondStale", "Stale in", "stale", FRESH, nil, true)
+    secondTiming("secondRotten", "Rotten in", "rotten", FRESH, nil, true)
+    secondTiming("secondAging", "Aging", "aging", FRESH, fixed("dim"), true)
     food { id = "foodBaseFresh", group = FRESH, label = "Base time fresh", minor = true,
         value = function(item) return F.foodShelfLife(item, "getOffAge") end, unit = "days" }
     food { id = "foodBaseRot", group = FRESH, label = "Base time to rot", minor = true,
@@ -855,6 +868,10 @@ do
         value = function(item) return F.foodCookEstimate(item, true) end,
         text = function(v, item) return cookText(v, item, true) end, wrap = true,
         tone = function(_, item) if call(item, "isCooked") then return "bad" end end }
+    secondTiming("secondCook", "Cooked in", "cook", PREP)
+    secondTiming("secondBurn", "Burnt in", "burn", PREP, function(_, item)
+        if call(item, "isCooked") then return "bad" end
+    end)
     food { id = "foodCookTotal", group = PREP, label = text("Tooltip_food_MinutesToCook", "Minutes to cook"), minor = true,
         value = function(item, ctx)
             if ctx.perk("Cooking") >= 5 and call(item, "isIsCookable") then
@@ -874,16 +891,17 @@ do
         food { id = detail[1], group = PREP, label = detail[2], wrap = true, minor = true,
             value = function(item) return F.foodContents(item, detail[3]) end }
     end
+    -- Food.DoTooltip writes getText("Tooltip_food_" .. milkType): "Cow" for CowMilk.
     food { id = "foodMilkType", group = PREP, label = text("Tooltip_food_MilkType", "Milk type"), minor = true,
         value = function(item)
             local milk = call(item, "getMilkType")
-            if milk and milk ~= "" then return milk end
+            if milk and milk ~= "" then return text("Tooltip_food_" .. tostring(milk), tostring(milk)) end
         end }
     food { id = "foodDangerRaw", group = EAT, label = "Raw", value = F.foodRawDanger, wrap = true,
         text = function(v)
             if v == "egg" then return message("Tooltip_food_SlightDanger_uncooked", "Can cause illness or nausea if eaten uncooked.") end
             return message("Tooltip_food_Dangerous_uncooked", "Dangerous uncooked.")
-        end, tone = function(v) return v == "egg" and "warn" or "bad" end }
+        end, tone = fixed("bad") }
     food { id = "foodCookMood", group = EAT, label = "Cooking", wrap = true, tone = fixed("warn"),
         value = function(item)
             if F.foodCookRemovesUnhappiness(item) then return "Removes unhappiness." end
@@ -903,14 +921,19 @@ do
             return v == "cooked" and message("Tooltip_food_CookedInMicrowave", "Cooked in microwave.")
                 or "Cooking in a microwave adds boredom and unhappiness."
         end, tone = function(v) return v == "risk" and "warn" or "dim" end }
+    local function taintedGuidance(oven)
+        if oven then return message("Tooltip_item_TaintedWater", "Unsafe for consumption. Sterilize in an oven or over a fire.") end
+        return message("Tooltip_item_TaintedWater_Plastic", "Unsafe for consumption. Sterilize in a microwave.")
+    end
+    -- InventoryItem.DoTooltipEmbedded: metal reads the microwave text, the rest the oven text.
     food { id = "foodTainted", group = EAT, label = "Tainted", wrap = true, tone = fixed("bad"),
         value = function(item)
-            if F.foodTainted(item) then
-                if call(item, "hasMetal") then
-                    return message("Tooltip_item_TaintedWater", "Unsafe for consumption. Sterilize in an oven or over a fire.")
-                end
-                return message("Tooltip_item_TaintedWater_Plastic", "Unsafe for consumption. Sterilize in a microwave.")
-            end
+            if F.foodTainted(item) then return taintedGuidance(call(item, "hasMetal") ~= true) end
+        end }
+    -- Second Nature's full tooltip replaces the game's and gives the opposite advice.
+    food { id = "foodTaintedSecondNature", group = EAT, label = "Tainted (Second Nature)", wrap = true, tone = fixed("bad"),
+        value = function(item)
+            if F.foodTainted(item) and F.secondNatureFull() then return taintedGuidance(call(item, "hasMetal") == true) end
         end }
     food { id = "foodPoison", group = EAT, label = "Poison", tone = fixed("bad"),
         value = function(item, ctx)
@@ -979,18 +1002,28 @@ do
         if d.proteinBonus then return "Reaches the protein bonus" end
         if d.proteinRecovery then return "Ends the low-protein penalty" end
     end, nil, fixed("good"))
+    -- Second Nature says the share of energy where the game prints the grams
+    -- (a readable label) and the grams where it does not. Its macro colours
+    -- fill the bars, as they fill its energy strip.
     for _, macro in ipairs({
         { "carbs", "Carbohydrates", "richCarbs" }, { "fat", "Fat", "richFat" }, { "protein", "Protein", "proteinBonus" },
     }) do
-        second("foodEnergy" .. macro[1], macro[2], function(d, item, ctx)
-            local share = d.food.share
-            local grams = Catalog.format(d.food[macro[1]], "whole") .. " g"
-            if not share then return grams end
-            local percent = Catalog.format(share[macro[1]] * 100, "whole") .. "%"
-            return F.foodLabel(item, ctx) == "values" and percent or (grams .. " / " .. percent)
-        end, nil, function(_, item, ctx)
-            if F.secondNatureFood(item, ctx)[macro[3]] then return macro[1] == "protein" and "good" or "warn" end
-        end, "Macronutrients")
+        local kind = macro[1]
+        food { id = "foodEnergy" .. kind, group = "Macronutrients", label = macro[2] .. " (Second Nature)", wrap = true,
+            value = function(item, ctx)
+                local data = F.secondNatureFood(item, ctx)
+                if not data then return nil end
+                local share = data.food.share and data.food.share[kind]
+                local words = (data.labelled and share) and Catalog.format(share * 100, "whole") .. "% of energy"
+                    or Catalog.format(data.food[kind], "whole") .. " g"
+                return { text = words, share = share, hue = data.hues and data.hues[kind] }
+            end,
+            text = function(v) return v.text end,
+            equal = function(a, b) return a.text == b.text and a.share == b.share end,
+            gauge = function(v) if v.share then return { value = v.share, tone = v.hue } end end,
+            tone = function(_, item, ctx)
+                if F.secondNatureFood(item, ctx)[macro[3]] then return kind == "protein" and "good" or "warn" end
+            end }
     end
     local goals = { more = "gaining weight", fewer = "losing weight", protein = "high protein", lowcarb = "low carb", lowfat = "low fat" }
     second("foodDietFit", "Diet goal", function(d)
@@ -1020,13 +1053,8 @@ end
 
 -- Fluids -----------------------------------------------------------------
 
--- These rows use the game's data. AllInfo can hide its matching rows.
-local function allInfoShows(option, fallback)
-    if not AllInfo then return fallback end
-    local ok, enabled = pcall(function() return AllInfo.enabled(option) end)
-    if ok then return enabled == true end
-    return fallback
-end
+-- The drink effects and the medicine timings are AllInfo's rows: they show
+-- only while AllInfo is active and its matching option reads on (F.allInfo).
 
 local LIQUID, FILL, FLUID_DEBUG = "Liquid", "Current fill", "Current fill (debug)"
 local function fluidLitres(value)
@@ -1103,7 +1131,7 @@ for _, spec in ipairs({
         signed = not not scale, better = scale and -1 or nil,
         value = function(item, ctx)
             local v = F.fluidProperty(item, ctx, getterName)
-            if v and v ~= 0 and allInfoShows(option, true) then return v * (scale or 1) end
+            if v and v ~= 0 and F.allInfo(option) then return v * (scale or 1) end
         end,
         text = scale and signedFluid or function(v)
             return trim(string.format(suffix == " kcal" and "%.0f" or "%.1f", v)) .. suffix
@@ -1113,7 +1141,7 @@ end
 local function drinkRow(option, get)
     return function(item, ctx)
         local v = get(item, ctx)
-        if v ~= nil and allInfoShows(option, true) then return v end
+        if v ~= nil and F.allInfo(option) then return v end
     end
 end
 
@@ -1139,11 +1167,19 @@ for _, spec in ipairs({
             if not fluid or not fluid:getProperties():hasProperties() then return nil end
             local v = F.fluidProperty(item, ctx, getterName)
             if not v then return nil end
-            if getterName == "getAlcohol" then return math.floor(v / fluid:getAmount() * 100) .. "%" end
+            if getterName == "getAlcohol" then
+                local percent = F.fluidAlcoholByVolume(item, ctx)
+                return percent and math.floor(percent) .. "%" or nil
+            end
             return trim(string.format("%.3f", v))
         end }
 end
-add { id = "fluidDebugPoison", group = FLUID_DEBUG, label = "Poison effect", minor = true,
+-- FluidContainer.DoTooltip names the amount the poison effect is worked out for.
+add { id = "fluidDebugPoison", group = FLUID_DEBUG, minor = true,
+    label = function(item, ctx)
+        local amount = number(call(F.fluidDebug(item, ctx), "getAmount"))
+        return amount and "Poison effect of " .. fluidLitres(amount) .. " L" or "Poison effect"
+    end,
     value = function(item, ctx)
         local fluid = F.fluidDebug(item, ctx)
         if fluid and fluid:isPoisonous() then
@@ -1203,11 +1239,23 @@ add { id = "readSpeed", group = READ, kind = "literature", label = "Reading spee
 add { id = "readTime", group = READ, kind = "literature", label = "Reading time left", text = readingClock,
     value = function(item, ctx) if F.readingOption("BookTime") then return F.readMinutes(item, ctx) end end }
 add { id = "recipes", group = READ, kind = "literature", list = true, value = F.recipeLessons, equal = readingListEqual,
-    label = function(item, ctx)
-        local rows = F.recipeLessons(item, ctx)
-        local status = rows.new and (rows.new > 0 and ", " .. rows.new .. " new" or ", all known") or ""
-        return "Recipes (" .. #rows .. status .. ")"
-    end }
+    label = function(item, ctx) return "Recipes (" .. #F.recipeLessons(item, ctx) .. ")" end }
+-- Whether the recipes are read is the game's own call (Literature.DoTooltip):
+-- the known list, not what the character could already craft by rule.
+local function recipeState(status)
+    local state = status.read and text("Tooltip_literature_HasBeenRead", "Already read.")
+        or text("Tooltip_literature_NotBeenRead", "Unread.")
+    if status.granted then
+        return state .. " " .. text("Tooltip_literature_AlreadyKnown", "Some recipes known from profession or traits.")
+    end
+    return state
+end
+local function recipeStateTone(status) return status.read and "good" or "dim" end
+local function sameRecipeState(a, b) return a.read == b.read and a.granted == b.granted end
+add { id = "recipeStatus", group = READ, kind = "literature", label = "Recipe status", value = F.recipeStatus,
+    text = recipeState, tone = recipeStateTone, equal = sameRecipeState, wrap = true }
+add { id = "schematicStatus", group = READ, kind = "literature", label = "Schematic status", value = F.schematicStatus,
+    text = recipeState, tone = recipeStateTone, equal = sameRecipeState, wrap = true }
 add { id = "recipeReadNote", group = READ, kind = "literature", label = "Recipes", value = F.recipeReadNote, tone = function() return "bad" end }
 add { id = "recentlyRead", group = READ, kind = "literature", label = "Status", value = F.recentlyRead }
 add { id = "readBoredom", group = READ, kind = "literature", label = text("Tooltip_literature_Boredom_Reduction", "Boredom"),
@@ -1290,18 +1338,18 @@ end
 add { id = "medicineDuration", group = HEAL, label = "Duration per dose", unit = "minutes", text = medicineTime,
     value = function(item, ctx)
         local duration = F.medicineDuration(item, ctx)
-        if duration and allInfoShows("MedDuration", true) then return duration end
+        if duration and F.allInfo("MedDuration") then return duration end
     end }
 add { id = "medicineWait", group = HEAL, label = "First dose takes effect in", unit = "minutes", text = medicineTime,
     value = function(item, ctx)
         local wait = F.medicineWait(item, ctx)
-        if wait and allInfoShows("MedWait", true) then return wait end
+        if wait and F.allInfo("MedWait") then return wait end
     end }
 add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = true,
     value = function(item)
-        if F.antibioticPower(item) and allInfoShows("MedEffect", true) then return "Holds zombie fever" end
+        if F.antibioticPower(item) and F.allInfo("MedEffect") then return "Holds zombie fever" end
         local rate, stat = F.medicineRate(item)
-        if rate and allInfoShows("MedEffect", true) then
+        if rate and F.allInfo("MedEffect") then
             return (rate > 0 and "+" or "") .. trim(string.format("%.2f", rate)) .. " " .. stat .. " / game min"
         end
     end }
@@ -1321,7 +1369,7 @@ local medicineDetails = {
 add { id = "medicineDetails", group = HEAL, label = "Details", list = true, minor = true,
     value = function(item)
         local details = medicineDetails[F.antibioticPower(item) and "Antibiotics" or F.medicineType(item)]
-        if not details or not allInfoShows("MedicineDetail", false) then return nil end
+        if not details or not F.allInfo("MedicineDetail") then return nil end
         local rows = {}
         for _, detail in ipairs(details) do
             rows[#rows + 1] = { text = text("UI_AllInfo_med_" .. detail[1], detail[2]):gsub("%%%%", "%%"), tone = detail[3] }

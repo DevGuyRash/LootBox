@@ -584,6 +584,22 @@ function F.recipeLessons(item, ctx)
     return rows
 end
 
+-- What Literature.DoTooltip prints under the recipes. A publication counts as
+-- read when the known list holds every one of its recipes, and the notice that
+-- a profession or trait grants some comes only after that. An instance
+-- schematic (modData.learnedRecipe) is judged on its own recipe.
+function F.recipeStatus(item, ctx)
+    local rows = F.recipeLessons(item, ctx)
+    if rows and rows.read ~= nil then return { read = rows.read == true, granted = rows.granted == true } end
+end
+
+function F.schematicStatus(item, ctx)
+    local rows = F.recipeLessons(item, ctx)
+    if rows and rows.schematic and rows.schematicRead ~= nil then
+        return { read = rows.schematicRead == true, granted = rows.schematicGranted == true }
+    end
+end
+
 function F.recipeReadNote(item, ctx)
     if not trait(ctx and ctx.chr, "ILLITERATE") then return nil end
     local recipes = call(item, "getLearnedRecipes")
@@ -1722,14 +1738,10 @@ local function foodHoursUntil(item, method)
     local rate = foodAgeRate(item)
     if rate > 0 then return (days - age) * 24 / rate end
 end
--- LootBox already forecast these times. When AllInfo is in use, honor its
--- switches for the matching rows.
-function F.staleIn(item)
-    if not F.modActive("AllInfo") or F.allInfo("FoodStale") then return foodHoursUntil(item, "getOffAge") end
-end
-function F.rottenIn(item)
-    if not F.modActive("AllInfo") or F.allInfo("FoodRots") then return foodHoursUntil(item, "getOffAgeMax") end
-end
+-- LootBox forecast these times before AllInfo did, so they do not follow
+-- AllInfo's FoodStale and FoodRots switches.
+function F.staleIn(item) return foodHoursUntil(item, "getOffAge") end
+function F.rottenIn(item) return foodHoursUntil(item, "getOffAgeMax") end
 
 function F.foodAging(item)
     local age = get(item, "getAge")
@@ -1792,9 +1804,9 @@ local function minutesUntilCookLimit(done, goal, heat)
 end
 
 -- Estimate at constant heat; a cold container slows the item as it cools.
+-- Only the warm-up allowance exists because of AllInfo (its CookingWarmUp).
 function F.foodCookEstimate(item, burning)
     if not F.foodCookable(item) then return nil end
-    if F.modActive("AllInfo") and not F.allInfo(burning and "FoodBurning" or "FoodCooking") then return nil end
     local cook, burn, done = get(item, "getMinutesToCook"), get(item, "getMinutesToBurn"), get(item, "getCookingTime")
     if not cook or not burn or not done then return nil end
     local cooked = call(item, "isCooked")
@@ -1847,13 +1859,15 @@ local function secondNatureTiming(item)
             end
         end
     end
-    if not F.foodCookable(item) then return timing end
+    -- Its own test: frozen food is not cooking, and it compares the heat
+    -- with the Lua number 1.6 (a Java float of 1.6 is just above it).
+    if not call(item, "isIsCookable") or call(item, "isBurnt") then return timing end
     local cooking = get(item, "getCookingTime") or 0
     local cook = get(item, "getMinutesToCook") or 0
     local burn = get(item, "getMinutesToBurn") or 0
     local heat = get(item, "getHeat") or 1
     local cooked = call(item, "isCooked")
-    if heat > COOK_HEAT then
+    if heat > 1.6 and not frozen then
         local measured = seen.cookRate and seen.cookRate > 0
         local rate = measured and seen.cookRate or heat / 1.5
         local basis = measured and " (measured)" or " (at current heat)"
@@ -2763,6 +2777,15 @@ function F.fluidAlcoholAtHunger(item, ctx)
     hunger = clamp(hunger + (F.fluidProperty(item, ctx, "getHungerChange") or 0), 0, 1)
     if hunger > 0.8 then return base * 1.1 end
     if hunger > 0.6 then return base * 1.25 end
+end
+
+-- FluidContainer.doToolTipProp: alcohol per litre in floats, times 100, cut to
+-- a whole number (f2i) before it is written.
+function F.fluidAlcoholByVolume(item, ctx)
+    local amount = number(call(F.fluid(item, ctx), "getAmount"))
+    local alcohol = F.fluidProperty(item, ctx, "getAlcohol")
+    if not amount or amount == 0 or not alcohol then return nil end
+    return truncate(foodFloat(foodFloat(alcohol / amount) * 100))
 end
 
 function F.fluidDebug(item, ctx)
