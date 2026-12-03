@@ -13,6 +13,7 @@
 --   neutral                 a value that is not worth a row when both items have it
 --   zero                    what an item without the stat counts as when compared
 --   bar                     true, a number, or fn(item, ctx): the top of its bar
+--   gauge(value, other)     a bar when the value includes its own capacity
 --   weight, short           how much a change matters for the summary, and its name there
 --   combine                 "sum" (default), "max" or "min" for several replaced items
 --   always                  shown even when it did not change
@@ -500,6 +501,132 @@ add { id = "rotten", group = FRESH, kind = "food", label = text("Tooltip_food_Ro
 add { id = "cook", group = FRESH, kind = "food", label = "Cooked in", value = F.cookIn, unit = "minutes" }
 add { id = "burn", group = FRESH, kind = "food", label = text("Tooltip_food_Burnt", "Burnt") .. " in", value = F.burnIn, unit = "minutes" }
 
+-- Fluids -----------------------------------------------------------------
+
+-- These rows use the game's data. AllInfo can hide its matching rows.
+local function allInfoShows(option, fallback)
+    if not AllInfo then return fallback end
+    local ok, enabled = pcall(function() return AllInfo.enabled(option) end)
+    if ok then return enabled == true end
+    return fallback
+end
+
+local LIQUID, FILL, FLUID_DEBUG = "Liquid", "Current fill", "Current fill (debug)"
+local function fluidLitres(value)
+    return trim(string.format("%.3f", value))
+end
+
+local function sameFluidColor(a, b)
+    if a and b then return a.r == b.r and a.g == b.g and a.b == b.b end
+    return a == b
+end
+
+add { id = "fluidContents", group = LIQUID, label = "Contents", list = true,
+    value = function(item, ctx)
+        local contents = F.fluidContents(item, ctx)
+        if not contents then return nil end
+        local rows = {}
+        for _, part in ipairs(contents) do
+            local share = #contents > 1 and " " .. Catalog.format(part.share, "share") or ""
+            rows[#rows + 1] = { text = part.name .. share, tone = part.tone }
+        end
+        return rows
+    end,
+    equal = function(a, b)
+        if #a ~= #b then return false end
+        for i, entry in ipairs(a) do
+            if entry.text ~= b[i].text or not sameFluidColor(entry.tone, b[i].tone) then return false end
+        end
+        return true
+    end }
+add { id = "fluid", group = LIQUID, label = "Holds", value = F.fluidFill,
+    text = function(v)
+        return fluidLitres(v.amount) .. " / " .. fluidLitres(v.capacity) .. " L"
+    end,
+    equal = function(a, b)
+        return fluidLitres(a.amount) == fluidLitres(b.amount) and fluidLitres(a.capacity) == fluidLitres(b.capacity)
+            and sameFluidColor(a.tone, b.tone)
+    end,
+    gauge = function(v, other)
+        if v.capacity <= 0 then return nil end
+        local prior = other and other.capacity > 0 and other.amount / other.capacity or nil
+        return { value = v.amount / v.capacity, other = prior, tone = v.tone }
+    end }
+add { id = "fluidTainted", group = LIQUID, label = "Warning",
+    value = function(item, ctx)
+        if F.fluidTainted(item, ctx) then return text("Tooltip_tainted", "Tainted") end
+    end, tone = function() return "bad" end }
+
+local function signedFluid(v)
+    return (v > 0 and "+" or "") .. trim(string.format("%.1f", v)) .. "%"
+end
+
+for _, spec in ipairs({
+    { "DrinkThirst", "getThirstChange", "Thirst", 100 },
+    { "DrinkHunger", "getHungerChange", "Hunger", 100 },
+    { "DrinkFatigue", "getFatigueChange", "Fatigue", 100 },
+    { "DrinkStress", "getStressChange", "Stress", 100 },
+    { "DrinkUnhappy", "getUnhappyChange", "Unhappiness", 1 },
+    { "DrinkCalories", "getCalories", "Calories", false, " kcal" },
+    { "DrinkCarbs", "getCarbohydrates", "Carbohydrates", false, " g" },
+    { "DrinkProteins", "getProteins", "Proteins", false, " g" },
+    { "DrinkFat", "getLipids", "Fat", false, " g" },
+}) do
+    local option, getterName, label, scale, suffix = unpack(spec)
+    add { id = option, group = FILL, label = label, neutral = 0,
+        signed = not not scale, better = scale and -1 or nil,
+        value = function(item, ctx)
+            local v = F.fluidProperty(item, ctx, getterName)
+            if v and v ~= 0 and allInfoShows(option, true) then return v * (scale or 1) end
+        end,
+        text = scale and signedFluid or function(v)
+            return trim(string.format(suffix == " kcal" and "%.0f" or "%.1f", v)) .. suffix
+        end }
+end
+
+local function drinkRow(option, get)
+    return function(item, ctx)
+        local v = get(item, ctx)
+        if v ~= nil and allInfoShows(option, true) then return v end
+    end
+end
+
+local function fluidPercent(v) return trim(string.format("%.1f", v)) .. "%" end
+add { id = "fluidAlcohol", group = FILL, label = "Intoxication (base)",
+    value = drinkRow("DrinkAlcohol", F.fluidAlcohol), text = fluidPercent, tone = function() return "bad" end }
+add { id = "fluidAlcoholAdjusted", group = FILL, label = "Intoxication (all at once)",
+    value = drinkRow("DrinkAlcohol", F.fluidAlcoholAtHunger), text = fluidPercent, tone = function() return "bad" end }
+add { id = "fluidPoison", group = FILL, label = "Poison",
+    value = drinkRow("DrinkPoison", F.fluidPoison), text = fluidPercent,
+    tone = function(v) return v > 0 and "bad" or "good" end }
+
+for _, spec in ipairs({
+    { "Thirst", "getThirstChange" }, { "Hunger", "getHungerChange" }, { "Stress", "getStressChange" },
+    { "Unhappiness", "getUnhappyChange" }, { "Fatigue", "getFatigueChange" }, { "Calories", "getCalories" },
+    { "Carbohydrates", "getCarbohydrates" }, { "Fat", "getLipids" }, { "Proteins", "getProteins" },
+    { "Alcohol by volume", "getAlcohol" },
+}) do
+    local label, getterName = unpack(spec)
+    add { id = "fluidDebug" .. getterName, group = FLUID_DEBUG, label = label, minor = true,
+        value = function(item, ctx)
+            local fluid = F.fluidDebug(item, ctx)
+            if not fluid or not fluid:getProperties():hasProperties() then return nil end
+            local v = F.fluidProperty(item, ctx, getterName)
+            if not v then return nil end
+            if getterName == "getAlcohol" then return math.floor(v / fluid:getAmount() * 100) .. "%" end
+            return trim(string.format("%.3f", v))
+        end }
+end
+add { id = "fluidDebugPoison", group = FLUID_DEBUG, label = "Poison effect", minor = true,
+    value = function(item, ctx)
+        local fluid = F.fluidDebug(item, ctx)
+        if fluid and fluid:isPoisonous() then
+            local effect = tostring(fluid:getPoisonEffect())
+            return text("Fluid_Poison_" .. effect, effect)
+        end
+    end }
+add { id = "fluidCategories", group = FLUID_DEBUG, label = "Categories", value = F.fluidCategories, wrap = true, minor = true }
+
 -- Reading ----------------------------------------------------------------
 
 local READ = "Reading"
@@ -541,6 +668,63 @@ add { id = "bandage", group = HEAL, label = "Bandage power", value = getter("get
 add { id = "disinfect", group = HEAL, label = "Disinfects", value = getter("getAlcoholPower"), better = 1, neutral = 0 }
 add { id = "infection", group = HEAL, label = "Fights infection", value = getter("getReduceInfectionPower"), better = 1, neutral = 0 }
 
+local function medicineTime(v)
+    if v < 1 then return "< 1 min" end
+    if v < 1440 then return Catalog.clock(math.floor(v)) end
+    local days, hours = math.floor(v / 1440), math.floor(v / 60) % 24
+    return days .. (days == 1 and " day" or " days") .. (hours > 0 and (" " .. hours .. "h") or "")
+end
+
+add { id = "medicineDuration", group = HEAL, label = "Duration per dose", unit = "minutes", text = medicineTime,
+    value = function(item, ctx)
+        local duration = F.medicineDuration(item, ctx)
+        if duration and allInfoShows("MedDuration", true) then return duration end
+    end }
+add { id = "medicineWait", group = HEAL, label = "First dose takes effect in", unit = "minutes", text = medicineTime,
+    value = function(item, ctx)
+        local wait = F.medicineWait(item, ctx)
+        if wait and allInfoShows("MedWait", true) then return wait end
+    end }
+add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = true,
+    value = function(item)
+        if F.antibioticPower(item) and allInfoShows("MedEffect", true) then return "Holds zombie fever" end
+        local rate, stat = F.medicineRate(item)
+        if rate and allInfoShows("MedEffect", true) then
+            return (rate > 0 and "+" or "") .. trim(string.format("%.2f", rate)) .. " " .. stat .. " / game min"
+        end
+    end }
+
+local painFreeze = { "PainFreeze", "Wound pain stops being recalculated while it lasts" }
+local sleepCancels = { "SleepCancels", "Sleeping cancels the effect" }
+local drunkHalf = { "DrunkHalf", "Half the strength above 10 intoxication" }
+local medicineDetails = {
+    Pills = { painFreeze, { "DrunkThird", "A third of the strength above 10 intoxication" } },
+    PillsBeta = { { "BetaIncoming", "Incoming panic falls by 30% per pill, down to zero" }, drunkHalf, sleepCancels },
+    PillsAntiDep = { { "FirstDoseOnly", "Only the first dose has to wait" }, drunkHalf },
+    PillsSleepingTablets = { sleepCancels, { "Overdose", "Overdose: 10 pills cost 40 health, 11 cost 80, 12 kill", "bad" },
+        { "DrunkDouble", "Each pill counts double above 10 intoxication" } },
+    Antibiotics = { { "AntibioticFreeze", "Holds the fever without curing it" },
+        { "NoStacking", "A second dose resets the clock" } },
+}
+add { id = "medicineDetails", group = HEAL, label = "Details", list = true, minor = true,
+    value = function(item)
+        local details = medicineDetails[F.antibioticPower(item) and "Antibiotics" or F.medicineType(item)]
+        if not details or not allInfoShows("MedicineDetail", false) then return nil end
+        local rows = {}
+        for _, detail in ipairs(details) do
+            rows[#rows + 1] = { text = text("UI_AllInfo_med_" .. detail[1], detail[2]):gsub("%%%%", "%%"), tone = detail[3] }
+        end
+        return rows
+    end }
+add { id = "caffeineFatigue", group = HEAL, label = "Fatigue per dose", value = F.caffeineFatigue,
+    neutral = 0, signed = true, better = -1, text = signedFluid }
+add { id = "caffeineStress", group = HEAL, label = "Stress per dose",
+    value = function(item)
+        if F.medicineType(item) ~= "PillsVitamins" then return nil end
+        local stress = number(call(item, "getStressChange"))
+        return stress and stress * 100 or nil
+    end, neutral = 0, signed = true, better = -1, text = signedFluid }
+
 -- Fishing ----------------------------------------------------------------
 
 local FISH = text("Tooltip_fishing_info", "Fishing")
@@ -579,9 +763,6 @@ add { id = "weight", group = ITEM, label = text("Tooltip_item_Weight", "Weight")
     end }
 add { id = "burnTime", group = ITEM, kind = function(item) return F.fuel(item) ~= nil end, label = "Burns for",
     value = F.fuel, unit = "minutes", minor = true }
-add { id = "fluid", group = ITEM, kind = function(item) return F.fluidCapacity(item) ~= nil end, label = "Holds",
-    value = F.fluidCapacity, text = F.fluidText }
-
 function Catalog.notes(item, ctx) return F.notes(item, ctx) end
 
 return Catalog

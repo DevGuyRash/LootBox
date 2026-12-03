@@ -107,17 +107,6 @@ function F.battery(item)
     return nil
 end
 
-function F.fluidCapacity(item)
-    local fluid = call(item, "getFluidContainerFromSelfOrWorldItem") or call(item, "getFluidContainer")
-    if not fluid then return nil end
-    return number(call(fluid, "getCapacity"))
-end
-function F.fluidText(value, item)
-    local fluid = call(item, "getFluidContainerFromSelfOrWorldItem") or call(item, "getFluidContainer")
-    local amount = fluid and number(call(fluid, "getAmount")) or 0
-    return string.format("%.2f / %.2f L", amount, value):gsub("%.?0+ ", " "):gsub("%.?0+ L$", " L")
-end
-
 -- Fishing (shared/Fishing) ---------------------------------------------------
 
 local function fishing() return type(Fishing) == "table" and Fishing or nil end
@@ -1077,6 +1066,229 @@ function F.notes(item, ctx)
     local bookNote = F.bookNote(item, ctx)
     if bookNote then notes[#notes + 1] = bookNote end
     return notes
+end
+
+-- Fluids (FluidContainer.DoTooltip and IsoGameCharacter.DrinkFluid) ---------
+
+function F.fluid(item, ctx)
+    if ctx.fluid == nil then
+        ctx.fluid = call(item, "getFluidContainerFromSelfOrWorldItem") or call(item, "getFluidContainer")
+            or call(call(item, "getWorldItem"), "getFluidContainer") or false
+    end
+    return ctx.fluid or nil
+end
+
+local function fluidColor(color)
+    local r, g, b = call(color, "getR"), call(color, "getG"), call(color, "getB")
+    if r and g and b then return { r = r, g = g, b = b, a = 1 } end
+end
+
+local function fluidParts(sample)
+    local parts = {}
+    for index = 0, sample:size() - 1 do
+        local fluid = sample:getFluid(index)
+        local instance = call(sample, "getFluidInstance", index)
+        parts[#parts + 1] = { name = fluid:getTranslatedName(), share = sample:getPercentage(index),
+            tone = fluidColor(call(instance, "getColor") or fluid:getColor()), fluid = fluid, order = index }
+    end
+    return parts
+end
+
+local function taintTextEnabled()
+    local options = getSandboxOptions and getSandboxOptions()
+    local option = call(options, "getOptionByName", "EnableTaintedWaterText")
+    return call(option, "getValue") == true
+end
+
+local function liquidParts(item, ctx)
+    if ctx.liquidParts == nil then
+        local fluid = F.fluid(item, ctx)
+        if not fluid or fluid:isEmpty() then
+            ctx.liquidParts = false
+        elseif has(fluid, "createFluidSample") then
+            local sample = fluid:createFluidSample()
+            local ok, parts = pcall(fluidParts, sample)
+            sample:release()
+            ctx.liquidParts = ok and parts or false
+        end
+    end
+    return ctx.liquidParts or nil
+end
+
+function F.fluidContents(item, ctx)
+    if ctx.fluidContents ~= nil then return ctx.fluidContents end
+    local parts = liquidParts(item, ctx)
+    if not parts or #parts == 0 then return nil end
+    local first, second = parts[1], parts[2]
+    if #parts == 1 or (#parts == 2 and first.name == second.name) then
+        ctx.fluidContents = { { name = first.name, share = 1, tone = first.tone } }
+        return ctx.fluidContents
+    end
+    table.sort(parts, function(a, b)
+        if a.name ~= b.name then return a.name < b.name end
+        return a.order < b.order
+    end)
+    local mergeNames, contents = not taintTextEnabled(), {}
+    for _, part in ipairs(parts) do
+        local last = contents[#contents]
+        if mergeNames and last and last.name == part.name then
+            last.share = last.share + part.share
+        else
+            contents[#contents + 1] = { name = part.name, share = part.share, tone = part.tone }
+        end
+    end
+    ctx.fluidContents = contents
+    return contents
+end
+
+function F.fluidFill(item, ctx)
+    local fluid = F.fluid(item, ctx)
+    local amount, capacity = number(call(fluid, "getAmount")), number(call(fluid, "getCapacity"))
+    if not amount or not capacity then return nil end
+    local contents = ctx.fluidContents
+    local tone = contents and #contents == 1 and contents[1].tone or fluidColor(call(fluid, "getColor"))
+    return { amount = amount, capacity = capacity, tone = tone }
+end
+
+-- The stock red warning also covers non-water poisons with an active effect.
+function F.fluidTainted(item, ctx)
+    local fluid = F.fluid(item, ctx)
+    if not fluid or not call(fluid, "isPoisonous") then return nil end
+    local effect = call(fluid, "getPoisonEffect")
+    if (number(call(effect, "getLevel")) or 0) <= 0 then return nil end
+    if call(fluid, "isTainted") and taintTextEnabled() then return true end
+    local taintedWater = FluidType and FluidType.TaintedWater
+    for _, part in ipairs(liquidParts(item, ctx) or {}) do
+        if part.fluid:getFluidType() ~= taintedWater and part.fluid:isPoisonous() then return true end
+    end
+end
+
+function F.fluidProperty(item, ctx, getter)
+    if ctx.fluidProperties == nil then
+        local fluid = F.fluid(item, ctx)
+        ctx.fluidProperties = fluid and not fluid:isEmpty() and fluid:getProperties() or false
+    end
+    return ctx.fluidProperties and number(call(ctx.fluidProperties, getter)) or nil
+end
+
+function F.fluidPoison(item, ctx)
+    local fluid = F.fluid(item, ctx)
+    if not call(fluid, "isTaintedStatusKnown") then return nil end
+    local poison = F.fluidProperty(item, ctx, "getPoison")
+    if not poison or poison <= 0 then return nil end
+    local tainted = fluid:isTainted()
+    if tainted then poison = poison * 0.75 end
+    if trait(ctx.chr, "IRON_GUT") then
+        if tainted then return 0 end
+        if not fluid:isPrimaryFluidType("Bleach") then return poison / 2 end
+    elseif trait(ctx.chr, "WEAK_STOMACH") then
+        return poison * (tainted and 1.2 or 2)
+    end
+    return poison
+end
+
+-- BodyDamage.JustDrankBoozeFluid runs after the hunger change for each sip.
+function F.fluidAlcohol(item, ctx)
+    local alcohol = F.fluidProperty(item, ctx, "getAlcohol")
+    if not alcohol or alcohol <= 0 then return nil end
+    local body = call(ctx.chr, "getBodyDamage")
+    return alcohol * (number(call(body, "getDrunkIncreaseValue")) or 400)
+end
+
+function F.fluidAlcoholAtHunger(item, ctx)
+    local base = F.fluidAlcohol(item, ctx)
+    if not base then return nil end
+    local stats = call(ctx.chr, "getStats")
+    local hunger = CharacterStat and number(call(stats, "get", CharacterStat.HUNGER))
+    if not hunger then return nil end
+    hunger = clamp(hunger + (F.fluidProperty(item, ctx, "getHungerChange") or 0), 0, 1)
+    if hunger > 0.8 then return base * 1.1 end
+    if hunger > 0.6 then return base * 1.25 end
+end
+
+function F.fluidDebug(item, ctx)
+    local fluid = F.fluid(item, ctx)
+    local core = getCore and getCore()
+    return call(core, "getDebug") and fluid and not fluid:isEmpty() and fluid or nil
+end
+
+function F.fluidCategories(item, ctx)
+    if not F.fluidDebug(item, ctx) then return nil end
+    local all = FluidCategory and FluidCategory.getList()
+    if not all then return nil end
+    local names = {}
+    local parts = liquidParts(item, ctx) or {}
+    for index = 0, all:size() - 1 do
+        local category = all:get(index)
+        for _, part in ipairs(parts) do
+            if part.fluid:isCategory(category) then
+                names[#names + 1] = category:getName()
+                break
+            end
+        end
+    end
+    if #names == 0 then return nil end
+    table.sort(names)
+    return table.concat(names, ", ")
+end
+
+-- Medicine (BodyDamage.JustTookPill, IsoGameCharacter and GameTime) ----------
+
+local PILLS = {
+    Pills = { duration = 5400, rate = -0.023333333, stat = "Pain" },
+    PillsBeta = { duration = 6600, rate = -0.6, stat = "Panic" },
+    PillsAntiDep = { duration = 6600, rate = -0.03, stat = "Unhappiness" },
+    PillsSleepingTablets = { duration = 6600, rate = 0.0016666667 * 0.1 * 100, stat = "Fatigue" },
+}
+
+function F.medicineType(item)
+    if not instanceof(item, "DrainableComboItem") then return nil end
+    return call(item, "getType")
+end
+
+local function dayMinutes()
+    local options = getSandboxOptions and getSandboxOptions()
+    local day = number(call(options, "getDayLengthMinutes"))
+    if day and day > 0 then return day end
+end
+
+function F.antibioticPower(item)
+    local power = instanceof(item, "Food") and number(call(item, "getReduceInfectionPower"))
+    if power and power > 0 then return power end
+end
+
+function F.medicineDuration(item, ctx)
+    local pill, power = PILLS[F.medicineType(item)], F.antibioticPower(item)
+    if not pill and not power then return nil end
+    local day = dayMinutes()
+    if not day then return nil end
+    if pill then return pill.duration * 0.8 / day end
+    -- Infection power drains on the full game multiplier.
+    local body = call(ctx.chr, "getBodyDamage")
+    local growth = number(call(body, "getInfectionGrowthRate")) or 0.001
+    if growth > 0 then return power / (growth * 120 * day) * 60 end
+end
+
+function F.medicineWait(item, ctx)
+    if F.medicineType(item) ~= "PillsAntiDep" or (number(call(ctx.chr, "getDepressEffect")) or 0) > 0 then return nil end
+    local day = dayMinutes()
+    return day and 10000 * 0.8 / day or nil
+end
+
+function F.medicineRate(item)
+    local pill = PILLS[F.medicineType(item)]
+    if not pill then return nil end
+    local day = dayMinutes()
+    if day then return pill.rate * 1.25 * day, pill.stat end
+end
+
+function F.caffeineFatigue(item, ctx)
+    if F.medicineType(item) ~= "PillsVitamins" then return nil end
+    local fatigue = number(call(item, "getFatigueChange"))
+    if not fatigue then return nil end
+    local stats = call(ctx.chr, "getStats")
+    local drunk = CharacterStat and number(call(stats, "get", CharacterStat.INTOXICATION))
+    return fatigue * (drunk and drunk > 10 and 50 or 100)
 end
 
 return F
