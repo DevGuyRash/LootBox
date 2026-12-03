@@ -1,18 +1,17 @@
-LootBox 0.10.11
+LootBox 0.10.12
 
-The item card now shows everything the game knows about an item, on its own, whatever other tooltip mods you run.
+One card instead of two: the item card now shows in place of the game's tooltip.
 
 ### What's changed
 
-- The item card covers every kind of item in full: food freshness, cooking and nutrition, weapon combat and wear, guns and their parts, clothing protection and stomp, fluids, medicine, books and tapes, lights and batteries, fishing gear, seeds and bags. Each row comes from the game's own numbers and follows the game's own rules.
-- The card reads only the game. It shows the same rows with or without other tooltip mods, so you can remove a mod that repeats this information and lose nothing. A mod's own lines still show in the tooltip beside the card.
-- Values read one way everywhere: durations in days and hours from a day up, small percentages to two places, fluids as the game writes them, and no change shown where the two items read the same.
-- The card finds a spot clear of the tooltip and of boxes other mods draw beside it, never runs off screen, wraps long names, and says how many lines did not fit.
-- A gas mask's fitted filter no longer throws an error.
-- An empty right-click menu no longer counts as open, so Escape opens the pause menu as usual.
+- Hovering an item shows only the item card, where the game's tooltip used to be. The card has every line the game's tooltip shows, including encumbrance, so every item now gets one. It keeps clear of the pointer, and with a controller it sits above the window like the tooltip did.
+- With the card as your only tooltip, rows that read the same as what you hold are no longer folded behind Shift, and long lists such as a magazine's recipes are shown in full.
+- The game's tooltip still shows where the card cannot give every line: tooltips beside a right-click menu, crafting-bench slots, and the few items whose material and hit points the game keeps from mods (beer bottles and cans). If the card ever fails to draw, the game's tooltip appears instead.
+- A tape you have both watched and heard now says both.
+- Lines other mods add to the game's tooltip are hidden along with it. Turn this off under Settings > Storage: **Show the item card instead of the game's tooltip** to have the card beside the tooltip as before.
 
 ### Verification
 
-96 of 96 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, including a test that the card is identical with and without six popular tooltip mods switched on, and a check that every text the card shows exists in the game's own translations. Played in a test world: cards for ammunition, a knife, an apple and an axe drew beside the tooltip with no errors. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
+96 of 96 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Every line the game's item tooltip can draw was checked against the card in the game's own code. Played in a test world: an apple, a shotgun, shells and bleach each showed only the card, clear of the pointer, with no errors. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
