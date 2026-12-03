@@ -659,6 +659,7 @@ function World:name(container)
     return Storage.plainName(container)
 end
 
+-- id, when given, is the item's id resolved in this same step, never kept across ticks.
 function World:describe(item, id)
     id = id or self:itemId(item)
     return {fullType = tostring(call(item, "getFullType") or ""), categoryId = Catalog.categoryId(item),

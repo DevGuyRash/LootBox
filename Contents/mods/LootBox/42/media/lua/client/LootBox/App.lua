@@ -1007,8 +1007,7 @@ local ESCAPE_GRACE_MS = 1000
 local escapeSpentAt = {}
 local function closing(playerIndex)
     if getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry() then return true end
-    local menu = getPlayerContextMenu and getPlayerContextMenu(playerIndex)
-    if menu and menu.isAnyVisible and menu:isAnyVisible() then return true end
+    if require("LootBox/MenuKit").open(playerIndex) then return true end
     if App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true then return true end
     return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
 end

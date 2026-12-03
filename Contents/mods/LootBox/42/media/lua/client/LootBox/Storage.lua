@@ -172,6 +172,7 @@ local function score(entry)
         (entry.closeness <= 1 and 0 or entry.similar * 10) + entry.rank
 end
 
+-- descriptor, when given, is World:describe(item) taken in this same step, never kept across ticks.
 function Storage:storageFor(item, pass, destination, descriptor)
     if not pass.graph or not pass.storages or not pass.storages[1] then return {} end
     descriptor = descriptor or self:describe(item)
@@ -198,6 +199,7 @@ end
 -- In storage, or in a bag or kit that is. The player's own bags are labelled for what they bring
 -- home: only a label for that item or its kind makes one its place, and loot in one labelled by
 -- category waits there for storage that stays put (a half step looser).
+-- descriptor, when given, is World:describe(item) taken in this same step, never kept across ticks.
 function Storage:placement(item, destination, graph, descriptor)
     descriptor = descriptor or self:describe(item)
     local container, found = call(item, "getContainer"), nil
@@ -238,6 +240,7 @@ end
 
 -- Where it may go from where it lies, best first. What has a place moves on only to a closer one.
 -- Something of the player's own whose place is a bag they carry stays with them.
+-- descriptor, when given, is World:describe(item) taken in this same step, never kept across ticks.
 function Storage:placesFor(item, pass, destination, mine, descriptor)
     descriptor = descriptor or self:describe(item)
     local placed, result = self:placement(item, destination, pass.graph, descriptor), {}
@@ -256,6 +259,7 @@ function Storage:placesFor(item, pass, destination, mine, descriptor)
     return result, placed
 end
 
+-- descriptor, when given, is World:describe(item) taken in this same step, never kept across ticks.
 function Storage:homes(item, descriptor)
     local places, placed = self:placesFor(item, self:glance(), nil, self:owns(call(item, "getContainer")), descriptor)
     if not placed then return places, false end
