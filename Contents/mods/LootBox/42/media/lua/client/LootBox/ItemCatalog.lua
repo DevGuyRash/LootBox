@@ -44,7 +44,7 @@ end
 
 local function weaponKind(item)
     if call(item, "isRanged") then return "firearm" end
-    if F.rod(item) then return "rod" end
+    if F.isRod(item) then return "rod" end
     if (number(call(item, "getExplosionPower")) or 0) > 0 or (number(call(item, "getFireRange")) or 0) > 0
         or (number(call(item, "getSmokeRange")) or 0) > 0 then return "explosive" end
     return "melee"
@@ -518,16 +518,18 @@ add { id = "readUnhappy", group = READ, kind = "literature", label = "Unhappines
 -- Light, power, uses ------------------------------------------------------
 
 local USE = "Use"
-add { id = "uses", group = USE, kind = function(item) return F.uses(item) ~= nil end, label = "Uses left",
+add { id = "charge", group = USE, kind = "drainable", label = text("IGUI_invpanel_Remaining", "Remaining"),
+    value = F.drainableCharge, unit = "share", better = 1, bar = 1, health = true }
+add { id = "uses", group = USE, kind = "drainable", label = "Uses left",
     value = F.uses, text = F.usesText, better = 1, bar = F.usesMax, health = true }
-add { id = "lightDistance", group = USE, kind = function(item) return F.light(item) ~= nil end, label = "Light reach", short = "light reach",
+add { id = "lightDistance", group = USE, label = "Light reach", short = "light reach",
     value = F.light, unit = "tiles", better = 1, neutral = 0, weight = 4 }
-add { id = "lightStrength", group = USE, kind = function(item) return F.light(item) ~= nil end, label = "Brightness",
+add { id = "lightStrength", group = USE, label = "Brightness",
     value = F.lightStrength, better = 1, neutral = 0 }
-add { id = "lightHours", group = USE, kind = function(item) return F.lightHours(item) ~= nil end, label = "Light lasts",
+add { id = "lightHours", group = USE, kind = "drainable", label = function(item) return F.light(item) and "Light lasts" or "Lasts while in use" end,
     value = F.lightHours, unit = "hours", better = 1 }
-add { id = "beam", group = USE, kind = function(item) return F.beam(item) ~= nil end, label = "Beam width",
-    value = F.beam, text = function(v) return math.floor(v + 0.5) .. " degrees" end, better = 1 }
+add { id = "beam", group = USE, label = "Beam width",
+    value = F.beam, text = function(v) return type(v) == "number" and math.floor(v + 0.5) .. " degrees" or v end, better = 1 }
 add { id = "radioHours", group = USE, kind = "radio", label = "Battery lasts", value = F.radioHours, unit = "hours", better = 1 }
 add { id = "radioRange", group = USE, kind = "radio", label = "Talks to", value = F.radioRange, unit = "tiles", better = 1 }
 add { id = "battery", group = USE, kind = function(item) return F.battery(item) ~= nil end, label = "Battery", value = F.battery, unit = "share", better = 1, bar = 1, health = true }
@@ -544,24 +546,47 @@ add { id = "infection", group = HEAL, label = "Fights infection", value = getter
 -- Fishing ----------------------------------------------------------------
 
 local FISH = text("Tooltip_fishing_info", "Fishing")
-add { id = "fishTension", group = FISH, kind = function(item) return F.rod(item) ~= nil end, label = "Holds high tension", short = "line strength",
+local function preciseShare(v) return Catalog.format(v * 100, "percent") end
+add { id = "rodCoefficient", group = FISH, label = "Rod tension", value = F.rod, unit = "times", better = 1 }
+add { id = "fishTension", group = FISH, label = "Holds high tension", short = "line strength",
     value = F.rodTension, better = 1, weight = 5, text = function(v) return math.floor(v + 0.5) .. " ticks" end }
-add { id = "fishLine", group = FISH, kind = function(item) return F.rod(item) ~= nil end, label = text("Tooltip_fishing_line", "Line"),
+add { id = "rodBreaks", group = FISH, label = "Breaks into", value = F.rodBreakProduct }
+add { id = "fishLine", group = FISH, label = text("Tooltip_fishing_line", "Line"),
     value = F.rodLine, always = true }
-add { id = "fishLineCondition", group = FISH, kind = function(item) return F.rodLineCondition(item) ~= nil end,
+add { id = "fishLineCondition", group = FISH,
     label = text("Tooltip_fishing_line_Condition", "Line condition"), value = F.rodLineCondition, unit = "share", better = 1, bar = 1, health = true }
-add { id = "fishHook", group = FISH, kind = function(item) return F.rod(item) ~= nil end, label = text("Tooltip_fishing_hook", "Hook"),
+add { id = "rodLineWear", group = FISH, label = "Fitted line wear per tug", value = F.rodLineWear, unit = "share", text = preciseShare, better = -1 }
+add { id = "fishHook", group = FISH, label = text("Tooltip_fishing_hook", "Hook"),
     value = F.rodHook, always = true }
-add { id = "fishBait", group = FISH, kind = function(item) return F.rod(item) ~= nil end, label = text("Tooltip_fishing_bait", "Bait"),
+add { id = "fishBait", group = FISH, label = text("Tooltip_fishing_bait", "Bait"),
     value = F.rodBait, always = true }
-add { id = "lure", group = FISH, kind = function(item) return F.lure(item) ~= nil end, label = "As bait", value = F.lureText }
-add { id = "tackle", group = FISH, kind = function(item) return F.tackle(item) ~= nil end, label = "On a rod", value = F.tackleText }
+add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
+add { id = "tackle", group = FISH, label = "On a rod", value = F.tackleText }
+add { id = "lineWear", group = FISH, label = "Line wear per tug", value = F.looseLineWear, unit = "share", text = preciseShare, better = -1 }
+add { id = "hookChance", group = FISH, label = "Hook bite chance", value = F.looseHookChance, unit = "times", better = 1 }
+add { id = "fishingLure", group = FISH, label = "Fishing lure", value = function(item)
+    if call(item, "isFishingLure") then return "Yes" end
+end, minor = true }
+
+local function sameList(a, b)
+    if #a ~= #b then return false end
+    for index, entry in ipairs(a) do if entry.text ~= b[index].text then return false end end
+    return true
+end
+add { id = "riverTargets", group = FISH, label = "Bait for river fish", list = true, equal = sameList,
+    value = function(item, ctx) return F.baitTargets(item, ctx, "isRiver") end }
+add { id = "lakeTargets", group = FISH, label = "Bait for lake fish", list = true, equal = sameList,
+    value = function(item, ctx) return F.baitTargets(item, ctx, "isLake") end }
+add { id = "trapPrey", group = "Trapping", kind = "food", label = "Attracts", value = F.trapPrey, wrap = true }
 
 -- Growing ----------------------------------------------------------------
 
 local GROW = "Growing"
 add { id = "growDays", group = GROW, label = "Grows in", value = F.growDays, unit = "days" }
-add { id = "sow", group = GROW, label = "Sow in", value = F.sowMonths }
+add { id = "growStage", group = GROW, label = "Growth stage", value = F.seedStageHours, unit = "hours" }
+add { id = "sow", group = GROW, label = "Sow in", value = F.sowMonths, wrap = true }
+add { id = "bestMonths", group = GROW, label = "Best months", value = F.bestMonths, wrap = true }
+add { id = "riskyMonths", group = GROW, label = "Risky months", value = F.riskyMonths, wrap = true }
 add { id = "plantWater", group = GROW, label = "Needs water", value = F.plantWater, unit = "percent" }
 
 -- Everything -------------------------------------------------------------
@@ -577,10 +602,78 @@ add { id = "weight", group = ITEM, label = text("Tooltip_item_Weight", "Weight")
         if where == "attached" then return Catalog.number(carried) .. " (" .. Catalog.number(v) .. " " .. text("Tooltip_item_Unattached", "unattached") .. ")" end
         return Catalog.number(v) .. " (" .. Catalog.number(carried) .. " " .. text("Tooltip_item_Equipped", "equipped") .. ")"
     end }
-add { id = "burnTime", group = ITEM, kind = function(item) return F.fuel(item) ~= nil end, label = "Burns for",
-    value = F.fuel, unit = "minutes", minor = true }
+add { id = "burnTime", group = ITEM, label = "Burns for", value = F.fuel, unit = "minutes", minor = true }
+add { id = "fuelPotential", group = ITEM, label = "Fuel potential", value = function(item)
+    if not F.fuel(item) then return F.fuelPotential(item) end
+end, unit = "minutes" }
 add { id = "fluid", group = ITEM, kind = function(item) return F.fluidCapacity(item) ~= nil end, label = "Holds",
     value = F.fluidCapacity, text = F.fluidText }
+
+add { id = "category", group = ITEM, label = "Category", value = F.itemCategory }
+add { id = "itemTooltip", group = ITEM, label = "Details", value = F.tooltipText, wrap = true }
+add { id = "itemMod", group = ITEM, label = "Mod", value = F.itemModName, minor = true, wrap = true,
+    tone = function() return { r = 0.39, g = 0.58, b = 0.93, a = 1 } end }
+add { id = "lootSenseTag", group = ITEM, label = "LootSense tag", value = F.lootSenseTag,
+    text = function(value) return value.text end, tone = function(value) return value.tone end,
+    equal = function(a, b) return a.text == b.text end }
+add { id = "researchable", group = "Crafting", label = "Researchable", value = F.researchable,
+    text = function(v) return v .. (v == 1 and " recipe" or " recipes") end, tone = function() return "good" end }
+
+local function notice(id, group, label, predicate, tone)
+    add { id = id, group = group, label = label, value = function(item, ctx)
+        if predicate(item, ctx) then return "Yes" end
+    end, tone = function() return tone end }
+end
+notice("favoriteInput", "Crafting", "Favorite recipe input", F.favoriteInput, "good")
+notice("noRecipes", "Crafting", "Excluded from recipes", function(item, ctx)
+    return ctx.chr and call(item, "isNoRecipes", ctx.chr)
+end, "bad")
+notice("unwanted", ITEM, "Unwanted", function(item, ctx)
+    return ctx.chr and call(item, "isUnwanted", ctx.chr)
+end, "bad")
+notice("noSprint", USE, "Cannot sprint while equipped", function(item)
+    return call(item, "isEquippedNoSprint")
+end, "bad")
+
+add { id = "forageFocus", group = "Foraging", label = "Search focus", value = F.forageFocus, wrap = true }
+add { id = "remoteID", group = USE, label = "Remote controller ID", value = F.remoteID, unit = "whole" }
+add { id = "wetCooldown", group = ITEM, label = "Wetness", value = F.itemWetness, unit = "share", bar = 1 }
+add { id = "fatigueEffect", group = function(item) return instanceof(item, "Food") and EAT or USE end,
+    label = "Fatigue", value = getter("getFatigueChange"), unit = "share", neutral = 0, signed = true, better = -1,
+    text = function(v) return (v > 0 and "+" or "") .. preciseShare(v) end }
+add { id = "genericCondition", group = DURABILITY, kind = function(item) return not instanceof(item, "InventoryContainer") end,
+    label = function(item)
+        return call(item, "hasHeadCondition") and text("Tooltip_weapon_HandleCondition", "Handle condition")
+            or text("Tooltip_weapon_Condition", "Condition")
+    end,
+    value = F.genericCondition, text = F.conditionText, better = 1, bar = F.conditionMax, health = true }
+add { id = "genericSharpness", group = DURABILITY, label = text("Tooltip_weapon_Sharpness", "Sharpness"),
+    value = F.genericSharpness, unit = "share", better = 1, bar = 1, health = true }
+local function genericRepair(item) return not instanceof(item, "HandWeapon") or F.isRod(item) end
+add { id = "genericRepaired", group = DURABILITY, kind = genericRepair, label = function(item)
+    return call(item, "hasTimesHeadRepaired") and "Handle repairs" or "Repaired"
+end, value = F.repaired, unit = "whole", neutral = 0, minor = true }
+add { id = "genericHeadRepaired", group = DURABILITY, kind = genericRepair, label = "Head repairs", value = function(item)
+    if call(item, "hasTimesHeadRepaired") then return number(call(item, "getTimesHeadRepaired")) end
+end, unit = "whole", neutral = 0, minor = true }
+add { id = "partCapacity", group = ITEM, label = "Capacity", value = F.partCapacity, text = function(v, item)
+    local amount = number(call(item, "getItemCapacity"))
+    if amount and amount > -1 then return Catalog.number(amount) .. " / " .. Catalog.number(v) end
+    return Catalog.number(v)
+end }
+add { id = "attributes", group = ITEM, label = "Attributes", value = F.attributes, list = true, equal = sameList }
+add { id = "material", group = DURABILITY, label = "Material", value = F.durabilityMaterial }
+add { id = "hitPoints", group = DURABILITY, label = "Hit points", value = F.durabilityHitPoints }
+add { id = "compass", group = USE, label = "Compass", value = F.compass, wrap = true }
+add { id = "clock", group = "Clock", label = "Current time", value = F.clockTime, always = true }
+add { id = "alarm", group = "Clock", label = "Alarm time", value = F.alarmTime }
+add { id = "animalType", group = "Animal", label = "Type", value = F.animalType }
+add { id = "animalSex", group = "Animal", label = "Sex", value = F.animalSex }
+add { id = "animalAge", group = "Animal", label = "Age", value = F.animalAge }
+add { id = "animalHealth", group = "Animal", label = "Health", value = F.animalHealth }
+add { id = "animalAppearance", group = "Animal", label = "Appearance", value = F.animalAppearance, wrap = true }
+add { id = "animalStress", group = "Animal", label = "Stress", value = F.animalStress, unit = "whole" }
+add { id = "animalAcceptance", group = "Animal", label = "Acceptance", value = F.animalAcceptance, unit = "whole" }
 
 function Catalog.notes(item, ctx) return F.notes(item, ctx) end
 

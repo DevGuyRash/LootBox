@@ -26,6 +26,11 @@ local function nameOf(fullTypeName)
 end
 F.nameOf = nameOf
 
+local function itemTag(item, name)
+    local tag = ItemTag and ItemTag[name]
+    return tag ~= nil and call(item, "hasTag", tag) == true
+end
+
 -- "2 fewer hits to fell a tree"
 function F.fewer(mine, other, unit, what)
     local change = math.floor(math.abs(mine - other) + 0.5)
@@ -71,7 +76,7 @@ end
 
 -- Uses left on anything the game counts in uses: a lighter, a battery, a roll of tape.
 function F.uses(item)
-    if not instanceof(item, "DrainableComboItem") then return nil end
+    if not instanceof(item, "DrainableComboItem") or itemTag(item, "HIDE_REMAINING") then return nil end
     local current = number(call(item, "getCurrentUses"))
     if current == nil then
         local float, delta = number(call(item, "getCurrentUsesFloat")), number(call(item, "getUseDelta"))
@@ -87,7 +92,7 @@ end
 
 -- How far a light reaches, for items that give light.
 function F.light(item)
-    if has(item, "canEmitLight") and not item:canEmitLight() then return nil end
+    if not instanceof(item, "DrainableComboItem") and has(item, "canEmitLight") and not item:canEmitLight() then return nil end
     local distance = number(call(item, "getLightDistance"))
     if not distance or distance <= 0 then return nil end
     return distance
@@ -130,6 +135,10 @@ function F.rod(item)
     return data.rods[kind]
 end
 
+function F.isRod(item)
+    return F.rod(item) ~= nil or itemTag(item, "FISHING_ROD")
+end
+
 local function skill(ctx, name) return ctx and ctx.perk and ctx.perk(name) or 0 end
 
 -- How long the line holds under high tension before the fish gets away or
@@ -148,29 +157,30 @@ end
 local function modData(item) return call(item, "getModData") end
 
 function F.rodLine(item)
-    if not F.rod(item) then return nil end
+    if not F.isRod(item) then return nil end
     local data = modData(item)
     return nameOf(data and data.fishing_LineType or "Base.FishingLine")
 end
 
 -- The line's condition (FishingRod:damageLine), from 1 when new.
 function F.rodLineCondition(item)
-    if not F.rod(item) then return nil end
+    if not F.isRod(item) then return nil end
     local data = modData(item)
     return clamp(number(data and data.fishing_LineCondition) or 1, 0, 1)
 end
 
 function F.rodHook(item)
-    if not F.rod(item) then return nil end
+    if not F.isRod(item) then return nil end
     local data = modData(item)
     local hook = data and data.fishing_HookType
-    if not hook then return "None" end
-    local coeff = fishing().hook and fishing().hook[hook]
-    return nameOf(hook) .. (coeff and " (bites x" .. coeff .. ")" or "")
+    if not hook then return "None (bites x0)" end
+    local hooks = fishing() and fishing().hook
+    local coeff = hooks and hooks[hook] or 0
+    return nameOf(hook) .. " (bites x" .. coeff .. ")"
 end
 
 function F.rodBait(item)
-    if not F.rod(item) then return nil end
+    if not F.isRod(item) then return nil end
     local data = modData(item)
     return data and data.fishing_Lure and nameOf(data.fishing_Lure) or "None"
 end
@@ -186,6 +196,7 @@ end
 function F.lure(item)
     local data, kind = fishing(), fullType(item)
     if not data or not kind or not data.lure then return nil end
+    if data.lure.All then return data.lure.All[kind] end
     for _, group in pairs(data.lure) do
         if type(group) == "table" and group[kind] then return group[kind] end
     end
@@ -193,6 +204,7 @@ function F.lure(item)
 end
 function F.lureText(item, ctx)
     if not F.lure(item) then return nil end
+    if instanceof(item, "Food") and call(item, "isCooked") then return "Cooked, no longer fishing bait" end
     return string.format("used up on %d%% of catches", math.floor(eaten(fullType(item), ctx) * 100 + 0.5))
 end
 
@@ -208,6 +220,7 @@ function F.tackleText(item)
     local kind = F.tackle(item)
     if kind == "line" then
         local wear = fishing().line[fullType(item)]
+        if wear <= 0 then return nil end
         return string.format("line, frays after about %d tugs", math.floor(1 / wear + 0.5))
     elseif kind == "hook" then
         return "hook, bites x" .. fishing().hook[fullType(item)]
@@ -234,7 +247,7 @@ function F.plant(item, ctx)
     if not prop then return nil end
     local chr = ctx and ctx.chr
     local known = chr and prop.seasonRecipe and call(chr, "isRecipeActuallyKnown", prop.seasonRecipe)
-    if not known and skill(ctx, "Farming") < 6 then return nil end
+    if not (ISFarmingMenu and ISFarmingMenu.cheat) and not known and skill(ctx, "Farming") < 6 then return nil end
     return prop, name
 end
 
@@ -251,14 +264,27 @@ function F.growDays(item, ctx)
     return math.floor((prop.timeToGrow * (prop.harvestLevel or 1)) / 24 * factor)
 end
 
-function F.sowMonths(item, ctx)
+local function seasonPlant(item, ctx)
     local prop = cardPlant(item, ctx)
     if not prop or not prop.sowMonth then return nil end
     local option = getSandboxOptions and getSandboxOptions():getOptionByName("PlantGrowingSeasons")
     if option and option:getValue() ~= true then return nil end
+    return prop
+end
+
+local function monthText(values)
     local months = {}
-    for _, month in ipairs(prop.sowMonth) do months[#months + 1] = getText("Farming_Month_" .. month) end
+    for _, month in ipairs(values or {}) do months[#months + 1] = getText("Farming_Month_" .. month) end
+    if #months == 0 then return getTextOrNull and getTextOrNull("Farming_Tooltip_None") or "None" end
     return table.concat(months, ", ")
+end
+
+function F.sowMonths(item, ctx)
+    local prop = seasonPlant(item, ctx)
+    if prop then return monthText(prop.sowMonth) end
+    -- AllInfo's inventory row also shows the seed packet's months before you know its season.
+    prop = AllInfo and F.seed(item)
+    if prop and prop.sowMonth and #prop.sowMonth > 0 then return monthText(prop.sowMonth) end
 end
 
 function F.plantWater(item, ctx)
@@ -969,15 +995,20 @@ end
 
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
 
--- Hours of light left: one use per ten game minutes while on.
+-- Hours left at one use per ten game minutes while active in a hand or attached.
 function F.lightHours(item)
-    if not F.light(item) or not instanceof(item, "DrainableComboItem") or call(item, "isUseWhileEquiped") == false then return nil end
-    local uses = F.uses(item)
+    if not instanceof(item, "DrainableComboItem") then return nil end
+    local activates = call(item, "canBeActivated")
+    if activates == false or (activates == nil and not F.light(item)) then return nil end
+    local charge, delta = get(item, "getCurrentUsesFloat"), get(item, "getUseDelta")
+    if delta and delta <= 0 then return nil end
+    local uses = charge and delta and charge / delta or get(item, "getCurrentUses")
     return uses and uses / 6 or nil
 end
 -- How wide a torch's beam is, from its cone.
 function F.beam(item)
-    if not F.light(item) or not call(item, "isTorchCone") then return nil end
+    if not F.light(item) then return nil end
+    if not call(item, "isTorchCone") then return "All directions" end
     local dot = get(item, "getTorchDot")
     if not dot or dot <= -1 or dot >= 1 then return nil end
     return math.deg(math.acos(dot)) * 2
@@ -1008,10 +1039,336 @@ end
 -- How long it keeps a fire going, by the game's own fuel rules (ISCampingMenu).
 function F.fuel(item)
     local menu = ISCampingMenu
-    if type(menu) ~= "table" or not menu.isValidFuel or not menu.getFuelDurationForItem then return nil end
-    if not menu.isValidFuel(item) then return nil end
-    local minutes = number(menu.getFuelDurationForItem(item))
-    return minutes and minutes > 0 and minutes or nil
+    if not menu or not menu.isValidFuel or not menu.getFuelDurationForItem then return nil end
+    local ok, valid = pcall(menu.isValidFuel, item)
+    if ok and valid then
+        local measured, minutes = pcall(menu.getFuelDurationForItem, item)
+        if measured and number(minutes) and minutes > 0 then return minutes end
+    end
+end
+
+-- Misc item details ----------------------------------------------------------
+
+local function localized(key, fallback)
+    return getTextOrNull and getTextOrNull(key) or fallback
+end
+
+function F.drainableCharge(item)
+    if not instanceof(item, "DrainableComboItem") or itemTag(item, "HIDE_REMAINING") then return nil end
+    return get(item, "getCurrentUsesFloat")
+end
+
+function F.rodBreakProduct(item)
+    local data = fishing()
+    return data and data.breakRodReplacement and nameOf(data.breakRodReplacement[fullType(item)]) or nil
+end
+
+function F.rodLineWear(item)
+    if not F.isRod(item) then return nil end
+    local data, config = modData(item), fishing()
+    local line = data and data.fishing_LineType or "Base.FishingLine"
+    return config and config.line and number(config.line[line]) or nil
+end
+
+function F.looseLineWear(item)
+    local data = fishing()
+    return data and data.line and number(data.line[fullType(item)]) or nil
+end
+
+function F.looseHookChance(item)
+    local data = fishing()
+    return data and data.hook and number(data.hook[fullType(item)]) or nil
+end
+
+local function catchList(fishes, bait, limit, habitat)
+    local eligible, total = {}, 0
+    for _, fish in ipairs(fishes) do
+        local weight = fish.lure and number(fish.lure[bait])
+        if fish[habitat] and weight and weight > 0 and (not limit or not fish.maxWeight or fish.maxWeight <= limit) then
+            eligible[#eligible + 1] = { name = nameOf(fish.itemType), weight = weight, predator = fish.isPredator }
+            total = total + weight
+        end
+    end
+    table.sort(eligible, function(a, b)
+        if a.weight ~= b.weight then return a.weight > b.weight end
+        return a.name < b.name
+    end)
+    return eligible, total
+end
+
+-- Fish.generateFish draws from the weights for this water and Fishing level.
+function F.baitTargets(item, ctx, habitat)
+    local config = fishing()
+    if not config or not config.fishes or not F.lure(item) then return nil end
+    if instanceof(item, "Food") and call(item, "isCooked") then return nil end
+    local level = skill(ctx, "Fishing")
+    local limit = config.Utils and config.Utils.skillSizeLimit and config.Utils.skillSizeLimit[level]
+    local rows = { { text = "While reeling at Fishing " .. level, tone = "dim" } }
+    local fish, total = catchList(config.fishes, fullType(item), limit, habitat)
+    for _, candidate in ipairs(fish) do
+        local share = math.floor(candidate.weight / total * 100 + 0.5)
+        rows[#rows + 1] = { text = candidate.name .. " " .. share .. "%" .. (candidate.predator and " (reel only)" or "") }
+    end
+    if #fish == 0 then rows[#rows + 1] = { text = "None at your level", tone = "warn" } end
+    return rows
+end
+
+function F.trapPrey(item)
+    if not TrapAnimals or not instanceof(item, "Food") then return nil end
+    local kind, names = fullType(item), {}
+    for _, animal in ipairs(TrapAnimals) do
+        if animal.baits and animal.baits[kind] then
+            local key = animal.type == "squirrel" and "IGUI_ItemCat_Squirrel"
+                or animal.type == "bird" and "UI_AllInfo_trap_animal_bird" or "IGUI_Animal_Group_" .. animal.type
+            local fallback = animal.type:sub(1, 1):upper() .. animal.type:sub(2)
+            names[#names + 1] = localized(key, fallback)
+        end
+    end
+    return #names > 0 and table.concat(names, ", ") or nil
+end
+
+function F.seedStageHours(item, ctx)
+    local prop = cardPlant(item, ctx) or AllInfo and F.seed(item)
+    local hours = prop and number(prop.timeToGrow)
+    if not hours or hours <= 0 then return nil end
+    local option = getSandboxOptions and call(getSandboxOptions(), "getOptionByName", "FarmingSpeedNew")
+    local speed = get(option, "getValue")
+    return speed and speed > 0 and hours / speed or hours
+end
+
+function F.bestMonths(item, ctx)
+    local prop = seasonPlant(item, ctx)
+    return prop and monthText(prop.bestMonth) or nil
+end
+
+function F.riskyMonths(item, ctx)
+    local prop = seasonPlant(item, ctx)
+    return prop and monthText(prop.riskMonth) or nil
+end
+
+function F.fuelPotential(item)
+    local category, kind = call(item, "getCategory"), call(item, "getType")
+    local ratio = get(item, "getFireFuelRatio") or 0
+    local byCategory = campingFuelCategory and campingFuelCategory[category]
+    local byType = campingFuelType and campingFuelType[kind]
+    if not itemTag(item, "IS_FIRE_FUEL") and ratio <= 0 and (byCategory or 0) == 0 and (byType or 0) == 0 then return nil end
+    local helper = ISCampingMenu and ISCampingMenu.getFuelDurationForItem
+    if helper then
+        local ok, minutes = pcall(helper, item)
+        if ok and number(minutes) then return minutes > 0 and minutes or nil end
+    end
+    -- The camping tables can be absent on a client. Use any available cap.
+    if ratio <= 0 then
+        local light = instanceof(item, "Clothing") or instanceof(item, "Literature")
+            or instanceof(item, "InventoryContainer") or call(item, "IsMap")
+        ratio = light and 0.25 or 2 / 3
+    end
+    local weight = get(item, "getActualWeight")
+    if not weight then return nil end
+    local hours = weight * ratio
+    local cap = (campingLightFireCategory and campingLightFireCategory[category]) or byCategory
+        or (campingLightFireType and campingLightFireType[kind]) or byType
+    if cap then hours = math.min(hours, cap) end
+    return hours > 0 and hours * 60 or nil
+end
+
+local function timeText(hour, minute)
+    if hour and minute then return string.format("%d:%02d", hour, minute) end
+end
+
+function F.clockTime(item)
+    if not (instanceof(item, "AlarmClock") or instanceof(item, "AlarmClockClothing")) then return nil end
+    local clock = getGameTime and getGameTime()
+    local minutes = get(clock, "getMinutes")
+    return minutes and timeText(get(clock, "getHour"), math.floor(minutes / 10) * 10) or nil
+end
+
+function F.alarmTime(item)
+    if call(item, "isAlarmSet") then return timeText(get(item, "getHour"), get(item, "getMinute")) end
+end
+
+function F.animalType(item)
+    local kind = call(call(item, "getAnimal"), "getAnimalType")
+    return kind and localized("IGUI_AnimalType_" .. kind, kind) or nil
+end
+
+function F.animalSex(item)
+    local female = call(call(item, "getAnimal"), "isFemale")
+    if female == nil then return nil end
+    return female and localized("IGUI_Animal_Female", "Female") or localized("IGUI_Animal_Male", "Male")
+end
+
+local function animalCheat(ctx)
+    return call(ctx and ctx.chr, "isAnimalCheat") == true
+end
+
+function F.animalAge(item, ctx)
+    return call(call(item, "getAnimal"), "getAgeText", animalCheat(ctx), skill(ctx, "Husbandry"))
+end
+
+function F.animalHealth(item, ctx)
+    return call(call(item, "getAnimal"), "getHealthText", animalCheat(ctx), skill(ctx, "Husbandry"))
+end
+
+function F.animalAppearance(item, ctx)
+    return call(call(item, "getAnimal"), "getAppearanceText", animalCheat(ctx))
+end
+
+function F.animalStress(item, ctx)
+    if animalCheat(ctx) then return get(call(item, "getAnimal"), "getStress") end
+end
+
+function F.animalAcceptance(item, ctx)
+    if not animalCheat(ctx) then return nil end
+    local animal = call(item, "getAnimal")
+    if not call(animal, "isHeld") then return nil end
+    local owner = call(call(item, "getOutermostContainer"), "getParent")
+    if owner and instanceof(owner, "IsoPlayer") then return get(animal, "getAcceptanceLevel", owner) end
+end
+
+local compassKeys = { N = 9, NW = 8, W = 7, SW = 4, S = 1, SE = 2, E = 3, NE = 6 }
+local compassNames = { N = "North", NW = "Northwest", W = "West", SW = "Southwest", S = "South",
+    SE = "Southeast", E = "East", NE = "Northeast" }
+function F.compass(item)
+    if not itemTag(item, "COMPASS") or not call(item, "isInPlayerInventory") then return nil end
+    local owner = call(call(item, "getOutermostContainer"), "getParent")
+    local direction = tostring(call(owner, "getDir"))
+    local key = compassKeys[direction]
+    return key and localized("Tooltip_compass_" .. key, "Compass heading: " .. compassNames[direction] .. ".") or nil
+end
+
+function F.itemCategory(item)
+    local name = call(item, "getDisplayCategory") or call(item, "getCategory")
+    if not name or name == "" then return nil end
+    return localized("IGUI_ItemCat_" .. name, name)
+end
+
+function F.researchable(item, ctx)
+    if not ctx.chr then return nil end
+    local recipes = call(call(item, "getScriptItem"), "getResearchableRecipes", ctx.chr)
+    local count = get(recipes, "size")
+    return count and count > 0 and count or nil
+end
+
+function F.favoriteInput(item, ctx)
+    return ctx.chr and call(call(item, "getScriptItem"), "isFavouriteRecipeInput", ctx.chr) or nil
+end
+
+function F.forageFocus(item)
+    local categories = call(call(item, "getScriptItem"), "getForageFocusCategories")
+    local iterator = call(categories, "iterator")
+    local names = {}
+    while call(iterator, "hasNext") do
+        local name = iterator:next()
+        names[#names + 1] = localized("IGUI_SearchMode_Categories_" .. name, name)
+    end
+    table.sort(names)
+    return #names > 0 and table.concat(names, ", ") or nil
+end
+
+function F.tooltipText(item)
+    local key = call(item, "getTooltip")
+    if key and key ~= "" then return getText and getText(key) or key end
+end
+
+function F.remoteID(item)
+    local id = get(item, "getRemoteControlID")
+    return id ~= -1 and id or nil
+end
+
+function F.itemWetness(item)
+    if not call(item, "isWet") then return nil end
+    local cooldown = get(item, "getWetCooldown")
+    return cooldown and cooldown / 10000 or nil
+end
+
+function F.genericCondition(item)
+    if instanceof(item, "HandWeapon") or instanceof(item, "Clothing") then return nil end
+    local condition = F.condition(item)
+    if not condition then return nil end
+    if condition < F.conditionMax(item) or (get(item, "getMechanicType") or 0) > 0 or itemTag(item, "SHOW_CONDITION") then
+        return condition
+    end
+end
+
+function F.genericSharpness(item)
+    if not instanceof(item, "HandWeapon") and call(item, "hasSharpness") then return get(item, "getSharpness") end
+end
+
+function F.partCapacity(item)
+    local capacity = get(item, "getMaxCapacity")
+    if not capacity or capacity <= 0 then return nil end
+    if not call(item, "isConditionAffectsCapacity") then return capacity end
+    local condition = get(item, "getCondition")
+    if not condition then return nil end
+    if VehiclePart and VehiclePart.getNumberByCondition then return VehiclePart.getNumberByCondition(capacity, condition, 5) end
+    -- VehiclePart.getNumberByCondition takes a raw condition out of 100.
+    return math.floor(math.max(5, capacity * (condition + 20 * (100 - condition) / 100) / 100) * 100 + 0.5) / 100
+end
+
+function F.attributes(item)
+    local attributes = call(item, "getAttributes")
+    if not attributes then return nil end
+    local debug = getDebugOptions and call(getDebugOptions(), "getBoolean", "Tooltip.Attributes")
+    local rows = {}
+    for index = 0, (get(attributes, "size") or 0) - 1 do
+        local attribute = call(attributes, "getAttribute", index)
+        if attribute and (debug or not call(attribute, "isHiddenUI")) then
+            local name = call(attribute, "getNameUI")
+            local value = call(attribute, "stringValue")
+            local fill = call(attribute, "isDisplayAsBar") and get(attribute, "getDisplayAsBarUnit")
+            if name and fill then
+                rows[#rows + 1] = { text = name .. " " .. Fnum(fill * 100) .. "%" }
+            end
+            if name and value and (not fill or debug) then rows[#rows + 1] = { text = name .. " " .. value } end
+        end
+    end
+    table.sort(rows, function(a, b) return a.text < b.text end)
+    return #rows > 0 and rows or nil
+end
+
+local function durabilityValue(item, method, fieldName)
+    local component = call(item, "getDurabilityComponent")
+    if not component then return nil end
+    local ok, value = pcall(call, component, method)
+    if ok and value ~= nil then return value end
+    -- This build exposes debug field inspection, but no Durability methods.
+    if not (getDebug and getDebug() and getNumClassFields and getClassField and getClassFieldVal) then return nil end
+    for index = 0, getNumClassFields(component) - 1 do
+        local field = getClassField(component, index)
+        if field:getName() == fieldName then return getClassFieldVal(component, field) end
+    end
+end
+
+function F.durabilityMaterial(item)
+    local material = durabilityValue(item, "getMaterial", "material")
+    return material and tostring(material) or nil
+end
+
+function F.durabilityHitPoints(item)
+    return number(durabilityValue(item, "getCurrentHitPoints", "currentHitPoints"))
+end
+
+function F.itemModName(item)
+    local core = getCore and getCore()
+    if call(core, "getOptionShowItemModInfo") and call(item, "isVanilla") == false then return call(item, "getModName") end
+end
+
+function F.lootSenseTag(item)
+    local api = LootSense and LootSense.API
+    if not (api and api.getItemTag) then return nil end
+    local ok, value = pcall(function()
+        local mods = getActivatedMods and getActivatedMods()
+        if mods and not mods:contains("LootSenseStorage") and not mods:contains("\\LootSenseStorage") then return nil end
+        local tag = api.getItemTag(item)
+        if type(tag) ~= "string" or tag == "" then return nil end
+        local tags = LootSense.Constants and LootSense.Constants.TAGS
+        local entry = tags and tags[tag]
+        local color = entry and entry.color
+        return { text = entry and entry.prefix and entry.prefix .. " " .. tag or tag,
+            tone = color and { r = color.r, g = color.g, b = color.b, a = 1 } or nil }
+    end)
+    return ok and value or nil
 end
 
 -- Notes ----------------------------------------------------------------------
@@ -1070,7 +1427,7 @@ function F.notes(item, ctx)
     for _, gun in ipairs(heldGuns(chr)) do
         if fits(item, gun) then add("Fits your " .. tostring(call(gun, "getDisplayName") or "gun"), "good"); break end
     end
-    if F.rod(item) then
+    if F.isRod(item) then
         local data = modData(item)
         if not (data and data.fishing_HookType) then add("No hook: nothing will bite", "bad") end
     end
