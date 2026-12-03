@@ -1,5 +1,5 @@
--- A food hovered through the real item card. The game's items, character and
--- optional mods' public API boundaries are doubles.
+-- A food hovered through the real item card. The game's items and character
+-- are doubles.
 if package then package.path = "Contents/mods/LootBox/42/media/lua/client/?.lua;" .. package.path end
 next = nil -- Kahlua has none
 
@@ -18,7 +18,6 @@ end
 function getTimestampMs() return f.now end
 function getTextOrNull(key) return f and f.text and f.text[key] or nil end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
-function getPlayer() return f.nutritionPlayer or f.chr end
 function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 function getCore() return { getScreenWidth = function() return 1200 end, getScreenHeight = function() return 900 end } end
 function getGameTime() return { getWorldAgeHours = function() return f.worldHour end } end
@@ -27,7 +26,6 @@ function getSandboxOptions()
         return { getValue = function() return f.sandbox[key] end }
     end }
 end
-function getActivatedMods() return list(f.mods) end
 function getDebug() return f.debug == true end
 function getDebugOptions() return { getBoolean = function(_, key) return key == "Tooltip.Info" and f.debugInfo end } end
 function instanceof(item, class) return item.classes and item.classes[class] == true end
@@ -51,7 +49,6 @@ package.loaded["LootBox/UIKit"] = {
 }
 local Card = require "LootBox/ItemCard"
 local Stats = require "LootBox/ItemStats"
-local F = require "LootBox/ItemFormulas"
 
 local function food(fields)
     local item = { classes = { InventoryItem = true, Food = true }, IsFood = function() return true end }
@@ -62,7 +59,7 @@ local function food(fields)
 end
 
 local function fixture()
-    f = { now = 1000, traits = {}, perks = {}, mods = {}, sandbox = {}, worldHour = 100, shutDay = -1, text = {} }
+    f = { now = 1000, traits = {}, perks = {}, sandbox = {}, worldHour = 100, shutDay = -1, text = {} }
     f.chr = {
         getPrimaryHandItem = function() return nil end, getSecondaryHandItem = function() return nil end,
         getPerkLevel = function(_, perk) return f.perks[perk] or 0 end,
@@ -70,7 +67,7 @@ local function fixture()
         tooDarkToRead = function() return f.dark == true end,
         isKnownPoison = function(_, item) return item == f.knownPoison end,
     }
-    AllInfo, NH_Calculations, NH_ModOptions, AutoMindful, Temperature = nil, nil, nil, nil, nil
+    Temperature = nil
     Card.forget()
 end
 
@@ -252,27 +249,18 @@ test("cooking uses live heat, the current appliance, strict thresholds and separ
     reads(model(steak), "State", "Burnt", "bad", "Preparation")
 end)
 
-test("optional cooking time hints keep their own settings and temperature units", function()
+test("cooking time hints count at the appliance's heat and write its temperature in the player's units", function()
     local fire = { getTemperature = function() return 3 end }
     local bacon = food({ isIsCookable = true, getHeat = 2, getCookingTime = 10, getMinutesToCook = 20,
         getMinutesToBurn = 40, getOutermostContainer = fire })
-    AutoMindful = { FoodHover = {} }
-    AllInfo = { enabled = function(key) return key == "CookingWarmUp" or key == "FoodCooking" or key == "FoodBurning" end }
-    f.mods = { "AllInfo", "SecondNature" }
-    package.loaded["AutoMindful/Options"] = { foodHover = function() return "off" end, foodTooltip = function() return "full" end }
-    package.loaded["AutoMindful/Clock"] = {
-        realSeconds = function(minutes) return minutes * 2.5 end,
-        real = function(seconds) return math.floor(seconds + 0.5) .. "s" end,
-    }
     Temperature = {
         getRoundedDisplayTemperature = function(celsius) return math.floor(celsius * 9 / 5 + 32 + 0.5) end,
         getTemperaturePostfix = function() return " F" end,
     }
     local c = model(bacon)
     -- At 200 C (392 F) there are two cook units per game minute. Strictly
-    -- passing 20 from 10 takes six ticks, plus four for warm-up.
-    -- A one-hour real day takes 2.5 real seconds per game minute.
-    reads(c, "Cooked in", "10 min (25s real) at 392 F incl. about 4 min warm-up")
+    -- passing 20 from 10 takes six ticks.
+    reads(c, "Cooked in", "6 min at 392 F")
     assert(not row(c, "Burnt in"))
     reads(c, "Temperature", "212 F")
 
@@ -281,156 +269,28 @@ test("optional cooking time hints keep their own settings and temperature units"
     local bread = food({ isIsCookable = true, getHeat = 3, getCookingTime = 0, getMinutesToCook = 4,
         getMinutesToBurn = 120, getOutermostContainer = fire, getReplaceOnCooked = list({ "Base.Toast" }) })
     c = model(bread)
-    reads(c, "Cooked in", "3 min (8s real) at 392 F")
+    reads(c, "Cooked in", "3 min at 392 F")
     assert(not row(c, "Burnt in"), "bread slices are replaced before their burn threshold")
     local toast = food({ isIsCookable = true, getHeat = 3, getCookingTime = 0, getMinutesToCook = 0,
         getMinutesToBurn = 20, getOutermostContainer = fire })
     c = model(toast)
     assert(not row(c, "Cooked in"), "toast has no cooking stage")
-    reads(c, "Burnt in", "11 min (28s real) at 392 F")
+    reads(c, "Burnt in", "11 min at 392 F")
 
-    f.mods = {}
-    c = model(bacon)
-    reads(c, "Cooked in", "6 min at 392 F")
-    assert(not row(c, "Burnt in"))
-end)
-
-test("LootBox's own countdowns ignore AllInfo's food switches; only the warm-up allowance follows its switch", function()
-    -- A steak heated to 3 in an oven still at 2: it is below the oven's heat, so AllInfo's allowance applies.
-    local steak = food({ getAge = 1, getOffAge = 2, getOffAgeMax = 4, isIsCookable = true, getHeat = 2,
-        getCookingTime = 10, getMinutesToCook = 20, getMinutesToBurn = 40,
-        getOutermostContainer = { getTemperature = function() return 3 end } })
-    local options = {}
-    f.mods = { "\\AllInfo" }
-    AllInfo = { enabled = function(key) return options[key] == true end }
-    local function stale() return row(model(steak), "Stale in") end
-    local function rots() return row(model(steak), "Rotten in") end
-    local function cooks() return row(model(steak), "Cooked in") end
-    local function burns() return row(model(steak), "Burnt in") end
-    -- Every AllInfo food switch reads off, and LootBox's forecasts that came before AllInfo still show.
-    assert(stale().text == "1 day" and rots().text == "3 days")
-    -- 10 to past 20 at 3 / 1.5 = 2 a minute takes 6 ticks; no warm-up without CookingWarmUp.
-    assert(cooks().text == "6 min at 200 C")
-    options.FoodStale, options.FoodRots, options.FoodCooking, options.FoodBurning = true, true, true, true
-    assert(stale().text == "1 day" and rots().text == "3 days" and cooks().text == "6 min at 200 C")
-    options.FoodStale, options.FoodRots, options.FoodCooking, options.FoodBurning = false, false, false, false
-    assert(stale().text == "1 day" and rots().text == "3 days" and cooks().text == "6 min at 200 C")
-    options.CookingWarmUp = true
-    assert(cooks().text == "10 min at 200 C incl. about 4 min warm-up")
-    steak.isCooked = function() return true end
-    steak.getCookingTime = function() return 36 end
-    -- 36 to past 40 takes 3 ticks, plus the warm-up.
-    assert(burns().text == "7 min at 200 C incl. about 4 min warm-up" and not cooks())
-    -- Without AllInfo, or with a provider that fails, nothing of its own is lost or added.
-    AllInfo.enabled = function() error("settings unavailable") end
-    assert(stale() and rots() and burns().text == "3 min at 200 C")
-    f.mods = {}
-    assert(stale() and rots() and burns().text == "3 min at 200 C")
-    reads(model(steak), "State", "Fresh", "good", "Freshness")
-end)
-
-test("Second Nature timing uses its sample and keeps a hot cooked roast's cooling warning", function()
-    f.mods = { "\\SecondNature" }
-    local mode, sample, frozen = "full", {}, false
-    local roast = food({ getAge = 1, getOffAge = 2, getOffAgeMax = 4, getID = 17, isCooked = true,
-        isIsCookable = true, getHeat = 2.5, getCookingTime = 35, getMinutesToCook = 20, getMinutesToBurn = 50,
-        isFrozen = function() return frozen end, getOutermostContainer = { getTemperature = function() return 1 end } })
-    AutoMindful = { FoodHover = { sample = function(item, hours)
-        assert(item:getID() == 17 and hours == 100)
-        return sample
-    end } }
-    package.loaded["AutoMindful/Options"] = {
-        foodTooltip = function() return mode end, foodHover = function() return "off" end,
-    }
-    package.loaded["AutoMindful/Clock"] = { parts = function(minutes)
-        -- Clock.parts rounds in-game minutes and uses 60 real minutes per game day.
-        if minutes >= 1440 then return math.floor(minutes / 1440) .. "d", math.floor(minutes / 1440) .. "h" end
-        return math.floor(minutes + 0.5) .. "m", math.floor(minutes * 2.5 + 0.5) .. "s"
-    end }
-    local function timing() return F.secondNatureTiming(roast, { chr = f.chr }) end
-    local first = timing()
-    -- Unsampled: one aging day in 24 hours. 15 cook units at 2.5 / 1.5 take 9 min.
-    assert(first.stale == "1d (1h real) (about, before sampling)")
-    assert(first.burn == "9m (23s real) (at current heat). Take it off the heat.")
-    assert(first.burningProgress == 0.5 and not row(model(roast), "Burnt in"))
-    -- The card shows it under Second Nature's name, next to LootBox's own game-rule rows.
-    -- The roast has left the oven (container heat 1), so only Second Nature counts down to burning.
-    local c = model(roast)
-    reads(c, "Stale in (Second Nature)", "1d (1h real) (about, before sampling)", nil, "Freshness")
-    reads(c, "Rotten in (Second Nature)", "3d (3h real) (about, before sampling)", nil, "Freshness")
-    reads(c, "Burnt in (Second Nature)", "9m (23s real) (at current heat). Take it off the heat.", "bad", "Preparation")
-    assert(not row(c, "Cooked in (Second Nature)") and not row(c, "Burnt in"))
-    sample.ageRate, sample.cookRate = 1 / 48, 1.25
-    c = model(roast)
-    reads(c, "Stale in (Second Nature)", "2d (2h real) (measured)")
-    reads(c, "Burnt in (Second Nature)", "12m (30s real) (measured). Take it off the heat.", "bad")
-    local updated = timing()
-    assert(updated.stale == "2d (2h real) (measured)" and updated.rotten == "6d (6h real) (measured)")
-    assert(updated.burn == "12m (30s real) (measured). Take it off the heat.")
-    sample.ageRate = 0
-    assert(timing().aging == "Not ageing here.")
-    frozen = true
-    assert(timing().aging == "Not ageing while frozen." and not timing().burn)
-    c = model(roast)
-    reads(c, "Aging (Second Nature)", "Not ageing while frozen.", "dim", "Freshness")
-
-    -- FoodHover.fullLines compares the heat with the Lua number 1.6, so a Java float of 1.6
-    -- (1.600000023841858) already counts as heating for it, as for Food.DoTooltip's double test.
-    frozen, sample.ageRate, sample.cookRate = false, nil, nil
-    local temp = 1.600000023841858
-    local steak = food({ getAge = 1, getOffAge = 2, getOffAgeMax = 4, getID = 17, isIsCookable = true,
-        getHeat = function() return temp end, getCookingTime = 5, getMinutesToCook = 20, getMinutesToBurn = 50,
-        isFrozen = function() return frozen end, getOutermostContainer = { getTemperature = function() return 1 end } })
+    -- A cooked steak in the same oven counts down to burning: 36 to past 40 takes 3 ticks.
+    local steak = food({ isIsCookable = true, isCooked = true, getHeat = 2, getCookingTime = 36, getMinutesToCook = 20,
+        getMinutesToBurn = 40, getOutermostContainer = fire })
     c = model(steak)
-    -- 15 units left at 1.600000024 / 1.5 a minute is 14.06 min, real 14.06 x 2.5 = 35 s.
-    reads(c, "Cooked in (Second Nature)", "14m (35s real) (at current heat)", nil, "Preparation")
-    -- Food.DoTooltip compares the heat as a double with 1.6d, so the float 1.6 shows progress: 5 / 20 = 25%.
-    reads(c, "Cooking progress", "25%", "good")
-    -- Below that heat, or frozen, it only says how long a hot oven would take: 15 / 2 = 7.5.
-    temp = 1.2
-    reads(model(steak), "Cooked in (Second Nature)", "About 8m (19s real) in a hot oven")
-    temp, frozen = 2.5, true
-    reads(model(steak), "Cooked in (Second Nature)", "About 8m (19s real) in a hot oven")
-    assert(not row(model(steak), "Burnt in (Second Nature)"))
-    mode = "below"
-    assert(not timing())
-    mode = "full"
-    AutoMindful.FoodHover.sample = function() error("sample unavailable") end
-    assert(not timing())
+    reads(c, "Burnt in", "3 min at 392 F", "bad")
+    assert(not row(c, "Cooked in"))
 end)
 
-test("burnt food keeps its age word in Second Nature's full tooltip and loses it in stock", function()
+test("burnt food has no age word beside Burnt", function()
     local burnt = food({ getAge = 3, getOffAge = 2, getOffAgeMax = 4, isBurnt = true })
-    -- Stock leaves Fresh and Stale off burnt food (Food.DoTooltip tests burnt first).
+    -- Food.DoTooltip tests burnt first, so Fresh and Stale are left off burnt food.
     local c = model(burnt)
     assert(not row(c, "State", "Freshness"))
     reads(c, "State", "Burnt", "bad", "Preparation")
-    -- FoodHover.state adds the age word first (age >= rots Rotten, age >= fresh Stale, else Fresh), then Burnt:
-    -- a steak aged 3 days with a 2 day fresh limit and a 4 day rot limit reads "Stale, Burnt".
-    f.mods = { "\\SecondNature" }
-    local mode = "full"
-    AutoMindful = { FoodHover = {} }
-    package.loaded["AutoMindful/Options"] = { foodHover = function() return "off" end, foodTooltip = function() return mode end }
-    c = model(burnt)
-    reads(c, "State", "Stale", "warn", "Freshness")
-    reads(c, "State", "Burnt", "bad", "Preparation")
-    burnt.getAge = function() return 1 end
-    reads(model(burnt), "State", "Fresh", "good", "Freshness")
-    burnt.getAge = function() return 4 end
-    reads(model(burnt), "State", "Rotten", "bad", "Freshness")
-    -- FoodHover.state counts food as perishable only with a rot limit above 0 and under 1,000,000.
-    burnt.getAge, burnt.getOffAgeMax = function() return 3 end, function() return 1000000 end
-    assert(not row(model(burnt), "State", "Freshness"), "no age word for food that never rots")
-    -- Where Second Nature gives no age word the game's stands: a day old with a fresh limit of 5 is Fresh.
-    burnt.isBurnt = function() return false end
-    burnt.getAge, burnt.getOffAge = function() return 1 end, function() return 5 end
-    reads(model(burnt), "State", "Fresh", "good", "Freshness")
-    burnt.isBurnt, burnt.getOffAge = function() return true end, function() return 2 end
-    burnt.getOffAgeMax = function() return 4 end
-    -- Below the full tooltip Second Nature shows no state line, so the stock rule is back.
-    mode = "below"
-    burnt.getAge = function() return 3 end
-    assert(not row(model(burnt), "State", "Freshness"))
 end)
 
 test("practical food warnings and contents update independently", function()
@@ -465,29 +325,8 @@ test("practical food warnings and contents update independently", function()
     local oven = "Unsafe for consumption. Sterilize in an oven or over a fire."
     local microwave = "Unsafe for consumption. Sterilize in a microwave."
     reads(c, "Tainted", microwave, "bad")
-    assert(not row(c, "Tainted (Second Nature)"))
     stew.hasMetal = function() return false end
     reads(model(stew), "Tainted", oven, "bad")
-
-    -- Second Nature's full tooltip replaces the game's and gives the opposite advice. It shows
-    -- only while the mod is loaded and its food tooltip is on "full", under its own name.
-    local mode = "full"
-    AutoMindful = { FoodHover = {} }
-    package.loaded["AutoMindful/Options"] = { foodTooltip = function() return mode end, foodHover = function() return "off" end }
-    c = model(stew)
-    assert(not row(c, "Tainted (Second Nature)"), "the mod is not loaded")
-    f.mods = { "\\SecondNature" }
-    c = model(stew)
-    reads(c, "Tainted", oven, "bad")
-    reads(c, "Tainted (Second Nature)", microwave, "bad")
-    stew.hasMetal = function() return true end
-    c = model(stew)
-    reads(c, "Tainted", microwave, "bad")
-    reads(c, "Tainted (Second Nature)", oven, "bad")
-    mode = "below"
-    c = model(stew)
-    assert(not row(c, "Tainted (Second Nature)"))
-    reads(c, "Tainted", microwave, "bad")
 
     -- A milk the game has no word for keeps its id.
     stew.getMilkType = function() return "GoatMilk" end
@@ -522,7 +361,7 @@ test("fertilization, fatigue and food diagnostics use their own stock gates", fu
     reads(c, "Compost time", "0")
 end)
 
-test("stock label visibility includes zero nutrients; only enabled AllInfo options bypass it for loose food", function()
+test("stock label visibility includes zero nutrients and follows the label, the dark and reading", function()
     local label = {}
     local beans = food({ isPackaged = true, getModData = label, getHungerChange = -0.2, getCalories = 95.126,
         getCarbohydrates = 13.875, getLipids = 0, getProteins = 4.444 })
@@ -539,120 +378,12 @@ test("stock label visibility includes zero nutrients; only enabled AllInfo optio
     reads(model(beans), "Nutrition label", "Illiterate")
     f.traits.NUTRITIONIST2 = true
     reads(model(beans), "Proteins", "4.44")
+    -- Food that is not packaged has no label to read: the values stay hidden without the trait.
     f.traits, f.dark = {}, false
     beans.isPackaged = function() return false end
-    AllInfo = { enabled = function(key) return key == "NutCalories" end }
     assert(not row(model(beans), "Calories"))
-    f.mods = { "AllInfo" }
-    c = model(beans)
-    reads(c, "Calories", "95")
-    assert(not row(c, "Carbohydrates"))
-end)
-
-test("NutritionHelper rates the same amounts by weight and uses its installed palette and settings", function()
-    local plate = food({ isPackaged = false, getCalories = 400, getCarbohydrates = 15, getLipids = 12, getProteins = 4,
-        getHungerChange = -0.2 })
-    local palette = { ok = { r = 46/255, g = 115/255, b = 56/255 }, warn = { r = 128/255, g = 107/255, b = 46/255 },
-        danger = { r = 122/255, g = 51/255, b = 51/255 } }
-    local weight, enabled = "underweight", true
-    f.nutritionPlayer = { getPerkLevel = function(_, perk) return f.perks[perk] or 0 end }
-    NH_Calculations = {
-        canSeeNutritionInfo = function(player) return player:getPerkLevel(Perks.Cooking) >= 4 end,
-        getWeightState = function(player) return player == f.nutritionPlayer and weight or "overweight" end,
-        isUnderweightState = function(state) return state == "underweight" end,
-        getColorMap = function() return palette end,
-    }
-    NH_ModOptions = { config = { foodTooltips = true }, getOptionValue = function() return enabled end }
-    f.perks.Cooking = 4
-    assert(not row(model(plate), "Calories", "Nutrition quality"))
-    f.mods = { "\\NutritionHelper" }
-    local c = model(plate)
-    assert(reads(c, "Calories", "High", nil, "Nutrition quality").valueTone == palette.ok)
-    assert(reads(c, "Carbohydrates", "Medium", nil, "Nutrition quality").valueTone == palette.warn)
-    assert(reads(c, "Fat", "Low", nil, "Nutrition quality").valueTone == palette.danger)
-    assert(reads(c, "Proteins", "Low", nil, "Nutrition quality").valueTone.r == 0.6)
-    weight = "overweight"
-    assert(reads(model(plate), "Calories", "High", nil, "Nutrition quality").valueTone == palette.danger)
-    f.perks.Cooking = 3
-    assert(not row(model(plate), "Calories", "Nutrition quality"))
-    plate.isPackaged = function() return true end
-    assert(reads(model(plate), "Fat", "Low", nil, "Nutrition quality").valueTone == palette.ok)
-    enabled = false
-    assert(not row(model(plate), "Calories", "Nutrition quality"))
-    enabled = true
-    NH_Calculations.getColorMap = function() return nil end
-    local withoutPalette = model(plate)
-    reads(withoutPalette, "Calories", "400", nil, "Nutrition")
-    for _, group in ipairs(withoutPalette.groups) do assert(group.name ~= "Nutrition quality") end
-    NH_Calculations.getColorMap = function() error("unavailable palette") end
-    reads(model(plate), "Calories", "400", nil, "Nutrition")
-    assert(not row(model(plate), "Calories", "Nutrition quality"))
-end)
-
-test("Second Nature's whole-item preview is separate from label visibility and respects its mode", function()
-    local meal = food({ getHungerChange = -0.25, getCalories = 600, getCarbohydrates = 50, getLipids = 20, getProteins = 30 })
-    local mode, readable = "always", false
-    local hues = { carbs = { r = 0.50, g = 0.66, b = 0.92, a = 1 }, fat = { r = 0.40, g = 0.80, b = 0.80, a = 1 },
-        protein = { r = 0.76, g = 0.60, b = 0.94, a = 1 } }
-    AutoMindful = { FoodHover = { readable = function() return readable end, hues = hues } }
-    f.mods = { "SecondNature" }
-    package.loaded["AutoMindful/Options"] = { foodHover = function() return mode end, foodTooltip = function() return "below" end }
-    package.loaded["AutoMindful/Diet"] = {
-        goal = function() return "lowcarb" end, fit = function() return -0.5 end,
-    }
-    -- 50 x 4, 20 x 9, 30 x 4 = 500 macro kcal; 40%, 36%, 24%.
-    local input = { calories = 600, carbs = 50, fat = 20, protein = 30, hunger = 0.25,
-        share = { carbs = 0.40, fat = 0.36, protein = 0.24 } }
-    local live = { calories = 900, gainLine = 1000, lossLine = 0, carbs = 360, fat = 50, protein = 25 }
-    package.loaded["AutoMindful/Nutrition"] = {
-        food = function() return input end, read = function() return live end,
-        rules = { calories = { low = -2200, high = 3700 }, protein = { bonus = 50, bonusTop = 300, penalty = -300 },
-            gain = { rich = 400 } },
-    }
-    local c = model(meal)
-    local preview = F.secondNatureFood(meal, { chr = f.chr })
-    assert(preview.labelled == false and preview.hues == hues)
-    assert(not row(c, "Calories", "Nutrition"))
-    reads(c, "Stored energy", "900 to 1500 kcal")
-    reads(c, "Weight", "Starts gaining", "warn")
-    reads(c, "Strength XP", "Reaches the protein bonus", "good")
-    -- FoodHover.foodLines: an unreadable label gets the grams, and the energy strip in each macro's hue.
-    local carbs = reads(c, "Carbohydrates (Second Nature)", "50 g", "warn", "Macronutrients")
-    local fat = reads(c, "Fat (Second Nature)", "20 g", nil, "Macronutrients")
-    local protein = reads(c, "Protein (Second Nature)", "30 g", "good", "Macronutrients")
-    assert(near(carbs.bar.value, 0.40) and carbs.bar.tone == hues.carbs)
-    assert(near(fat.bar.value, 0.36) and fat.bar.tone == hues.fat)
-    assert(near(protein.bar.value, 0.24) and protein.bar.tone == hues.protein)
-    assert(not row(c, "Carbohydrates", "Macronutrients") and not row(c, "Fat", "Macronutrients"))
-    reads(c, "Diet goal", "Works against low carb", "warn")
-    reads(c, "Calories per hunger point", "24 kcal")
-
-    live.calories, live.protein, live.proteinEffect = 3600, -310, "penalty"
-    meal.hasTag = function(_, tag) return tag == ItemTag.HIDE_HUNGER_CHANGE end
-    c = model(meal)
-    reads(c, "Stored energy", "3600 to 3700 kcal")
-    reads(c, "Strength XP", "Ends the low-protein penalty")
-    assert(not row(c, "Calories per hunger point"))
-    meal.hasTag = function() return false end
-    mode = "label"
-    assert(not row(model(meal), "Stored energy"))
-    meal.isPackaged = function() return true end
-    readable = true
-    assert(F.secondNatureFood(meal, { chr = f.chr }).labelled == true)
-    -- A readable label prints the grams itself, so Second Nature says the share of energy.
-    c = model(meal)
-    reads(c, "Carbohydrates (Second Nature)", "40% of energy", "warn", "Macronutrients")
-    reads(c, "Fat (Second Nature)", "36% of energy", nil, "Macronutrients")
-    -- The protein bonus no longer applies (the live protein is far below it), so no colour.
-    reads(c, "Protein (Second Nature)", "24% of energy", nil, "Macronutrients")
-    assert(near(row(c, "Fat (Second Nature)").bar.value, 0.36))
-    -- Without a share Second Nature has only the grams, and no strip.
-    input.share = nil
-    c = model(meal)
-    carbs = reads(c, "Carbohydrates (Second Nature)", "50 g", "warn", "Macronutrients")
-    assert(carbs.bar == nil)
-    mode = "off"
-    assert(not row(model(meal), "Stored energy"))
+    f.traits.NUTRITIONIST = true
+    reads(model(beans), "Calories", "95.13", nil, "Nutrition")
 end)
 
 test("equal food comparisons keep the same Shift rule as the other card rows", function()

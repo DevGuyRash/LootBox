@@ -132,17 +132,14 @@ function Stats.card(item, chr, opts)
     opts = opts or {}
     local ctx = Catalog.context(chr, item)
     ctx.stackWeight = opts.stackWeight
-    ctx.where = opts.where
     local targets = opts.against ~= nil and { opts.against } or Slots.replaced(item, chr)
     local others = {}
-    local itemKind = Catalog.kindOf(item)
     for _, target in ipairs(targets) do
-        if target ~= item and (itemKind ~= "drainable" or Slots.sameDrainablePurpose(item, target)) then
-            others[#others + 1] = target
-        end
+        if target ~= item then others[#others + 1] = target end
     end
     -- What it would replace is read as one: the sum or the best of each stat.
     local mine, theirs = {}, {}
+    local itemKind = Catalog.kindOf(item)
     readStats(item, ctx, itemKind, mine)
     local compared = #others > 0 or (opts.against == nil and Slots.compares(item, chr))
     if compared then
@@ -162,14 +159,12 @@ function Stats.card(item, chr, opts)
     local groups, byName, changes, folded, major = {}, {}, {}, 0, false
     for _, stat in ipairs(Catalog.stats) do
         local value, other = mine[stat], theirs[stat]
-        local compareRow = compared and stat.compare ~= false
-        if compareRow and type(stat.compare) == "function" then compareRow = stat.compare(item) end
-        local shown = not neutral(stat, value) or (compareRow and not neutral(stat, other) and matches(item, stat.kind, itemKind))
+        local shown = not neutral(stat, value) or (compared and not neutral(stat, other) and matches(item, stat.kind, itemKind))
         if shown and value == nil and stat.zero ~= nil then value = stat.zero end
         if shown and value ~= nil then
-            local changed = compareRow and not same(value, other == nil and stat.zero or other, stat)
+            local changed = compared and not same(value, other == nil and stat.zero or other, stat)
             local otherValue = other == nil and stat.zero or other
-            if compareRow and not changed and not opts.all and not stat.always then
+            if compared and not changed and not opts.all and not stat.always then
                 folded = folded + 1
             else
                 local label = type(stat.label) == "function" and stat.label(item, ctx) or stat.label
@@ -185,28 +180,15 @@ function Stats.card(item, chr, opts)
                     end
                     row.items = items
                 end
-                -- A row can be set against one number alone, with nothing replaced
-                -- and no item chosen to compare with.
-                local versus = nil
-                if not compareRow and stat.versus and opts.against == nil then
-                    local ok, number = pcall(stat.versus, item, ctx)
-                    if ok and type(number) == "number" then versus = number end
-                end
-                if compareRow then
+                if compared then
                     local g
                     row.delta, g = difference(stat, value, otherValue)
-                    row.tone = row.delta and (g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad") or nil
-                    if row.tone and stat.highlightDelta then row.tone = Stats.level(g > 0 and 1 or 0) end
+                    row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }
                     end
-                elseif versus ~= nil and type(value) == "number" then
-                    local g
-                    row.delta, g = difference(stat, value, versus)
-                    row.tone = row.delta and (g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad") or nil
-                    if row.tone and stat.highlightDelta then row.tone = Stats.level(g > 0 and 1 or 0) end
                 end
-                row.bar = bar(stat, value, compareRow and otherValue or versus, item, ctx)
+                row.bar = bar(stat, value, compared and otherValue or nil, item, ctx)
                 if not stat.minor then major = true end
                 local name = type(stat.group) == "function" and stat.group(item) or stat.group
                 local group = byName[name]

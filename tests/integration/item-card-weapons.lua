@@ -23,7 +23,6 @@ function getCore()
         getBadHighlitedColor = function() return color(0.875, 0.25, 0.125) end,
     }
 end
-function getActivatedMods() return { contains = function(_, id) return id == f.activeMod end } end
 function getDebug() return f.debug end
 function getTimestampMs() return f.now end
 function isKeyDown() return f.shift end
@@ -79,7 +78,7 @@ local Stats = require "LootBox/ItemStats"
 local Card = require "LootBox/ItemCard"
 
 local function fixture()
-    f = { now = 100000, text = {}, perks = {}, sandbox = {}, panic = 0, equipped = {}, worn = {}, options = {} }
+    f = { now = 100000, text = {}, perks = {}, sandbox = {}, panic = 0, equipped = {}, worn = {} }
     local chr = {}
     function chr:getPerkLevel(perk) return f.perks[perk] or 0 end
     function chr:getPrimaryHandItem() return f.primary end
@@ -90,16 +89,10 @@ local function fixture()
     function chr:hasWornTag(tag) return f.worn[tag] == true end
     function chr:getWornItem(location) if location == ItemBodyLocation.AMMO_STRAP then return f.strap end end
     f.chr = chr
-    AllInfo = nil
     Fishing = nil
     ISReloadWeaponAction = nil
     getScriptManager = nil
     Card.forget()
-end
-
-local function allInfo()
-    f.activeMod = "\\AllInfo"
-    AllInfo = { enabled = function(option) return f.options[option] ~= false end }
 end
 
 local function row(model, label)
@@ -184,7 +177,6 @@ test("a loaded chamber remains visible with no magazine and rack warnings follow
 end)
 
 test("firearm getter values and effective values stay separate from the wear roll and jam state", function()
-    allInfo()
     f.perks = { Aiming = 3, Strength = 6, Maintenance = 10 }
     f.sandbox.FirearmNoiseMultiplier = 0.5
     local condition = 10
@@ -220,49 +212,33 @@ test("firearm getter values and effective values stay separate from the wear rol
     assert(not row(model, "Jam chance") and model.notes[1].text == "Broken")
 end)
 
-test("AllInfo contrasts raw firearm stats at provider precision using the player's palette", function()
-    allInfo()
+test("a gun's raw numbers are set against the gun it replaces by the card's own comparison", function()
     f.sandbox.FirearmNoiseMultiplier = 0.5
     local function gun(range, hit, crit, noise)
         return obj("HandWeapon", { isRanged = true, getMaxRange = range, getHitChance = hit,
             getCriticalChance = crit, getSoundRadius = noise })
     end
-    f.primary = gun(15, 45, 20.125, 100)
-    local hovered = gun(15.25, 50, 20.5, 120)
+    f.primary = gun(15, 45, 20, 100)
+    local hovered = gun(15.5, 50, 25, 120)
     local model = card(hovered)
-    local reach = expect(model, "Base range", "15.3 tiles")
-    assert(reach.delta == "+0.3 tiles" and reach.tone.r == 0.125 and reach.tone.g == 0.75 and reach.tone.b == 0.25)
+    local reach = expect(model, "Base range", "15.5 tiles")
+    assert(reach.delta == "+0.5 tiles" and reach.tone == "good")
     assert(expect(model, "Base hit chance", "50%").delta == "+5%")
-    assert(expect(model, "Base critical chance", "20.5%").delta == "+0.4%") -- 20.5 - 20.125 = .375
+    assert(expect(model, "Base critical chance", "25%").delta == "+5%")
     local noise = expect(model, "Base noise radius", "120 tiles")
-    assert(noise.delta == "+20 tiles" and noise.tone.r == 0.875 and noise.tone.g == 0.25 and noise.tone.b == 0.125)
+    assert(noise.delta == "+20 tiles" and noise.tone == "bad", "more noise is worse")
     assert(expect(model, "Heard from outdoors", "60 tiles").delta == "+10 tiles")
-    local close = gun(15.03125, 45, 20.125, 100)
-    assert(expect(card(close), "Base range", "15 tiles").delta == nil)
-    for _, case in ipairs({
-        { "GunRange", "Base range", "Your range" }, { "GunHitChance", "Base hit chance", "Hit chance at best range" },
-        { "GunCrit", "Base critical chance", "Critical chance" }, { "GunNoise", "Base noise radius", "Heard from outdoors" },
-    }) do
-        f.options[case[1]] = false
-        model = card(hovered, { all = true })
-        assert(not row(model, case[2]) and row(model, case[3]), case[1])
-        f.options[case[1]] = true
-    end
-    f.options.ShowDeltas = false
-    assert(expect(card(hovered), "Base range", "15.3 tiles").delta == nil)
-    assert(expect(card(hovered), "Heard from outdoors", "60 tiles").delta == "+10 tiles")
-    f.options.ShowDeltas = true
+    -- Equal numbers fold away until Shift is held.
+    local close = gun(15, 45, 20, 100)
+    assert(not row(card(close), "Base range") and expect(card(close, { all = true }), "Base range", "15 tiles").delta == nil)
+    -- Nothing is set against a melee weapon's range.
     local melee = obj("HandWeapon", { getMaxRange = 1.5, getHitChance = 1 })
-    assert(expect(card(hovered, { against = melee }), "Base range", "15.3 tiles").delta == nil)
-    f.activeMod = nil
-    assert(not row(card(hovered), "Base range"))
-    f.activeMod = "\\AllInfo"
-    AllInfo.enabled = function() error("provider unavailable") end
-    assert(not row(card(hovered), "Base range"))
+    assert(expect(card(hovered, { against = melee }), "Base range", "15.5 tiles").delta == nil)
+    -- A gun with no such number has no such row.
+    assert(not row(card(gun(0, 0, 0, 0)), "Base range"))
 end)
 
-test("clip capacity uses the AllInfo denominator and leaves stock ammo and zero aim alone", function()
-    allInfo()
+test("clip capacity shows the magazine's size where it differs from the gun's, and leaves stock ammo and zero aim alone", function()
     local aiming = 0
     -- Installed Base.Pistol2 declares ClipSize = 15 and MaxAmmo = 7.
     local clip = 15
@@ -272,15 +248,12 @@ test("clip capacity uses the AllInfo denominator and leaves stock ammo and zero 
     local model = card(pistol)
     expect(model, "Ammo", "4/7")
     expect(model, "Chamber", "1 live round")
-    assert(expect(model, "Clip capacity (AllInfo)", "4 / 15").delta == nil)
+    assert(expect(model, "Clip capacity", "4 / 15").delta == nil)
     assert(not row(model, "Aiming time"))
     aiming = 15
     expect(card(pistol), "Aiming time", "0.5 s")
-    f.options.GunClip = false
-    expect(card(pistol), "Ammo", "4/7")
-    assert(not row(card(pistol), "Clip capacity (AllInfo)"))
-    f.options.GunClip, clip = true, 7
-    assert(not row(card(pistol), "Clip capacity (AllInfo)"))
+    clip = 7
+    assert(not row(card(pistol), "Clip capacity"))
 end)
 
 test("the game's reload events use panic, matching gear and driving, with a different rack speed", function()
@@ -359,13 +332,11 @@ test("one reload event loads both barrels or all available rounds on any bulk-lo
 end)
 
 test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-target estimates", function()
-    allInfo()
-    f.text.Tooltip_AllInfo_Swing_Bat = "Swung"
     f.perks = { LongBlade = 6, SmallBlunt = 4, Strength = 5, Maintenance = 1 }
     local weapon = obj("HandWeapon", {
         isOfWeaponCategory = tags("LONG_BLADE", "SMALL_BLUNT"),
         getPerk = obj("Perk", { getName = "Long Blade" }), getCriticalChance = 30,
-        getScriptItem = obj("Script", { getSwingAnim = "Bat" }), getSwingAnim = "Heavy",
+        getSwingAnim = "Heavy",
         getMaxRange = function(_, chr) return chr and 1.8 or 1.5 end, getMaxHitCount = 3,
         isTwoHandWeapon = true, isUseEndurance = true, getWeight = 3, getEnduranceMod = 1,
         muscleStrainMod = function() return 0.55 end, getBaseSpeed = 1,
@@ -384,26 +355,20 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     local model = card(weapon)
     expect(model, "Weapon skill", "Long Blade (yours: 6)")
     expect(model, "Range", "1.8 tiles")
-    expect(model, "Swing", "Swung")
+    expect(model, "Swing", "Heavy")
     expect(model, "Targets per swing", "3")
     expect(model, "Base critical chance", "30%")
     -- Crit chooses the last matching category, Small Blunt. One hand reduces 30 to 20, then skill adds 12.
     expect(model, "Critical chance", "32% (from front, full swing, one hand)")
     -- One-hand strain: (3 x .15 x .3 + 3 / 1.5 / 10) x 8 x .55 x .65 x 2.5 = 2.39525.
     expect(model, "Arm strain per hit", "2.40% (1 target, one hand)")
-    -- AllInfo assumes both hands even in this case: .135 x 8 x .55 x .5 x .65 x 2.5 = .482625.
-    expect(model, "Arm strain per hit (AllInfo)", "0.48% (1 target, both hands)")
-    f.options.WpnStrain = false
-    assert(not row(card(weapon), "Arm strain per hit (AllInfo)"))
-    f.options.WpnStrain = true
+    -- With both hands on it instead: .135 x 8 x .55 x .5 x .65 x 2.5 = .482625.
+    expect(model, "Arm strain with both hands", "0.48% (1 target, both hands)")
     -- (0.8 + 0.03 x (6 + 4 - 1)) / 0.8 = 1.3375.
     expect(model, "Speed vs untrained", "134%")
     expect(model, "Head condition", "0/10")
     expect(model, "Sharpness", "0%")
     expect(model, "Can sharpen to", "0%")
-    f.options.WpnSharp = false
-    expect(card(weapon), "Sharpness", "0%")
-    assert(not row(card(weapon), "Can sharpen to"))
     expect(model, "Handle repaired", "2 times")
     expect(model, "Head repaired", "1 time")
     expect(model, "Bloody", "13%")
@@ -416,85 +381,41 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     f.secondary = weapon
     -- Two-hand strain: 0.135 x 8 x .55 x .5 x .65 x 2.5 = 0.482625.
     expect(card(weapon), "Arm strain per hit", "0.48% (1 target, both hands)")
-    assert(not row(card(weapon), "Arm strain per hit (AllInfo)"))
+    assert(not row(card(weapon), "Arm strain with both hands"), "Already in both hands")
 end)
 
-test("AllInfo's script category and skill-adjusted crit coexist with the game's own values", function()
-    allInfo()
-    f.text.Tooltip_AllInfo_Swing_Bat = "Swung"
+test("a weapon's script category and swing come from its script beside the game's own crit chance", function()
     local spear = obj("Perk", { getName = "Spear" })
     Perks.Spear = spear
     f.perks[spear], f.perks.LongBlade, f.perks.SmallBlunt = 6, 2, 1
     f.sandbox["ZombieLore.Toughness"] = 1
-    local crit, swing = 30, "Bat"
     local weapon = obj("HandWeapon", {
         isOfWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT"),
-        getScriptItem = obj("Script", { containsWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT"),
-            getSwingAnim = function() return swing end }),
-        getPerk = obj("Perk", { getName = "Long Blade" }), getCriticalChance = function() return crit end,
+        getScriptItem = obj("Script", { containsWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT") }),
+        getPerk = obj("Perk", { getName = "Long Blade" }), getCriticalChance = 30,
         getSwingAnim = "Heavy", getBaseSpeed = 1,
     })
     local model = card(weapon)
+    -- The script names its categories in a fixed order; the first it holds is Axe, Blunt, Spear, ...
     expect(model, "Weapon type", "Spear")
     expect(model, "Weapon skill", "Long Blade (yours: 0)")
-    expect(model, "Critical chance (AllInfo)", "48%") -- 30 + 3 x 6 for Spear.
     expect(model, "Critical chance", "27% (from front, full swing, one hand)") -- 30 + 3 x 1 - 6.
-    expect(model, "Swing", "Swung")
-    crit = 92
-    expect(card(weapon), "Critical chance (AllInfo)", "100%")
-    crit = 0
-    assert(not row(card(weapon), "Critical chance (AllInfo)"))
-    crit = 30
-    for _, case in ipairs({ { "WpnCategory", "Weapon type" }, { "WpnCrit", "Critical chance (AllInfo)" },
-        { "WpnSwing", "Swing" }, { "WpnSpeed", "Speed vs untrained" } }) do
-        f.options[case[1]] = false
-        assert(not row(card(weapon), case[2]), case[1])
-        f.options[case[1]] = true
-    end
-    swing = "ModdedSwing"
-    model = card(weapon)
-    assert(not row(model, "Swing") and not row(model, "Swing animation (debug)"))
-    f.debug = true
-    expect(card(weapon), "Swing animation (debug)", "Heavy")
+    expect(model, "Base critical chance", "30%")
+    expect(model, "Swing", "Heavy")
     Perks.Spear = nil
 end)
 
-test("AllInfo hides combat on tagged rods and nets and leaves table-only gear and spears visible", function()
-    allInfo()
-    Fishing = { rods = { ["Base.FishingRod"] = 1, ["Other.TableRod"] = 1 } }
-    for _, case in ipairs({
-        { "Base.FishingRod", tags(ItemTag.FISHING_ROD), true },
-        { "Base.FishingNet", tags(ItemTag.FISHING_NET), true },
-        { "Other.TableRod", tags(), false },
-        { "Base.SpearCrafted", tags(ItemTag.FISHING_SPEAR), false },
-    }) do
-        local weapon = obj("HandWeapon", {
-            getFullType = case[1], hasTag = case[2], getCriticalChance = 10,
-            getMinDamage = 0.3, getMaxDamage = 0.5, getFireMode = "Single",
-        })
-        local model = card(weapon)
-        expect(model, "Damage", "0.3-0.5")
-        expect(model, "Fire mode", "Single")
-        assert((row(model, "Critical chance (AllInfo)") == nil) == case[3], case[1])
-        f.options.HideFishingCombat = false
-        expect(card(weapon), "Critical chance (AllInfo)", "10%")
-        f.options.HideFishingCombat = true
-    end
-end)
-
-test("a rod gets AllInfo's combat rows only while AllInfo shows them; other tagged weapons keep the card's rows", function()
-    -- AllInfo's MeleeWeapon block (WpnCritDmg, WpnReach, WpnLoss, WpnHits, WpnCategory) leaves out anything
-    -- tagged as a rod or net while HideFishingCombat reads on. The card's own melee rows and the target count
-    -- never showed for a rod (main), and the game's tooltip shows neither.
-    -- AllInfo's skill line for a rod is its own "Weapon type" row, so the card's "Weapon skill" stays off a rod.
-    local allInfoRows = { "Critical damage", "Range", "Wear per hit", "Hits until broken" }
-    local ownRows = { "Your hit power", "Knockback", "Stamina per hit", "Heard from", "Targets per swing", "Weapon skill" }
-    local function weapon(tag)
+test("a fishing rod gets the game's weapon rows and none of the combat rows; a net or spear that is a melee weapon keeps them all", function()
+    local combatRows = { "Critical damage", "Range", "Wear per hit", "Hits until broken", "Critical chance", "Your hit power",
+        "Knockback", "Stamina per hit", "Heard from", "Targets per swing", "Weapon skill", "Weapon type", "Base critical chance" }
+    local function weapon(tag, fullType)
         return obj("HandWeapon", {
-            getFullType = "Base.Thing", hasTag = tags(tag), getMinDamage = 0.5, getMaxDamage = 1, getCriticalChance = 20,
+            getFullType = fullType or "Base.Thing", hasTag = tags(tag), getMinDamage = 0.5, getMaxDamage = 1, getCriticalChance = 20,
             getCriticalDamageMultiplier = 2, getMaxRange = 1.2, getPushBackMod = 2, getSoundRadius = 5, getBaseSpeed = 1,
             getConditionLowerChance = 20, getCondition = 6, getConditionMax = 10, getTreeDamage = 2, getEnduranceMod = 1,
             getMaxHitCount = 2, getPerk = obj("Perk", { getName = "Blunt" }), isTwoHandWeapon = false,
+            getFireMode = "Single",
+            getScriptItem = obj("Script", { containsWeaponCategory = tags("BLUNT") }),
         })
     end
     local function has(model, labels, want, what)
@@ -503,78 +424,36 @@ test("a rod gets AllInfo's combat rows only while AllInfo shows them; other tagg
         end
     end
     -- A plain club shows them all, so the double really would draw each one.
-    local club = card(weapon("none"), { all = true })
-    has(club, allInfoRows, true, "club"); has(club, ownRows, true, "club")
-    local rod = weapon(ItemTag.FISHING_ROD)
-    has(card(rod, { all = true }), allInfoRows, false, "rod without AllInfo")
-    allInfo()
-    has(card(rod, { all = true }), allInfoRows, false, "rod with HideFishingCombat on")
-    -- Condition and damage are the game's own tooltip rows.
-    expect(card(rod, { all = true }), "Damage", "0.5-1")
-    expect(card(rod, { all = true }), "Condition", "6/10")
-    f.options.HideFishingCombat = false
-    local shown = card(rod, { all = true })
-    has(shown, allInfoRows, true, "rod with HideFishingCombat off")
-    has(shown, ownRows, false, "rod with HideFishingCombat off")
-    -- AllInfo gives critical damage only to a weapon that can crit.
-    local blunt = weapon(ItemTag.FISHING_ROD)
-    blunt.getCriticalChance = function() return 0 end
-    assert(not row(card(blunt, { all = true }), "Critical damage"), "no critical damage without a crit chance")
-    -- Each row still follows its own AllInfo option.
-    f.options.WpnReach = false
-    assert(not row(card(rod, { all = true }), "Range"), "WpnReach off hides the rod's range")
-    f.options.WpnReach, f.options.HideFishingCombat = nil, nil
-    -- A melee weapon tagged as a net keeps every row whatever AllInfo says, as before.
-    local net = weapon(ItemTag.FISHING_NET)
-    has(card(net, { all = true }), allInfoRows, true, "tagged melee net"); has(card(net, { all = true }), ownRows, true, "tagged melee net")
-    f.activeMod, AllInfo = nil, nil
-    has(card(net, { all = true }), allInfoRows, true, "tagged melee net"); has(card(net, { all = true }), ownRows, true, "tagged melee net")
-    -- A spear is a weapon first and keeps them.
-    has(card(weapon(ItemTag.FISHING_SPEAR), { all = true }), ownRows, true, "spear")
+    has(card(weapon("none"), { all = true }), combatRows, true, "club")
+    -- A rod, by its tag or by the game's fishing table, is not fought with.
+    Fishing = { rods = { ["Other.TableRod"] = 1 } }
+    for _, rod in ipairs({ weapon(ItemTag.FISHING_ROD), weapon("none", "Other.TableRod") }) do
+        local model = card(rod, { all = true })
+        has(model, combatRows, false, "rod")
+        expect(model, "Damage", "0.5-1")
+        expect(model, "Condition", "6/10")
+        expect(model, "Fire mode", "Single")
+    end
+    -- A melee weapon tagged as a net, or a spear, is a weapon first and keeps every row.
+    has(card(weapon(ItemTag.FISHING_NET), { all = true }), combatRows, true, "net")
+    has(card(weapon(ItemTag.FISHING_SPEAR), { all = true }), combatRows, true, "spear")
 end)
 
-test("AllInfo's firearm condition loss counts Maintenance beside the game's own shot roll", function()
-    allInfo()
+test("a firearm's wear per shot is the game's own shot roll, without Maintenance", function()
     f.perks = { Maintenance = 10 }
     local function gun(chance, condition)
         return obj("HandWeapon", { isRanged = true, isMelee = false, getConditionLowerChance = chance,
             getCondition = condition, getConditionMax = 15 })
     end
     -- The stock M9's chance is 200. CombatManager rolls a shot without Maintenance: 1 / 200 = 0.5%.
-    -- AllInfo.conditionLoss adds it: 1 / (200 + 10) = 0.476...%, which its two-decimal rounding writes as 0.48%.
-    local model = card(gun(200, 15))
-    expect(model, "Wear per shot", "0.5%")
-    expect(model, "Condition loss (AllInfo)", "0.48%")
-    -- Set against a held gun with chance 100: 1 / 110 = 0.909%, so 0.476 - 0.909 = -0.433, written -0.43%.
-    f.primary = gun(100, 15)
-    local change = expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%")
-    assert(change.delta == "-0.43%", "delta " .. tostring(change.delta))
-    expect(card(gun(200, 14)), "Wear per shot", "0.5%")
-    f.options.ShowDeltas = false
-    assert(expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%").delta == nil)
-    f.options.ShowDeltas = true
-    -- A chance of 0 with Maintenance 10 is 1 in 10, a chance and Maintenance of 0 is no roll at all.
-    -- AllInfo.compareTo reads the main hand only: a gun in the off hand gives no change.
-    f.primary, f.secondary = nil, gun(100, 15)
-    assert(expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%").delta == nil, "off hand is not compared")
-    -- A gun held in the off hand is still set against the main-hand gun: -0.43% as above.
-    local offHand = gun(200, 14)
-    f.primary, f.secondary = gun(100, 15), offHand
-    local held = expect(card(offHand), "Condition loss (AllInfo)", "0.48%")
-    assert(held.delta == "-0.43%", "off-hand gun delta " .. tostring(held.delta))
-    -- AllInfo colours it with the player's highlight colours, as the compared row did.
-    assert(type(held.tone) == type(change.tone) and type(held.tone) ~= "string", "highlight tone " .. tostring(held.tone))
-    f.primary, f.secondary = nil, nil
-    expect(card(gun(0, 15)), "Condition loss (AllInfo)", "10%")
-    f.perks.Maintenance = 0
-    assert(not row(card(gun(0, 15)), "Condition loss (AllInfo)"))
-    f.perks.Maintenance = 10
-    f.options.GunLoss = false
-    assert(not row(card(gun(200, 15)), "Condition loss (AllInfo)"))
     expect(card(gun(200, 15)), "Wear per shot", "0.5%")
-    f.options.GunLoss = true
-    f.activeMod = nil
-    assert(not row(card(gun(200, 15)), "Condition loss (AllInfo)"))
+    -- A held gun with chance 100 wears 1% a shot: the hovered one wears less.
+    f.primary = gun(100, 15)
+    local change = expect(card(gun(200, 14)), "Wear per shot", "0.5%")
+    assert(change.delta == "-0.5%" and change.tone == "good", "delta " .. tostring(change.delta))
+    -- A chance of 0 rolls every shot (Rand.Next(0) is zero).
+    f.primary = nil
+    expect(card(gun(0, 15)), "Wear per shot", "100%")
 end)
 
 test("each HandWeapon archetype draws exactly one handle and head repair row", function()
@@ -595,8 +474,7 @@ test("each HandWeapon archetype draws exactly one handle and head repair row", f
     end
 end)
 
-test("the stock literal default hook is read without changing rod data and tackle rows follow their options", function()
-    allInfo()
+test("the stock literal default hook is read without changing rod data, and the fitted tackle has its own rows", function()
     f.perks.Fishing = 2
     function f.chr:getModData() return { Fishing_IsFirstFishing = true } end
     Fishing = { rods = { ["Base.FishingRod"] = 1.25 }, breakRodReplacement = { ["Base.FishingRod"] = "Base.BrokenFishingRod" },
@@ -617,38 +495,30 @@ test("the stock literal default hook is read without changing rod data and tackl
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
     expect(model, "Fitted hook bite chance", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
-    assert(data.fishing_HookType == nil and not row(model, "Fitted line wear per tug"))
+    assert(data.fishing_HookType == nil and not row(model, "Fitted line frays after"))
     assert(hookWarning(model) == "bad")
     data.fishing_HookType, data.fishing_LineType = "FishingHook", "FishingLine"
     model = card(rod)
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
     expect(model, "Fitted hook bite chance", "x0")
-    assert(not row(model, "Fitted line wear per tug"))
+    assert(not row(model, "Fitted line frays after"))
     data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = "Base.FishingHook", "Base.FishingLine", 0.625
     model = card(rod)
     expect(model, "Fitted hook bite chance", "x1.2")
     assert(not hookWarning(model))
-    expect(model, "Fitted line wear per tug", "1.3%")
+    -- Fishing.line wears 0.2 / 15 a tug: one over that is 75 tugs.
+    expect(model, "Fitted line frays after", "about 75 tugs")
     assert(row(model, "Line condition").bar.value == 0.625)
     expect(model, "Rod tension", "x1.25")
     expect(model, "Holds high tension", "175 ticks")
     expect(model, "Breaks into", "BrokenFishingRod")
     local tackle = obj("InventoryItem", { getFullType = "Other.Tackle" })
-    expect(card(tackle), "Line wear per tug", "12.5%")
-    expect(card(tackle), "Hook bite chance", "x0.8")
-    for _, case in ipairs({ { "RodTension", "Rod tension" }, { "RodBreaks", "Breaks into" },
-        { "GearLine", "Fitted line wear per tug", "Line wear per tug" },
-        { "GearHook", "Fitted hook bite chance", "Hook bite chance" } }) do
-        f.options[case[1]] = false
-        assert(not row(card(rod), case[2]), case[1])
-        if case[3] then assert(not row(card(tackle), case[3]), case[1]) end
-        f.options[case[1]] = true
-    end
-    f.activeMod = nil
+    -- Loose tackle says it once, in the "On a rod" row: a line wearing 0.125 a tug lasts 8, a hook bites x1.2.
+    expect(card(tackle), "On a rod", "line, frays after about 8 tugs")
+    expect(card(obj("InventoryItem", { getFullType = "Base.FishingHook" })), "On a rod", "hook, bites x1.2")
     data.fishing_HookType = "FishingHook"
     model = card(rod)
-    assert(not row(model, "Rod tension") and not row(model, "Fitted hook bite chance"))
     assert(hookWarning(model) == "bad")
     expect(model, "Holds high tension", "175 ticks")
     expect(model, "Hook", "Fishing Hook")
@@ -679,7 +549,6 @@ test("mounted slots and live battery charge come from the parts on the gun", fun
 end)
 
 test("unchanged base stats fold while live readiness stays visible", function()
-    allInfo()
     local function pistol(loaded)
         return obj("HandWeapon", {
             isRanged = true, getDisplayName = "M9", getMaxRange = 15, getMaxAmmo = 15, getCurrentAmmoCount = loaded,

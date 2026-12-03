@@ -412,8 +412,6 @@ test("a hovering clothing card picks up changes in coverage and worn layers on i
     local here = Card.model(coat, 0, 2)
     assert(Card.model(coat, 0, 2) == here, "Unchanged hover: the card is reused")
     assert(Card.model(coat, 0, 3) ~= here, "Another stack weight")
-    local inBag = Card.model(coat, 0, 3, "In: Backpack")
-    assert(Card.model(coat, 0, 3, "In: Crate") ~= inBag, "Another NeatUI source line")
 end)
 
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
@@ -618,8 +616,8 @@ test("a name too long for the card wraps inside it", function()
 end)
 
 test("a value written under its name still draws its bar", function()
-    local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Macronutrients", rows = {
-        { label = "Carbohydrates (Second Nature)", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
+    local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Nutrition", rows = {
+        { label = "Carbohydrates", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
     local layout = Card.layout(model)
     local tip = tooltip(nil, 100, 100)
     Card.draw(tip, model, layout)
@@ -731,7 +729,7 @@ test("a weapon that always knocks down always crits, as the game rolls it, and a
     local sledge = weapon({ getCriticalChance = 20, isAlwaysKnockdown = true, getMinDamage = 2, getMaxDamage = 3, isOfWeaponCategory = categories("BLUNT"),
         getSwingAnim = "Heavy" })
     local crit = row(Stats.card(sledge, f.chr, {}), "Critical chance")
-    assert(row(Stats.card(sledge, f.chr, {}), "Swing") == nil)
+    assert(row(Stats.card(sledge, f.chr, {}), "Swing").text == "Heavy")
     assert(crit.text == "Always" and crit.valueTone == "good")
     -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
     local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
@@ -882,37 +880,35 @@ test("a long list goes on in the next column line by line, and a long name wraps
     assert(layout.column == Card.MAX)
 end)
 
-test("the stack under the pointer and long durations read as the game's tooltip and the user's mods show them", function()
+test("the stack under the pointer and long durations read as the game's tooltip shows them", function()
     local Catalog = require "LootBox/ItemCatalog"
     -- ObjectTooltip.getWeightOfStack: shown above 0, never below 0.01.
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 12 }), "Stack encumbrance").text == "12")
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 0.001 }), "Stack encumbrance").text == "0.01")
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 0 }), "Stack encumbrance") == nil)
     assert(row(Stats.card(axe(), f.chr, {}), "Stack encumbrance") == nil)
-    -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under a day in hours.
+    -- 4 days 23 hours, whole days, and under a day in hours.
     assert(Catalog.format((4 * 24 + 23) * 60, "minutes") == "4d 23h")
     assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
     assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
     assert(Catalog.format(49, "hours") == "2d 1h")
-    assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, as Second Nature's and AllInfo's clocks switch")
+    assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, days and whole hours")
     assert(Catalog.format(23, "hours") == "23h")
-    -- AllInfo floors the hours: 47 hours 59 minutes 40 seconds is still one day and 23 hours.
+    -- The hours are floored: 47 hours 59 minutes 40 seconds is still one day and 23 hours.
     assert(Catalog.format(47 * 60 + 59 + 40 / 60, "minutes") == "1d 23h", "Counted down, not into the next day")
-    -- Rounded down, as AllInfo's "Burn time 7 minutes" counts 7.5 minutes.
+    -- Rounded down, as a countdown goes: 7.5 minutes reads 7.
     assert(Catalog.format(7.5, "minutes") == "7 min")
     assert(Catalog.format(12 * 60 + 50.9, "minutes") == "12h 50m")
     assert(Catalog.format(30, "minutes") == "30 min")
     -- The pane hands the game's tooltip the stack weight; the card reads it from there.
     local seen
     local model = Card.model
-    local seenWhere
-    Card.model = function(item, index, stack, where) seen, seenWhere = stack, where; return nil end
-    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end }, ninvWhere = "In: Backpack, Crate" }
+    Card.model = function(item, index, stack) seen = stack; return nil end
+    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end } }
     function tip:isVisible() return true end
     Card.show(tip, 0)
     Card.model = model
     assert(seen == 6, tostring(seen))
-    assert(seenWhere == "In: Backpack, Crate", "NeatUI's combined-view line reaches the card")
 end)
 
 print(passed .. " item card cases passed")

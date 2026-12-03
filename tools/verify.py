@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -34,6 +35,30 @@ def run(evidence: Path, name: str, command: list[str], *, env=None, timeout=180,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
+# The item card reads the game and nothing else: its modules name no other mod, ask which mods are
+# active, or read a mod's globals or text keys. item-card-independence checks what the card shows;
+# this checks the source that could change it.
+CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemStats", "ItemCard", "StorageView")
+OTHER_MODS = re.compile(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature"
+                        r"|Second Nature|Shelf Aware")
+
+
+def card_names_no_mod(evidence: Path) -> dict:
+    started = time.monotonic()
+    folder = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
+    found = []
+    for module in CARD_MODULES:
+        path = folder / f"{module}.lua"
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if OTHER_MODS.search(line):
+                found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+    log = evidence / "card-names-no-mod.log"
+    log.write_text("\n".join(found or [f"No other mod is named in {', '.join(CARD_MODULES)}."]) + "\n", encoding="utf-8")
+    print(f"card-names-no-mod: {'PASS' if not found else 'FAIL'}", flush=True)
+    return {"name": "card-names-no-mod", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
 def verify(evidence: Path, game: Path | None) -> bool:
     evidence = evidence.expanduser().resolve()
     evidence.mkdir(parents=True, exist_ok=False)
@@ -47,6 +72,7 @@ def verify(evidence: Path, game: Path | None) -> bool:
     if not suites:
         raise RuntimeError("No contract suites found")
     checks = [run(evidence, f"lua-{Path(suite).stem}", [lua, suite]) for suite in suites]
+    checks.append(card_names_no_mod(evidence))
     native = "not requested"
     if game:
         game = game.expanduser().resolve()

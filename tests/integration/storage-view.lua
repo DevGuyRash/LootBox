@@ -271,7 +271,7 @@ test("a mod that wraps the tooltip after LootBox and draws some itself still get
     function tip:drawRectBorder() end
     function tip:drawText() end
     ISContextMenu = {instance = {visibleCheck = false}}
-    -- As Second Nature's full food tooltip: drawn by the mod, without calling what it wraps.
+    -- As a mod's own tooltip: drawn by the mod, without calling what it wraps.
     local wrapped = ISToolTipInv.render
     ISToolTipInv.render = function(self, ...) if self.full then self.fullDrawn = true; return end return wrapped(self, ...) end
     tip.full = true
@@ -303,7 +303,7 @@ test("LootBox's lines go past a box another mod draws below the tooltip, and the
     function tip:drawRectBorder() end
     function tip:drawText() end
     ISContextMenu = {instance = {visibleCheck = false}}
-    -- As Second Nature's supplement: its own box under the tooltip, 40 tall and 160 wide, without growing the tooltip.
+    -- As a mod's supplement: its own box under the tooltip, 40 tall and 160 wide, without growing the tooltip.
     local wrapped = ISToolTipInv.render
     ISToolTipInv.render = function(self, ...) wrapped(self, ...); self:drawRect(0, self.height, 160, 40) end
     Events.OnGameStart.fn(); tick()
