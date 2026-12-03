@@ -1171,7 +1171,8 @@ for _, spec in ipairs({
                 local percent = F.fluidAlcoholByVolume(item, ctx)
                 return percent and math.floor(percent) .. "%" or nil
             end
-            return trim(string.format("%.3f", v))
+            -- FluidContainer.doToolTipProp prints the property with DecimalFormat("#.##").
+            return trim(string.format("%.2f", v))
         end }
 end
 -- FluidContainer.DoTooltip names the amount the poison effect is worked out for.

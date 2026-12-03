@@ -231,6 +231,11 @@ test("the model reports full-fill effects, nutrients and base versus hunger-adju
     model = Stats.card(item, f.chr)
     expect(model, "Current fill (debug)", "Alcohol by volume", "2%")
     expect(model, "Current fill (debug)", "Categories", "Alcoholic, Beverage")
+    -- FluidContainer.doToolTipProp: DecimalFormat("#.##") on the stored value.
+    expect(model, "Current fill (debug)", "Thirst", "-0.24")
+    expect(model, "Current fill (debug)", "Calories", "325")
+    local fine = vessel(1, 0.8, { { beer, 1 } }, { getThirstChange = -0.2468, hasProperties = true })
+    expect(Stats.card(fine, f.chr), "Current fill (debug)", "Thirst", "-0.25")
 end)
 
 test("debug alcohol by volume is cut to a whole number in float arithmetic and the poison effect names its amount", function()
