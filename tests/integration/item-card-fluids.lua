@@ -8,7 +8,7 @@ local function list(values)
     return { size = function() return #values end, get = function(_, index) return values[index + 1] end }
 end
 function getTimestampMs() return f.now end
-function getTextOrNull() return nil end
+function getTextOrNull(key) return f and f.words and f.words[key] or nil end
 function getText(key) return key end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
 function getCore()
@@ -254,8 +254,45 @@ test("debug alcohol by volume is cut to a whole number in float arithmetic and t
     local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
     local poisoned = vessel(1, 0.5, { { water, 1 } }, { getPoison = 8, hasProperties = true },
         { poisonous = true, level = 2 })
-    expect(Stats.card(poisoned, f.chr), "Current fill (debug)", "Poison effect of 0.5 L", "Medium")
+    expect(Stats.card(poisoned, f.chr), "Current fill (debug)", "Poison effect of 500 mL", "Medium")
     assert(not row(Stats.card(poisoned, f.chr), "Current fill (debug)", "Poison effect"))
+end)
+
+test("the debug property lines repeat FluidContainer.DoTooltip's float steps before DecimalFormat #.##", function()
+    f.debug = true
+    local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
+    -- Run in Java (float amount 0.17f, property -0.085f): -0.085f / 1000f * (0.17f * 1000f) / 0.17f is
+    -- just under -0.085, which "#.##" writes as -0.08; the stored value itself would round to -0.09.
+    local plain = vessel(1, 0.17000000178813934, { { water, 1 } },
+        { getThirstChange = -0.08500000089406967, hasProperties = true })
+    expect(Stats.card(plain, f.chr), "Current fill (debug)", "Thirst", "-0.08")
+    -- DecimalFormat rounds a tie to the even hundredth (run in Java: 0.125 reads 0.12, 0.375 reads 0.38) and
+    -- writes a tiny negative as -0.
+    local ties = vessel(1, 1, { { water, 1 } }, { getThirstChange = 0.125, getHungerChange = 0.375,
+        getStressChange = -0.004000000189989805, getFatigueChange = 0.13500000536441803, hasProperties = true })
+    local model = Stats.card(ties, f.chr)
+    expect(model, "Current fill (debug)", "Thirst", "0.12")
+    expect(model, "Current fill (debug)", "Hunger", "0.38")
+    expect(model, "Current fill (debug)", "Stress", "-0")
+    expect(model, "Current fill (debug)", "Fatigue", "0.14")
+end)
+
+test("under a litre the fill and the poison label read in whole millilitres as FluidUtil does", function()
+    local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
+    -- FluidUtil.getFractionFormatted: the larger of the two under 1 L gives Math.round(x * 1000f) for each, one unit.
+    expect(Stats.card(vessel(0.5, 0.125, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "125 / 500 mL")
+    -- 0.0625 L is exactly 62.5 mL, which Math.round takes up to 63.
+    expect(Stats.card(vessel(0.5, 0.0625, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "63 / 500 mL")
+    -- From one litre up it is litres.
+    expect(Stats.card(vessel(1, 0.5, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "0.5 / 1 L")
+    -- The poison effect names its amount through FluidUtil.getAmountFormatted: millilitres under one litre too.
+    f.debug = true
+    local poisoned = vessel(1, 0.0625, { { water, 1 } }, { getPoison = 8, hasProperties = true },
+        { poisonous = true, level = 2 })
+    expect(Stats.card(poisoned, f.chr), "Current fill (debug)", "Poison effect of 63 mL", "Medium")
+    -- A translation without the leading space still reads apart from the number.
+    f.words = { IGUI_Milliliter = "mL" }
+    expect(Stats.card(vessel(0.5, 0.125, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "125 / 500 mL")
 end)
 
 test("empty vessels have only their capacity and a pour refreshes the card", function()

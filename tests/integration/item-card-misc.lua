@@ -131,11 +131,15 @@ test("an empty lantern draws its optics, charge and comparison beside the toolti
     f.shift = true
     Card.show(tip, 0)
     assert(drawn["Light reach"] and drawn["15 tiles"])
-    for option, label in pairs({ PowerLeft = "Remaining", LightDistance = "Light reach", LightStrength = "Brightness", LightBeam = "Beam width" }) do
+    for option, label in pairs({ LightDistance = "Light reach", LightStrength = "Brightness", LightBeam = "Beam width" }) do
         f.options[option] = false
         assert(not row(card(empty, true), label), option)
         f.options[option] = true
     end
+    -- Stock still draws the raw charge as a bar when AllInfo's PowerLeft is off, but without AllInfo's comparison.
+    f.options.PowerLeft = false
+    local stock = shows(card(empty, true), "Remaining", "0%")
+    assert(stock.delta == nil and stock.bar.value == 0 and stock.bar.other == nil)
 end)
 
 test("raw drainable charge differs from the use count and follows the AllInfo options", function()
@@ -154,10 +158,20 @@ test("raw drainable charge differs from the use count and follows the AllInfo op
     shows(model, "Remaining", "96%")
     assert(not row(model, "Uses left"))
     shows(model, "Lasts while in use", "30 min")
+    -- Without AllInfo's PowerLeft the stock rule stands: a tagged item draws no charge bar.
     f.options.PowerLeft = false
     assert(not row(card(battery), "Remaining"))
     f.options.PowerLife = false
     assert(card(battery) == nil)
+    -- An untagged one draws its raw charge as a bar, with AllInfo absent or its PowerLeft off: three uses of
+    -- 0.32 are 96% full, not the full 3/3 of the use count.
+    battery.hasTag = nil
+    local stock = shows(card(battery), "Remaining", "96%")
+    assert(near(stock.bar.value, 0.96) and stock.delta == nil)
+    assert(near(shows(card(battery), "Uses left", "3/3").bar.value, 1))
+    f.active, AllInfo = {}, nil
+    stock = shows(card(battery), "Remaining", "96%")
+    assert(near(stock.bar.value, 0.96))
 end)
 
 test("tape and pills do not compare to a held flashlight, while lights compare raw fill", function()
@@ -172,17 +186,32 @@ test("tape and pills do not compare to a held flashlight, while lights compare r
     f.primary = drainable("HandTorch", "Flashlight", 100, 0.006000000052154064, 166, 15)
     local tape = drainable("DuctTape", "Duct Tape", 3, 0.25, 4, 0)
     local pills = drainable("Pills", "Painkillers", 8, 0.10000000149011612, 9, 0)
-    for _, item in ipairs({ tape, pills }) do
-        local model = card(item)
-        assert(not model.vs and not row(model, "Uses left").delta and not row(model, "Remaining").bar.other)
+    -- AllInfo sets the charge alone against whatever drainable is in the main hand: tape at 3 x 0.25 = 75%
+    -- against the flashlight's 100 x 0.006 = 60% is +15, painkillers at 8 x 0.1 = 80% are +20. Nothing is
+    -- replaced: no "vs" line, no use-count or light rows compared.
+    for _, case in ipairs({ { tape, "75%", "+15%", 0.6 }, { pills, "80%", "+20%", 0.6 } }) do
+        local model = card(case[1])
+        assert(not model.vs and not row(model, "Uses left").delta)
+        local charge = shows(model, "Remaining", case[2])
+        assert(charge.delta == case[3] and charge.tone == "good" and near(charge.bar.other, case[4]))
     end
+    f.primary = obj({ "InventoryItem" }, { getDisplayName = "Axe" })
+    assert(shows(card(tape), "Remaining", "75%").delta == nil)
+    f.primary = drainable("HandTorch", "Flashlight", 100, 0.006000000052154064, 166, 15)
+    f.options.PowerLeft = false
+    local raw = shows(card(tape), "Remaining", "75%")
+    assert(raw.delta == nil and raw.bar.other == nil)
+    f.options.PowerLeft, f.options.ShowDeltas = true, false
+    raw = shows(card(tape), "Remaining", "75%")
+    assert(raw.delta == nil and raw.bar.other == nil)
+    f.options.ShowDeltas = true
     local heavy = drainable("Torch", "Heavy-duty Flashlight", 50, 0.007000000216066837, 142, 25)
     local model = card(heavy)
     assert(model.vs == "vs Flashlight")
     assert(shows(model, "Remaining", "35%").delta == "-25%")
     assert(shows(model, "Uses left", "50/142").delta == nil)
     f.options.PowerLeft = false
-    assert(not row(card(heavy), "Remaining"))
+    assert(shows(card(heavy), "Remaining", "35%").delta == nil)
     f.options.ShowDeltas = false
     assert(card(heavy).vs == nil)
 end)
@@ -303,8 +332,8 @@ test("seed stage and harvest are distinct, with the stock season gate", function
     shows(model, "Growth stage", "1 day")
     shows(model, "Grows in", "4 days")
     shows(model, "Sow in", "April, May, August")
-    shows(model, "Best months", "May")
-    shows(model, "Risky months", "August")
+    -- The best and risky months come from the sow action (ISFarmingMenu.plantInfo), not an item tooltip.
+    assert(not row(model, "Best months") and not row(model, "Risky months"))
     f.options.PlantGrowingSeasons, f.levels.Farming = false, 0
     AllInfo = { enabled = function(option) return option == "SeedGrow" or option == "SeedMonths" end }
     f.active.AllInfo = true

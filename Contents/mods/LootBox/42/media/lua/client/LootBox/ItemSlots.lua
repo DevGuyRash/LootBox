@@ -107,7 +107,7 @@ local function powerTarget(item, kind, chr)
         if not F.allInfo("PowerLeft") and not F.allInfo("PowerLife") then return nil end
         if F.battery(item) ~= nil and F.battery(held) ~= nil then return held end
     elseif Slots.sameDrainablePurpose(item, held) then
-        if F.drainableCharge(item) ~= nil and F.drainableCharge(held) ~= nil then return held end
+        if F.allInfo("PowerLeft") and F.drainableCharge(item) ~= nil and F.drainableCharge(held) ~= nil then return held end
         if F.allInfo("PowerLife") and F.lightHours(item) and F.lightHours(held) then return held end
         if F.lightReach(item) and F.lightReach(held)
             and (F.allInfo("LightDistance") or F.allInfo("LightStrength") or F.allInfo("LightBeam")) then return held end

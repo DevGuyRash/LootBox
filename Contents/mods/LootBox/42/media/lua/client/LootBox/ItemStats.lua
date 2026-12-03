@@ -185,6 +185,12 @@ function Stats.card(item, chr, opts)
                     end
                     row.items = items
                 end
+                -- A row can be set against one number alone, with nothing replaced.
+                local versus = nil
+                if not compareRow and stat.versus then
+                    local ok, number = pcall(stat.versus, item, ctx)
+                    if ok and type(number) == "number" then versus = number end
+                end
                 if compareRow then
                     local g
                     row.delta, g = difference(stat, value, otherValue)
@@ -193,8 +199,12 @@ function Stats.card(item, chr, opts)
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }
                     end
+                elseif versus ~= nil and type(value) == "number" then
+                    local g
+                    row.delta, g = difference(stat, value, versus)
+                    row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                 end
-                row.bar = bar(stat, value, compareRow and otherValue or nil, item, ctx)
+                row.bar = bar(stat, value, compareRow and otherValue or versus, item, ctx)
                 if not stat.minor then major = true end
                 local name = type(stat.group) == "function" and stat.group(item) or stat.group
                 local group = byName[name]

@@ -142,7 +142,8 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
         getRunSpeedModifier = 0.9, getCombatSpeedModifier = 1.04, getStompPower = 2.5,
         getVisionModifier = 0.75, getHearingModifier = 0.6, getBloodLevel = 25.2,
         getDirtiness = 36, getWetness = 70, getHolesNumber = 2, getCondition = 19, getConditionMax = 30 }
-    assert(not hover(boots)["Stomp power"])
+    -- The stomp row existed before AllInfo: boots with StompPower 2.5 show 250% with no provider at all.
+    expect(boots, "Stomp power", "250%")
     f.allInfo, f.options.ClothStomp, f.now = true, true, f.now + 500
     local drawn = hover(boots)
     assert(drawn["-10%"] and drawn["+4%"] and drawn["250%"] and drawn["Holes"])
@@ -154,7 +155,7 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     f.debug, f.tooltipInfo, f.shift = true, true, true
     expect(boots, "bloodLevel", "26")
 
-    local plain = clothing { getBodyLocation = "base:shirt", getStompPower = 2.5, getHolesNumber = 0,
+    local plain = clothing { getBodyLocation = "base:shirt", getStompPower = 1, getHolesNumber = 0,
         getRunSpeedModifier = 1, getCombatSpeedModifier = 1, getVisionModifier = 1, getHearingModifier = 1,
         getBloodLevel = 0, getDirtiness = 0, getWetness = 0, getInsulation = 0 }
     drawn = hover(plain)
@@ -162,8 +163,17 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     assert(not drawn["Holes"] and not drawn["Bloody"] and not drawn["Dirty"] and not drawn["Wet"])
     local wraps = clothing { getBodyLocation = ItemBodyLocation.SHOES, getStompPower = 1 }
     expect(wraps, "Stomp power", "100%")
+    -- Only the extra neutral-shoe row follows ClothStomp: the wraps go, the boots stay.
     f.options.ClothStomp, f.now = false, f.now + 500
     assert(not row(wraps, "Stomp power"))
+    expect(boots, "Stomp power", "250%")
+    f.allInfo, f.now = false, f.now + 500
+    assert(not row(wraps, "Stomp power"))
+    expect(boots, "Stomp power", "250%")
+    -- Wraps put on over the boots lose the stomp: 100% against 250%, still compared without AllInfo.
+    wear(boots)
+    local change = expect(wraps, "Stomp power", "100%")
+    assert(change.delta == "-150%", "stomp change " .. tostring(change.delta))
 end)
 
 test("cosmetic garments and zero wind and water follow their individual provider gates", function()

@@ -235,7 +235,11 @@ test("cooking uses live heat, the current appliance, strict thresholds and separ
     heat = 1.600000023841858
     c = model(steak)
     reads(c, "State", "Toasted", "good", "Preparation")
-    assert(not row(c, "Burnt in") and not row(c, "Burning progress"))
+    -- Food.update compares the heat with the float 1.6f, so nothing counts down to burning yet; Food.DoTooltip
+    -- widens the same float to a double and compares with 1.6d (javap: f2d, ldc2_w 1.6d, dcmpl), so the
+    -- bar shows: (35 - 20) / (50 - 20) = 50%.
+    assert(not row(c, "Burnt in"))
+    reads(c, "Burning progress", "50%", "bad")
     steak.isBurnt = function() return true end
     reads(model(steak), "State", "Burnt", "bad", "Preparation")
 end)
@@ -363,7 +367,7 @@ test("Second Nature timing uses its sample and keeps a hot cooked roast's coolin
     reads(c, "Aging (Second Nature)", "Not ageing while frozen.", "dim", "Freshness")
 
     -- FoodHover.fullLines compares the heat with the Lua number 1.6, so a Java float of 1.6
-    -- (1.600000023841858) already counts as heating for it, while the game's own test does not.
+    -- (1.600000023841858) already counts as heating for it, as for Food.DoTooltip's double test.
     frozen, sample.ageRate, sample.cookRate = false, nil, nil
     local temp = 1.600000023841858
     local steak = food({ getAge = 1, getOffAge = 2, getOffAgeMax = 4, getID = 17, isIsCookable = true,
@@ -372,7 +376,8 @@ test("Second Nature timing uses its sample and keeps a hot cooked roast's coolin
     c = model(steak)
     -- 15 units left at 1.600000024 / 1.5 a minute is 14.06 min, real 14.06 x 2.5 = 35 s.
     reads(c, "Cooked in (Second Nature)", "14m (35s real) (at current heat)", nil, "Preparation")
-    assert(not row(c, "Cooking progress"), "the game's own progress test needs more than a float 1.6")
+    -- Food.DoTooltip compares the heat as a double with 1.6d, so the float 1.6 shows progress: 5 / 20 = 25%.
+    reads(c, "Cooking progress", "25%", "good")
     -- Below that heat, or frozen, it only says how long a hot oven would take: 15 / 2 = 7.5.
     temp = 1.2
     reads(model(steak), "Cooked in (Second Nature)", "About 8m (19s real) in a hot oven")
@@ -384,6 +389,31 @@ test("Second Nature timing uses its sample and keeps a hot cooked roast's coolin
     mode = "full"
     AutoMindful.FoodHover.sample = function() error("sample unavailable") end
     assert(not timing())
+end)
+
+test("burnt food keeps its age word in Second Nature's full tooltip and loses it in stock", function()
+    local burnt = food({ getAge = 3, getOffAge = 2, getOffAgeMax = 4, isBurnt = true })
+    -- Stock leaves Fresh and Stale off burnt food (Food.DoTooltip tests burnt first).
+    local c = model(burnt)
+    assert(not row(c, "State", "Freshness"))
+    reads(c, "State", "Burnt", "bad", "Preparation")
+    -- FoodHover.state adds the age word first (age >= rots Rotten, age >= fresh Stale, else Fresh), then Burnt:
+    -- a steak aged 3 days with a 2 day fresh limit and a 4 day rot limit reads "Stale, Burnt".
+    f.mods = { "\\SecondNature" }
+    local mode = "full"
+    AutoMindful = { FoodHover = {} }
+    package.loaded["AutoMindful/Options"] = { foodHover = function() return "off" end, foodTooltip = function() return mode end }
+    c = model(burnt)
+    reads(c, "State", "Stale", "warn", "Freshness")
+    reads(c, "State", "Burnt", "bad", "Preparation")
+    burnt.getAge = function() return 1 end
+    reads(model(burnt), "State", "Fresh", "good", "Freshness")
+    burnt.getAge = function() return 4 end
+    reads(model(burnt), "State", "Rotten", "bad", "Freshness")
+    -- Below the full tooltip Second Nature shows no state line, so the stock rule is back.
+    mode = "below"
+    burnt.getAge = function() return 3 end
+    assert(not row(model(burnt), "State", "Freshness"))
 end)
 
 test("practical food warnings and contents update independently", function()
