@@ -426,16 +426,16 @@ test("a worn place that holds several takes nothing off, and a bag is set agains
     assert(row(model, "Combat speed").text == "x0.95")
 end)
 
-test("food says when it goes stale and rotten where it is, slower in a powered fridge and not at all frozen", function()
+test("food says when it goes stale and rotten at its current location, after thawing if frozen", function()
     f.sandbox.FoodRotSpeed, f.sandbox.FridgeFactor = 3, 3
     local apple = obj({ "InventoryItem", "Food" }, { getAge = 1, getOffAge = 5, getOffAgeMax = 8, isFrozen = false })
     assert(F.staleIn(apple) == 96 and F.rottenIn(apple) == 168)
-    local fridge = obj({}, { isFridge = true, isPowered = true })
+    local fridge = obj({}, { isFridge = true, getSourceGrid = obj({}, { haveElectricity = true }) })
     apple.getContainer = function() return fridge end
-    -- Food.updateAge: a powered fridge at the middle setting ages food at 0.2.
+    -- Food.updateAge: square electricity in a fridge at the middle setting ages food at 0.2.
     assert(near(F.staleIn(apple), 480))
     apple.isFrozen = function() return true end
-    assert(F.staleIn(apple) == nil)
+    assert(row(Stats.card(apple, f.chr, {}), "Stale after thawing").text == "20 days")
     -- Tinned food that never spoils says nothing.
     local tin = obj({ "InventoryItem", "Food" }, { getAge = 0, getOffAge = 1000000000, getOffAgeMax = 1000000000 })
     assert(F.staleIn(tin) == nil)
@@ -747,7 +747,7 @@ test("weight says what it weighs where it would be carried, durations read as a 
 end)
 
 test("food and part values are coloured by whether they help", function()
-    local apple = obj({ "InventoryItem", "Food" }, { getHungerChange = -0.1, getFoodSicknessChange = 5, getCalories = 95 })
+    local apple = obj({ "InventoryItem", "Food" }, { getHungerChange = -0.1, getFoodSicknessChange = 5, getCalories = 95, isPackaged = true })
     local model = Stats.card(apple, f.chr, {})
     assert(row(model, "Hunger").text == "-10" and row(model, "Hunger").valueTone == "good")
     assert(row(model, "Sickness").valueTone == "bad" and row(model, "Calories").valueTone == nil)
