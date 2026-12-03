@@ -498,13 +498,14 @@ do
         food { id = effect[1], group = EAT, label = effect[2] and text(effect[2], effect[3]) or effect[3], better = better,
             value = function(item, ctx)
                 local value = read(item, ctx)
-                if value and value ~= 0 then return value end
+                if value and value ~= 0 then return point and point(value) or value end
             end,
-            text = function(value)
-                if point then value = point(value) end
-                return (value > 0 and "+" or "") .. Catalog.number(value)
+            text = function(value) return (value > 0 and "+" or "") .. Catalog.number(value) end,
+            tone = function(value, item, ctx)
+                local effectValue = value ~= 0 and value or read(item, ctx)
+                if effectValue then return effectValue * better > 0 and "good" or "bad" end
             end,
-            tone = function(value) return value * better > 0 and "good" or "bad" end }
+        }
     end
 
     local states = {
@@ -525,10 +526,10 @@ do
     end
     food { id = "stale", group = FRESH, label = function(item)
         return call(item, "isFrozen") and "Stale after thawing" or "Stale in"
-    end, value = F.staleIn, text = function(hours) return foodTime(hours * 60) end }
+    end, value = F.staleIn, unit = "hours", text = function(hours) return foodTime(hours * 60) end }
     food { id = "rotten", group = FRESH, label = function(item)
         return call(item, "isFrozen") and "Rotten after thawing" or "Rotten in"
-    end, value = F.rottenIn, text = function(hours) return foodTime(hours * 60) end,
+    end, value = F.rottenIn, unit = "hours", text = function(hours) return foodTime(hours * 60) end,
         tone = function(_, item)
             if not call(item, "isFrozen") and F.foodFreshness(item) == "Stale" then return "bad" end
         end }
@@ -581,9 +582,11 @@ do
         if not celsius then return foodTime(minutes) end
         return foodTime(minutes) .. " at " .. temperature(celsius) .. (warmup and " incl. about 4 min warm-up" or "")
     end
-    food { id = "cook", group = PREP, label = "Cooked in", value = function(item) return F.foodCookEstimate(item, false) end,
+    food { id = "cook", group = PREP, label = "Cooked in", unit = "minutes",
+        value = function(item) return F.foodCookEstimate(item, false) end,
         text = function(v, item) return cookText(v, item, false) end, wrap = true }
-    food { id = "burn", group = PREP, label = "Burnt in", value = function(item) return F.foodCookEstimate(item, true) end,
+    food { id = "burn", group = PREP, label = "Burnt in", unit = "minutes",
+        value = function(item) return F.foodCookEstimate(item, true) end,
         text = function(v, item) return cookText(v, item, true) end, wrap = true,
         tone = function(_, item) if call(item, "isCooked") then return "bad" end end }
     food { id = "foodCookTotal", group = PREP, label = text("Tooltip_food_MinutesToCook", "Minutes to cook"), minor = true,

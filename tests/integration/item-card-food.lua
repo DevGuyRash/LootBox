@@ -249,6 +249,20 @@ test("optional cooking time hints keep their own settings and temperature units"
     reads(c, "Cooked in", "10 min (25s real) at 392 F incl. about 4 min warm-up")
     reads(c, "Burnt in", "20 min (50s real) at 392 F incl. about 4 min warm-up")
     reads(c, "Temperature", "212 F")
+
+    -- BreadSlices becomes Toast on the third 2-unit tick; the original has
+    -- no burn countdown. Toast has zero cooking units and burns past 20.
+    local bread = food({ isIsCookable = true, getHeat = 3, getCookingTime = 0, getMinutesToCook = 4,
+        getMinutesToBurn = 120, getOutermostContainer = fire, getReplaceOnCooked = list({ "Base.Toast" }) })
+    c = model(bread)
+    reads(c, "Cooked in", "3 min (8s real) at 392 F")
+    assert(not row(c, "Burnt in"), "bread slices are replaced before their burn threshold")
+    local toast = food({ isIsCookable = true, getHeat = 3, getCookingTime = 0, getMinutesToCook = 0,
+        getMinutesToBurn = 20, getOutermostContainer = fire })
+    c = model(toast)
+    assert(not row(c, "Cooked in"), "toast has no cooking stage")
+    reads(c, "Burnt in", "11 min (28s real) at 392 F")
+
     f.mods = {}
     c = model(bacon)
     reads(c, "Cooked in", "6 min at 392 F")
@@ -422,7 +436,11 @@ test("equal food comparisons keep the same Shift rule as the other card rows", f
     local b = food({ getDisplayName = "Apple", getHungerChange = -0.2, getAge = 0, getOffAge = 2, getOffAgeMax = 4 })
     local c = Stats.card(a, f.chr, { against = b })
     assert(c.folded > 0 and not row(c, "Hunger"))
+    assert(reads(c, "Stale in", "24h").delta == "-24h", "one day less before going stale")
     reads(Stats.card(a, f.chr, { against = b, all = true }), "Hunger", "-20")
+    b.getHungerChange = function() return -0.24 end
+    c = Stats.card(a, f.chr, { against = b })
+    assert(reads(c, "Hunger", "-20").delta == "+4", "-20 minus -24 is four hunger points")
 end)
 
 print(count .. " food card cases passed")

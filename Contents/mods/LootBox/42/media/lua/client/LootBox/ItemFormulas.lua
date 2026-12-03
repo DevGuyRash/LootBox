@@ -1053,12 +1053,15 @@ local APPLIANCE_C = { microwave = 130, barbecue = 80, barbecuepropane = 80,
 -- after passing the threshold. In a cold container it adds 5% of that amount
 -- while the item cools. Quote the time at constant heat, without the ramp.
 function F.foodCookEstimate(item, burning)
-    if not F.foodCookable(item) or (not burning and call(item, "isCooked")) then return nil end
+    if not F.foodCookable(item) then return nil end
     local cook, burn, done = get(item, "getMinutesToCook"), get(item, "getMinutesToBurn"), get(item, "getCookingTime")
     if not cook or not burn or not done then return nil end
     local cooked = call(item, "isCooked")
+    -- Food.update swaps items such as bread slices before it checks for burning.
+    local replaces = not cooked and call(item, "getReplaceOnCooked") ~= nil and not call(item, "isRotten")
     local burnsFirst = burn <= cook and not cooked
-    if not burning and burnsFirst then return nil end
+    if burning and replaces then return nil end
+    if not burning and (cooked or not replaces and (burnsFirst or cook <= 0)) then return nil end
     local container = foodContainer(item)
     local ambient = get(container, "getTemperature") or 1
     local heat = get(item, "getHeat") or 1
@@ -1074,7 +1077,7 @@ function F.foodCookEstimate(item, burning)
         target = 1 + celsius / 100
     end
     target = math.min(3, target)
-    local left = (burning and burn or cook) - done
+    local left = (burning and burn or math.min(cook, burn)) - done
     local ticks = math.max(1, math.floor(left / (target / 1.5)) + 1)
     local warmup = heat < target and allInfoFoodOption("CookingWarmUp")
     return ticks + (warmup and 4 or 0), (target - 1) * 100, warmup
