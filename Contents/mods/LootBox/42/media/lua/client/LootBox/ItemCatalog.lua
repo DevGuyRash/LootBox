@@ -521,6 +521,15 @@ local function sameFluidColor(a, b)
     return a == b
 end
 
+-- Black and dark liquids need lighter text. The bar uses the live fill colour.
+local function fluidTextTone(tone)
+    if not tone then return nil end
+    local light = 0.2126 * tone.r + 0.7152 * tone.g + 0.0722 * tone.b
+    if light >= 0.55 then return tone end
+    local mix = (0.55 - light) / (1 - light)
+    return { r = tone.r + (1 - tone.r) * mix, g = tone.g + (1 - tone.g) * mix, b = tone.b + (1 - tone.b) * mix }
+end
+
 add { id = "fluidContents", group = LIQUID, label = "Contents", list = true,
     value = function(item, ctx)
         local contents = F.fluidContents(item, ctx)
@@ -528,7 +537,7 @@ add { id = "fluidContents", group = LIQUID, label = "Contents", list = true,
         local rows = {}
         for _, part in ipairs(contents) do
             local share = #contents > 1 and " " .. Catalog.format(part.share, "share") or ""
-            rows[#rows + 1] = { text = part.name .. share, tone = part.tone }
+            rows[#rows + 1] = { text = part.name .. share, tone = fluidTextTone(part.tone) }
         end
         return rows
     end,

@@ -1087,9 +1087,8 @@ local function fluidParts(sample)
     local parts = {}
     for index = 0, sample:size() - 1 do
         local fluid = sample:getFluid(index)
-        local instance = call(sample, "getFluidInstance", index)
         parts[#parts + 1] = { name = fluid:getTranslatedName(), share = sample:getPercentage(index),
-            tone = fluidColor(call(instance, "getColor") or fluid:getColor()), fluid = fluid, order = index }
+            tone = fluidColor(fluid:getColor()), fluid = fluid, order = index }
     end
     return parts
 end
@@ -1145,8 +1144,7 @@ function F.fluidFill(item, ctx)
     local fluid = F.fluid(item, ctx)
     local amount, capacity = number(call(fluid, "getAmount")), number(call(fluid, "getCapacity"))
     if not amount or not capacity then return nil end
-    local contents = ctx.fluidContents
-    local tone = contents and #contents == 1 and contents[1].tone or fluidColor(call(fluid, "getColor"))
+    local tone = fluidColor(call(fluid, "getColor"))
     return { amount = amount, capacity = capacity, tone = tone }
 end
 

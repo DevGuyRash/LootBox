@@ -78,9 +78,6 @@ local function vessel(capacity, amount, parts, props, opts)
                 size = #parts,
                 getFluid = function(_, i) return parts[i + 1][1] end,
                 getPercentage = function(_, i) return parts[i + 1][2] end,
-                getFluidInstance = function(_, i)
-                    return obj({}, { getColor = parts[i + 1][3] or parts[i + 1][1]:getColor() })
-                end,
                 release = function() f.released = f.released + 1 end,
             })
         end,
@@ -159,20 +156,20 @@ end
 
 test("the hover draws a world vessel's translated mixture shares and live colours", function()
     local milk = liquid("CowMilk", "Cow's Milk", color(1, 1, 1))
-    local beer = liquid("Beer", "Beer", color(1, 0.8, 0))
+    local liqueur = liquid("CoffeeLiqueur", "Coffee Liqueur", color(0, 0, 0))
     -- Half-litre of drink in a one-litre bottle. The sample contains 0.3 L
-    -- beer and 0.2 L milk. Give the beer an instance colour to check the card
-    -- uses it over the definition's colour. Blend at 60%/40% = 0.88/0.76/0.46.
-    local item = vessel(1, 0.5, { { milk, 0.4 }, { beer, 0.6, color(0.8, 0.6, 0.1) } }, {},
-        { world = true, color = color(0.88, 0.76, 0.46) })
+    -- black coffee liqueur and 0.2 L white milk, so the live blend is 40% white.
+    local item = vessel(1, 0.5, { { milk, 0.4 }, { liqueur, 0.6 } }, {},
+        { world = true, color = color(0.4, 0.4, 0.4) })
     local tip = tooltip(item)
     Card.show(tip, 0)
     assert(tip.texts["0.5 / 1 L"])
-    assert(tip.texts["Beer 60%"].r == 0.8 and tip.texts["Beer 60%"].b == 0.1)
+    local dark = assert(tip.texts["Coffee Liqueur 60%"])
+    assert(dark.r >= 0.5 and dark.r == dark.g and dark.g == dark.b, "Black fluid text must be visible")
     assert(tip.texts["Cow's Milk 40%"].r == 1)
     local fill
     for index, rect in ipairs(tip.rects) do
-        if rect.h == Card.BAR and rect.r == 0.88 and rect.g == 0.76 and rect.b == 0.46 then
+        if rect.h == Card.BAR and rect.r == 0.4 and rect.g == 0.4 and rect.b == 0.4 then
             assert(rect.w * 2 == tip.rects[index - 1].w)
             fill = rect
         end
@@ -256,6 +253,12 @@ test("tainted water stays hidden under the sandbox rule and poison reflects the 
         { tainted = true, poisonous = true })
     local diluteModel = Stats.card(dilute, f.chr)
     assert(not row(diluteModel, "Liquid", "Warning") and not row(diluteModel, "Current fill", "Poison"))
+    local milk = liquid("CowMilk", "Cow's Milk", color(1, 1, 1))
+    local mixture = vessel(4, 4, { { tainted, 0.25 }, { milk, 0.5 }, { water, 0.25 } }, {},
+        { tainted = true, poisonous = true, known = true, level = 2 })
+    expect(Stats.card(mixture, f.chr), "Liquid", "Contents", "Cow's Milk 50%, Water 25%, Water 25%")
+    f.revealTaint = false
+    expect(Stats.card(mixture, f.chr), "Liquid", "Contents", "Cow's Milk 50%, Water 50%")
 end)
 
 test("primary bleach stays visible and Iron Gut halves known non-bleach poison only", function()
@@ -342,6 +345,14 @@ test("AllInfo options control the optional details and matching rows", function(
     assert(tip.texts["Sleeping cancels the effect"] and tip.texts["Each pill counts double above 10 intoxication"])
     assert(tip.texts["Overdose: 10 pills cost 40 health, 11 cost 80, 12 kill"])
     assert(not tip.texts["Duration per dose"] and tip.texts["+1.25 Fatigue / game min"])
+    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Details",
+        "Wound pain stops being recalculated while it lasts, A third of the strength above 10 intoxication")
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Details",
+        "Incoming panic falls by 30% per pill, down to zero, Half the strength above 10 intoxication, Sleeping cancels the effect")
+    expect(Stats.card(pills("PillsAntiDep"), f.chr), "Medical", "Details",
+        "Only the first dose has to wait, Half the strength above 10 intoxication")
+    local antibiotics = obj({ "InventoryItem", "Food" }, { getFullType = "Base.Antibiotics", getReduceInfectionPower = 50 })
+    expect(Stats.card(antibiotics, f.chr), "Medical", "Details", "Holds the fever without curing it, A second dose resets the clock")
     AllInfo.enabled = function() error("Settings unavailable") end
     local model = Stats.card(sleeping, f.chr)
     assert(not row(model, "Medical", "Details"))
