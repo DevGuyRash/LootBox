@@ -19,7 +19,7 @@ function getTimestampMs() return f.now end
 function getTextOrNull() return nil end
 function getText(key) return key end
 function getSpecificPlayer(index) return f.players[index] end
-function getItemNameFromFullType(fullType) return (fullType:gsub("^Base%.", "")) end
+function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 -- The player's good and bad highlight colours (Core.getGoodHighlitedColor, getBadHighlitedColor).
 local function colorInfo(r, g, b) return { getR = function() return r end, getG = function() return g end, getB = function() return b end } end
 function getCore() return { getScreenWidth = function() return f.screenW end, getScreenHeight = function() return f.screenH end,
@@ -584,6 +584,13 @@ test("a rebuilt card reads the current kind of the same weapon", function()
     f.now = f.now + Card.CACHE_MS
     local disarmed = Card.model(item, 0)
     assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
+end)
+
+test("a type without its module, as a mask's fitted filter reports it, is named without the game's lookup throwing", function()
+    local F = require "LootBox/ItemFormulas"
+    assert(F.nameOf("GasmaskFilter") == "GasmaskFilter")
+    assert(F.nameOf("Base.GasmaskFilter") == "GasmaskFilter")
+    assert(F.nameOf(false) == nil and F.nameOf(nil) == nil and F.nameOf("") == nil)
 end)
 
 test("the card goes past a box another mod drew beside the tooltip that reaches further right", function()

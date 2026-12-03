@@ -42,7 +42,7 @@ function instanceof(object, class) return type(object) == "table" and object.cla
 function getTextOrNull() return nil end
 function getText(key) return key end
 function getRecipeDisplayName(recipe) return recipe end
-function getItemNameFromFullType(fullType) return (fullType:gsub("^Base%.", "")) end
+function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 function getTimestampMs() return f.now end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
 function getPlayer() return f.chr end

@@ -19,10 +19,13 @@ local function clamp(value, low, high) return math.max(low, math.min(high, value
 F.call, F.number, F.clamp = call, number, clamp
 
 local function fullType(item) return call(item, "getFullType") end
+-- The game's lookup throws, and logs the error even when caught, for a type
+-- without its module, as a mask's fitted filter reports it ("GasmaskFilter").
 local function nameOf(fullTypeName)
-    if not fullTypeName then return nil end
-    local name = getItemNameFromFullType and getItemNameFromFullType(fullTypeName) or nil
-    return name or tostring(fullTypeName):gsub("^.-%.", "")
+    if type(fullTypeName) ~= "string" or fullTypeName == "" then return nil end
+    local full = fullTypeName:find(".", 1, true) and fullTypeName or "Base." .. fullTypeName
+    local name = getItemNameFromFullType and getItemNameFromFullType(full) or nil
+    return name or (full:gsub("^.-%.", ""))
 end
 F.nameOf = nameOf
 

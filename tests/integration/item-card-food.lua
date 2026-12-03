@@ -19,7 +19,7 @@ function getTimestampMs() return f.now end
 function getTextOrNull(key) return f and f.text and f.text[key] or nil end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
 function getPlayer() return f.nutritionPlayer or f.chr end
-function getItemNameFromFullType(fullType) return (fullType:gsub("^Base%.", "")) end
+function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 function getCore() return { getScreenWidth = function() return 1200 end, getScreenHeight = function() return 900 end } end
 function getGameTime() return { getWorldAgeHours = function() return f.worldHour end } end
 function getSandboxOptions()

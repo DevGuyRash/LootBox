@@ -18,7 +18,7 @@ function instanceof(object, class) return type(object) == "table" and object.cla
 function getTimestampMs() return f.now end
 function getTextOrNull() return nil end
 function getSpecificPlayer() return f.chr end
-function getItemNameFromFullType(fullType) return f.names[fullType] end
+function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return f.names[fullType] end
 function getCore() return { getScreenWidth = function() return 1400 end, getScreenHeight = function() return 900 end } end
 function getSandboxOptions() return { getDayLengthMinutes = function() return 60 end } end
 function getScriptManager() return { getItem = function(_, name) return f.scripts[name] end } end

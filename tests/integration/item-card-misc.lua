@@ -23,7 +23,7 @@ function getTextOrNull(key)
     return f and f.words[key] or nil
 end
 function getText(key) return f.words[key] or key end
-function getItemNameFromFullType(key) return (key:gsub("^Base%.", "")) end
+function getItemNameFromFullType(key) assert(type(key) == "string" and key:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (key:gsub("^Base%.", "")) end
 function getCore()
     return f.core
 end
