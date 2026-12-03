@@ -468,37 +468,286 @@ add { id = "carried", group = CARRY, kind = "bag", label = "Weight on you", shor
 
 -- Food -------------------------------------------------------------------
 
-local EAT, NUTRITION, FRESH = "Eating", "Nutrition", "Freshness"
--- Each effect on the body, coloured by whether it helps: less hunger, thirst,
--- stress, boredom, unhappiness and sickness, more endurance and relief.
-for _, effect in ipairs({
-    { "hunger", "Tooltip_food_Hunger", "Hunger", F.hunger, nil, -1 },
-    { "thirst", "Tooltip_food_Thirst", "Thirst", getter("getThirstChange"), 100, -1 },
-    { "foodEndurance", "Tooltip_food_Endurance", "Endurance", getter("getEnduranceChange"), 100, 1 },
-    { "stress", "Tooltip_food_Stress", "Stress", getter("getStressChange"), 100, -1 },
-    { "boredom", "Tooltip_food_Boredom", "Boredom", getter("getBoredomChange"), nil, -1 },
-    { "unhappiness", "Tooltip_food_Unhappiness", "Unhappiness", getter("getUnhappyChange"), nil, -1 },
-    { "sickness", nil, "Sickness", getter("getFoodSicknessChange"), nil, -1 },
-    { "pain", nil, "Pain relief", getter("getPainReduction"), nil, 1 },
-    { "flu", nil, "Cold relief", getter("getFluReduction"), nil, 1 },
-}) do
-    local scale = effect[5] or 1
-    add { id = effect[1], group = EAT, kind = "food", label = effect[2] and text(effect[2], effect[3]) or effect[3], neutral = 0,
-        better = effect[6], signed = true,
-        value = function(item, ctx)
-            local value = effect[4](item, ctx)
-            return value and value * scale or nil
+do
+    local EAT, NUTRITION, FRESH, PREP = "Eating", "Nutrition", "Freshness", "Preparation"
+    local function food(stat)
+        stat.kind = "food"
+        add(stat)
+    end
+    local function fixed(tone) return function() return tone end end
+    local function message(key, fallback) return (text(key, fallback):gsub("<br>", " ")) end
+    local function wholePoints(value)
+        local rounded = math.floor(math.abs(value) + 0.5)
+        return value < 0 and -rounded or rounded
+    end
+
+    -- Keep the game's visibility even when a small effect rounds to zero.
+    for _, effect in ipairs({
+        { "hunger", "Tooltip_food_Hunger", "Hunger", F.foodHunger, F.foodPoints, -1 },
+        { "thirst", "Tooltip_food_Thirst", "Thirst", getter("getThirstChange"), F.foodPoints, -1 },
+        { "foodEndurance", "Tooltip_food_Endurance", "Endurance", getter("getEnduranceChange"), F.foodPoints, 1 },
+        { "foodFatigue", "Tooltip_food_Fatigue", "Fatigue", getter("getFatigueChange"), F.foodPoints, -1 },
+        { "stress", "Tooltip_food_Stress", "Stress", getter("getStressChange"), F.foodPoints, -1 },
+        { "boredom", "Tooltip_food_Boredom", "Boredom", getter("getBoredomChange"), wholePoints, -1 },
+        { "unhappiness", "Tooltip_food_Unhappiness", "Unhappiness", getter("getUnhappyChange"), wholePoints, -1 },
+        { "sickness", nil, "Sickness", getter("getFoodSicknessChange"), nil, -1 },
+        { "pain", nil, "Pain relief", getter("getPainReduction"), nil, 1 },
+        { "flu", nil, "Cold relief", getter("getFluReduction"), nil, 1 },
+    }) do
+        local read, point, better = effect[4], effect[5], effect[6]
+        food { id = effect[1], group = EAT, label = effect[2] and text(effect[2], effect[3]) or effect[3], better = better,
+            value = function(item, ctx)
+                local value = read(item, ctx)
+                if value and value ~= 0 then return value end
+            end,
+            text = function(value)
+                if point then value = point(value) end
+                return (value > 0 and "+" or "") .. Catalog.number(value)
+            end,
+            tone = function(value) return value * better > 0 and "good" or "bad" end }
+    end
+
+    local states = {
+        Fresh = { "Tooltip_food_Fresh", "good" }, Stale = { "Tooltip_food_Stale", "warn" },
+        Rotten = { "Tooltip_food_Rotten", "bad" }, Burnt = { "Tooltip_food_Burnt", "bad" },
+        Uncooked = { "Tooltip_food_Uncooked", "dim" }, Cooked = { "Tooltip_food_Cooked", "good" },
+        Grilled = { "Tooltip_food_Grilled", "good" }, Toasted = { "Tooltip_food_Toasted", "good" },
+    }
+    local function stateText(value) return text(states[value][1], value) end
+    local function stateTone(value) return states[value][2] end
+    food { id = "foodFreshness", group = FRESH, label = "State", value = F.foodFreshness, text = stateText, tone = stateTone }
+    food { id = "foodFreshnessBar", group = FRESH, label = "Freshness", minor = true, value = F.foodFreshnessBar,
+        bar = 1, health = true, unit = "share" }
+    local function foodTime(minutes)
+        local estimate = Catalog.format(minutes, "minutes")
+        local realTime = F.foodRealTime(minutes)
+        return realTime and estimate .. " (" .. realTime .. " real)" or estimate
+    end
+    food { id = "stale", group = FRESH, label = function(item)
+        return call(item, "isFrozen") and "Stale after thawing" or "Stale in"
+    end, value = F.staleIn, text = function(hours) return foodTime(hours * 60) end }
+    food { id = "rotten", group = FRESH, label = function(item)
+        return call(item, "isFrozen") and "Rotten after thawing" or "Rotten in"
+    end, value = F.rottenIn, text = function(hours) return foodTime(hours * 60) end,
+        tone = function(_, item)
+            if not call(item, "isFrozen") and F.foodFreshness(item) == "Stale" then return "bad" end
+        end }
+    food { id = "foodAging", group = FRESH, label = "Aging", value = F.foodAging, tone = fixed("dim") }
+    food { id = "foodBaseFresh", group = FRESH, label = "Base time fresh", minor = true,
+        value = function(item) return F.foodShelfLife(item, "getOffAge") end, unit = "days" }
+    food { id = "foodBaseRot", group = FRESH, label = "Base time to rot", minor = true,
+        value = function(item) return F.foodShelfLife(item, "getOffAgeMax") end, unit = "days" }
+    food { id = "foodFrozen", group = FRESH, label = "Storage", value = function(item)
+        if call(item, "isFrozen") then return text("Tooltip_food_Frozen", "Frozen") end
+    end, tone = fixed("accent") }
+    food { id = "foodFreezeProgress", group = FRESH, label = function(item)
+        if call(item, "isFreezing") then return "Freezing" end
+        if call(item, "isThawing") then return "Thawing" end
+        return "Freezing progress"
+    end, value = F.foodFreezeProgress, text = function(v) return Catalog.format(v, "share") .. " frozen" end, bar = 1 }
+
+    food { id = "foodPreparation", group = PREP, label = "State", value = F.foodPreparation, text = stateText,
+        tone = function(value, item)
+            local danger = value == "Uncooked" and F.foodRawDanger(item)
+            return danger == "raw" and "bad" or danger == "egg" and "warn" or stateTone(value)
+        end }
+    local function temperature(celsius)
+        if Temperature then
+            return Temperature.getRoundedDisplayTemperature(celsius) .. Temperature.getTemperaturePostfix()
+        end
+        return Catalog.number(celsius) .. " C"
+    end
+    food { id = "foodHeat", group = PREP, label = text("Tooltip_item_Temperature", "Temperature"), minor = true,
+        value = function(item)
+            local heat = number(call(item, "getHeat"))
+            if heat and heat ~= 1 then return heat end
+        end, bar = function(item)
+            local heat = number(call(item, "getHeat"))
+            local fill = F.clamp(math.abs(number(call(item, "getInvHeat")) or 0), 0.25, 1)
+            return heat / fill
         end,
-        text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+        text = function(heat) return heat < 1 and "Chilled" or temperature((heat - 1) * 100) end,
+        tone = function(heat) return heat < 1 and "accent" or "warn" end }
+    food { id = "foodCookingProgress", group = PREP, label = function(item)
+        local _, phase = F.foodCookingProgress(item)
+        return phase .. " progress"
+    end, value = F.foodCookingProgress, unit = "share", bar = 1,
+        tone = function(_, item)
+            local _, phase = F.foodCookingProgress(item)
+            return phase == "Burning" and "bad" or "good"
+        end }
+    local function cookText(minutes, item, burning)
+        local _, celsius, warmup = F.foodCookEstimate(item, burning)
+        if not celsius then return foodTime(minutes) end
+        return foodTime(minutes) .. " at " .. temperature(celsius) .. (warmup and " incl. about 4 min warm-up" or "")
+    end
+    food { id = "cook", group = PREP, label = "Cooked in", value = function(item) return F.foodCookEstimate(item, false) end,
+        text = function(v, item) return cookText(v, item, false) end, wrap = true }
+    food { id = "burn", group = PREP, label = "Burnt in", value = function(item) return F.foodCookEstimate(item, true) end,
+        text = function(v, item) return cookText(v, item, true) end, wrap = true,
+        tone = function(_, item) if call(item, "isCooked") then return "bad" end end }
+    food { id = "foodCookTotal", group = PREP, label = text("Tooltip_food_MinutesToCook", "Minutes to cook"), minor = true,
+        value = function(item, ctx)
+            if ctx.perk("Cooking") >= 5 and call(item, "isIsCookable") then
+                local value = number(call(item, "getMinutesToCook"))
+                if value then return F.foodLabelNumber(value) end
+            end
+        end }
+
+    food { id = "foodFertilized", group = PREP, label = "Egg", value = F.foodFertilized,
+        text = function(v)
+            local label = text("Tooltip_food_fertilized", "Fertilized")
+            return v == true and label or label .. " " .. v
+        end }
+    for _, detail in ipairs({
+        { "foodIngredients", "Ingredients", "getExtraItems" }, { "foodSpices", "Seasoning", "getSpices" },
+    }) do
+        food { id = detail[1], group = PREP, label = detail[2], wrap = true, minor = true,
+            value = function(item) return F.foodContents(item, detail[3]) end }
+    end
+    food { id = "foodMilkType", group = PREP, label = text("Tooltip_food_MilkType", "Milk type"), minor = true,
+        value = function(item)
+            local milk = call(item, "getMilkType")
+            if milk and milk ~= "" then return milk end
+        end }
+    food { id = "foodDangerRaw", group = EAT, label = "Raw", value = F.foodRawDanger, wrap = true,
+        text = function(v)
+            if v == "egg" then return message("Tooltip_food_SlightDanger_uncooked", "Can cause illness or nausea if eaten uncooked.") end
+            return message("Tooltip_food_Dangerous_uncooked", "Dangerous uncooked.")
+        end, tone = function(v) return v == "egg" and "warn" or "bad" end }
+    food { id = "foodCookMood", group = EAT, label = "Cooking", wrap = true, tone = fixed("warn"),
+        value = function(item)
+            if F.foodCookRemovesUnhappiness(item) then return "Removes unhappiness." end
+        end }
+    food { id = "foodBetterHot", group = EAT, label = "Serving", tone = fixed("warn"),
+        value = function(item)
+            if (call(item, "isGoodHot") or call(item, "isBadCold")) and (call(item, "getHeat") or 1) < 1.2999999523162842 then
+                return message("Tooltip_food_BetterHot", "Better hot.")
+            end
+        end }
+    food { id = "foodMicrowave", group = EAT, label = "Microwave", wrap = true,
+        value = function(item)
+            if call(item, "isCookedInMicrowave") then return "cooked" end
+            if call(item, "isBadInMicrowave") and not call(item, "isCooked") then return "risk" end
+        end,
+        text = function(v)
+            return v == "cooked" and message("Tooltip_food_CookedInMicrowave", "Cooked in microwave.")
+                or "Cooking in a microwave adds boredom and unhappiness."
+        end, tone = function(v) return v == "risk" and "warn" or "dim" end }
+    food { id = "foodTainted", group = EAT, label = "Tainted", wrap = true, tone = fixed("bad"),
+        value = function(item)
+            if F.foodTainted(item) then
+                if call(item, "hasMetal") then
+                    return message("Tooltip_item_TaintedWater", "Unsafe for consumption. Sterilize in an oven or over a fire.")
+                end
+                return message("Tooltip_item_TaintedWater_Plastic", "Unsafe for consumption. Sterilize in a microwave.")
+            end
+        end }
+    food { id = "foodPoison", group = EAT, label = "Poison", tone = fixed("bad"),
+        value = function(item, ctx)
+            if call(ctx.chr, "isKnownPoison", item) then return number(call(item, "getPoisonPower")) or "Known" end
+        end }
+
+    food { id = "foodLabel", group = NUTRITION, label = "Nutrition label", tone = fixed("warn"),
+        value = function(item, ctx)
+            local state = F.foodLabel(item, ctx)
+            if state == "illiterate" then return text("ContextMenu_Illiterate", "Illiterate") end
+            if state == "dark" then return text("ContextMenu_TooDark", "Too dark to read") end
+        end }
+    for _, nutrient in ipairs({
+        { "calories", "Tooltip_food_Calories", "Calories", "getCalories", "NutCalories" },
+        { "carbs", "Tooltip_food_Carbs", "Carbohydrates", "getCarbohydrates", "NutCarbs" },
+        { "protein", "Tooltip_food_Prots", "Proteins", "getProteins", "NutProteins" },
+        { "fat", "Tooltip_food_Fat", "Fat", "getLipids", "NutFat" },
+    }) do
+        local id, label, read, option = nutrient[1], text(nutrient[2], nutrient[3]), getter(nutrient[4]), nutrient[5]
+        food { id = id, group = NUTRITION, label = label, value = function(item, ctx)
+            local value = read(item)
+            if not value then return nil end
+            if F.foodLabel(item, ctx) == "values" then return F.foodLabelNumber(value) end
+            if value ~= 0 and F.foodAllInfoNutrition(item, option) then
+                local precision = id == "calories" and 1 or 10
+                return math.floor(value * precision + 0.5) / precision
+            end
+        end, text = function(v) return trim(string.format("%.2f", v)) end }
+        food { id = id .. "Quality", group = "Nutrition quality", label = label, value = function(item, ctx)
+            return F.foodQuality(item, ctx, id, read(item))
+        end, text = function(value) return text("Tooltip_NutritionHelper_Level_" .. value, value) end,
+            tone = function(_, item, ctx)
+                local _, color = F.foodQuality(item, ctx, id, read(item))
+                return color
+            end }
+    end
+
+    local function second(id, label, field, format, tone, group)
+        food { id = id, group = group or "If you eat it all", label = label, wrap = true,
+            value = function(item, ctx)
+                local data = F.secondNatureFood(item, ctx)
+                if data then return field(data, item, ctx) end
+            end,
+            text = format, tone = tone }
+    end
+    second("foodEnergy", "Energy", function(d) return d.food.calories end,
+        function(v) return Catalog.format(v, "whole") .. " kcal" end)
+    second("foodStoredEnergy", "Stored energy", function(d)
+        if d.before then return Catalog.format(d.before, "whole") .. " to " .. Catalog.format(d.after, "whole") .. " kcal" end
+    end)
+    local function weightTrend(d)
+        if not d.before then return nil end
+        if d.after > d.gain then return d.before <= d.gain and "Starts gaining" or "Keeps gaining" end
+        if d.after < d.loss then return "Keeps losing" end
+        if d.before < d.loss then return "Stops losing" end
+        return "Steady"
+    end
+    second("foodWeightTrend", "Weight", weightTrend, nil, function(value, item, ctx)
+        local d = F.secondNatureFood(item, ctx)
+        if d.after > d.gain then return d.goal == "more" and "good" or "warn" end
+        if d.after < d.loss then return d.goal == "fewer" and "good" or "dim" end
+        if value == "Stops losing" then return d.goal == "fewer" and "warn" or "good" end
+        return "dim"
+    end)
+    second("foodStrengthXP", "Strength XP", function(d)
+        if d.proteinBonus then return "Reaches the protein bonus" end
+        if d.proteinRecovery then return "Ends the low-protein penalty" end
+    end, nil, fixed("good"))
+    for _, macro in ipairs({
+        { "carbs", "Carbohydrates", "richCarbs" }, { "fat", "Fat", "richFat" }, { "protein", "Protein", "proteinBonus" },
+    }) do
+        second("foodEnergy" .. macro[1], macro[2], function(d, item, ctx)
+            local share = d.food.share
+            local grams = Catalog.format(d.food[macro[1]], "whole") .. " g"
+            if not share then return grams end
+            local percent = Catalog.format(share[macro[1]] * 100, "whole") .. "%"
+            return F.foodLabel(item, ctx) == "values" and percent or (grams .. " / " .. percent)
+        end, nil, function(_, item, ctx)
+            if F.secondNatureFood(item, ctx)[macro[3]] then return macro[1] == "protein" and "good" or "warn" end
+        end, "Macronutrients")
+    end
+    local goals = { more = "gaining weight", fewer = "losing weight", protein = "high protein", lowcarb = "low carb", lowfat = "low fat" }
+    second("foodDietFit", "Diet goal", function(d)
+        local goal = goals[d.goal]
+        if goal and math.abs(d.fit) >= 0.15 then return (d.fit > 0 and "Suits " or "Works against ") .. goal end
+    end, nil, function(_, item, ctx) return F.secondNatureFood(item, ctx).fit > 0 and "good" or "warn" end)
+    second("foodKcalPerHunger", "Calories per hunger point", function(d) return d.density end,
+        function(v) return v .. " kcal" end)
+
+    for _, debugRow in ipairs({
+        { "Base hunger", "getBaseHunger", F.foodPoints }, { "Age (hours)", "getAge", function(v) return v * 24 end },
+        { "Fresh limit (hours)", "getOffAge", function(v) return v * 24 end },
+        { "Rot limit (hours)", "getOffAgeMax", function(v) return v * 24 end },
+        { "Heat", "getHeat" }, { "Freeze time", "getFreezingTime" }, { "Compost time", "getCompostTime" },
+    }) do
+        food { id = "foodDebug" .. debugRow[2], group = "Food debug", label = debugRow[1], minor = true,
+            value = function(item)
+                if not F.foodDebugInfo() then return nil end
+                local method = debugRow[2]
+                if (method == "getOffAge" or method == "getOffAgeMax") and not F.foodShelfLife(item, "getOffAgeMax") then return nil end
+                local value = number(call(item, method))
+                if value and debugRow[3] then return debugRow[3](value) end
+                return value
+            end }
+    end
 end
-add { id = "calories", group = NUTRITION, kind = "food", label = text("Tooltip_food_Calories", "Calories"), value = getter("getCalories"), unit = "whole", neutral = 0 }
-add { id = "carbs", group = NUTRITION, kind = "food", label = text("Tooltip_food_Carbs", "Carbohydrates"), value = getter("getCarbohydrates"), neutral = 0 }
-add { id = "fat", group = NUTRITION, kind = "food", label = text("Tooltip_food_Fat", "Fat"), value = getter("getLipids"), neutral = 0 }
-add { id = "protein", group = NUTRITION, kind = "food", label = text("Tooltip_food_Prots", "Proteins"), value = getter("getProteins"), neutral = 0 }
-add { id = "stale", group = FRESH, kind = "food", label = text("Tooltip_food_Stale", "Stale") .. " in", value = F.staleIn, unit = "hours" }
-add { id = "rotten", group = FRESH, kind = "food", label = text("Tooltip_food_Rotten", "Rotten") .. " in", value = F.rottenIn, unit = "hours" }
-add { id = "cook", group = FRESH, kind = "food", label = "Cooked in", value = F.cookIn, unit = "minutes" }
-add { id = "burn", group = FRESH, kind = "food", label = text("Tooltip_food_Burnt", "Burnt") .. " in", value = F.burnIn, unit = "minutes" }
 
 -- Reading ----------------------------------------------------------------
 

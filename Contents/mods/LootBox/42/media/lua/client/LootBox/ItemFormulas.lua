@@ -914,48 +914,377 @@ function F.bagRunSpeed(item, ctx)
     return 1 + (mod - 1) * (1 + fill / 2)
 end
 
--- Food (Food.updateAge, Food.update) -------------------------------------------
+-- Food -------------------------------------------------------------------
 
-local ROT = { [1] = 1.7, [2] = 1.4, [3] = 1.0, [4] = 0.7, [5] = 0.4 }
-local FRIDGE = { [1] = 0.4, [2] = 0.3, [3] = 0.2, [4] = 0.1, [5] = 0.03, [6] = 0 }
-local NEVER = 10000
+local ROT = { 1.7, 1.4, 1, 0.7, 0.4 }
+local FRIDGE = { 0.4, 0.3, 0.2, 0.1, 0.03, 0 }
+local NEVER_SPOILS = 1000000000
+local COOK_HEAT = 1.600000023841858 -- Food.update compares to a Java float.
 
--- How fast it ages where it is: the sandbox's rot speed, slowed in a powered
--- fridge and stopped when frozen.
-local function ageRate(item)
-    if call(item, "isFrozen") then return 0 end
-    local rate = ROT[sandbox("FoodRotSpeed") or 3] or 1
-    local container = call(item, "getOutermostContainer") or call(item, "getContainer")
-    local cold = container and (call(container, "isFridge") or call(container, "isFreezer"))
-    if cold and call(container, "isPowered") then rate = rate * (FRIDGE[sandbox("FridgeFactor") or 3] or 0.2) end
-    return rate
+local function foodModLoaded(id)
+    local mods = getActivatedMods and getActivatedMods()
+    return mods and mods:contains(id)
 end
 
-local function daysUntil(item, limit)
-    if not instanceof(item, "Food") then return nil end
-    local age, mark = get(item, "getAge"), get(item, limit)
-    if not age or not mark or mark >= NEVER or age >= mark then return nil end
-    local rate = ageRate(item)
-    if rate <= 0 then return nil end
-    return (mark - age) / rate * 24
+local function allInfoFoodOption(option)
+    if not AllInfo then return false end
+    local ok, enabled = pcall(function() return foodModLoaded("AllInfo") and AllInfo.enabled(option) end)
+    return ok and enabled == true
 end
-function F.staleIn(item) return daysUntil(item, "getOffAge") end
-function F.rottenIn(item) return daysUntil(item, "getOffAgeMax") end
 
--- Cooking minutes left on typical heat (one a minute at an oven's 1.5).
-function F.cookIn(item)
-    if not instanceof(item, "Food") or not call(item, "isCookable") or call(item, "isCooked") then return nil end
-    local need, done = get(item, "getMinutesToCook"), get(item, "getCookingTime") or 0
-    if not need or need <= 0 or done >= need then return nil end
-    return need - done
+local function secondNatureFull()
+    if not (AutoMindful and AutoMindful.FoodHover) then return false end
+    local ok, full = pcall(function()
+        return foodModLoaded("SecondNature") and require("AutoMindful/Options").foodTooltip() == "full"
+    end)
+    return ok and full == true
 end
-function F.burnIn(item)
-    if not instanceof(item, "Food") or not call(item, "isCookable") or not call(item, "isCooked") or call(item, "isBurnt") then return nil end
-    local burn, done = get(item, "getMinutesToBurn"), get(item, "getCookingTime") or 0
-    if not burn or burn <= 0 or done >= burn then return nil end
-    return burn - done
+
+function F.foodRealTime(minutes)
+    if not secondNatureFull() then return nil end
+    local ok, time = pcall(function()
+        local clock = require "AutoMindful/Clock"
+        return clock.real(clock.realSeconds(minutes))
+    end)
+    return ok and time or nil
 end
-function F.hunger(item) local v = get(item, "getHungerChange") or get(item, "getBaseHunger"); return v and v * 100 or nil end
+
+local function foodTag(item, name)
+    local tag = ItemTag and ItemTag[name]
+    return tag ~= nil and call(item, "hasTag", tag) == true
+end
+
+local function foodContainer(item)
+    return call(item, "getOutermostContainer") or call(item, "getContainer")
+end
+
+function F.foodFreshness(item)
+    if call(item, "isFertilized") then return "Fresh" end
+    if call(item, "isBurnt") then return nil end
+    local age, fresh, rotten = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
+    if not age or not fresh or not rotten then return nil end
+    if fresh < NEVER_SPOILS and age < fresh then return "Fresh" end
+    if rotten < NEVER_SPOILS then return age >= rotten and "Rotten" or "Stale" end
+end
+
+function F.foodFreshnessBar(item)
+    local age, fresh, rotten = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
+    if not age or not fresh or not rotten or rotten >= NEVER_SPOILS or rotten <= 0 then return nil end
+    if call(item, "isFertilized") then return 1 end
+    if age >= rotten then return 0 end
+    if fresh > 0 and age < fresh then return 0.5 + 0.5 * clamp(1 - age / fresh, 0, 1) end
+    return 0.05 + 0.45 * clamp(1 - (age - fresh) / math.max(1, rotten - fresh), 0, 1)
+end
+
+function F.foodPreparation(item)
+    if call(item, "isBurnt") then return "Burnt" end
+    if foodTag(item, "HIDE_COOKED") then return nil end
+    if call(item, "isCooked") then
+        if foodTag(item, "GRILLED") then return "Grilled" end
+        if foodTag(item, "TOASTABLE") then return "Toasted" end
+        return "Cooked"
+    end
+    if call(item, "isIsCookable") and not foodTag(item, "HIDE_UNCOOKED") then return "Uncooked" end
+end
+
+-- Food.updateAge uses square electricity and the grid clock. Food.isFreezing
+-- and Food.isThawing use the appliance's power instead.
+local function foodCooling(container)
+    if not call(container, "isFridge") and not call(container, "isFreezer") then return false end
+    if call(call(container, "getSourceGrid"), "haveElectricity") then return true end
+    local shutDay = getSandboxOptions and get(getSandboxOptions(), "getElecShutModifier")
+    local worldHour = getGameTime and get(getGameTime(), "getWorldAgeHours")
+    return shutDay and shutDay > -1 and worldHour and worldHour < shutDay * 24
+end
+
+local function foodAgeRate(item)
+    local rot = ROT[sandbox("FoodRotSpeed") or 3] or 1
+    if foodCooling(foodContainer(item)) then return rot * (FRIDGE[sandbox("FridgeFactor") or 3] or 0.2) end
+    return rot
+end
+
+function F.foodShelfLife(item, method)
+    local days = get(item, method)
+    if days and days >= 0 and days < NEVER_SPOILS then return days end
+end
+
+local function foodHoursUntil(item, method)
+    if call(item, "isFertilized") then return nil end
+    local days, age = F.foodShelfLife(item, method), get(item, "getAge")
+    if not days or not age or age >= days then return nil end
+    local rate = foodAgeRate(item)
+    if rate > 0 then return (days - age) * 24 / rate end
+end
+function F.staleIn(item) return foodHoursUntil(item, "getOffAge") end
+function F.rottenIn(item) return foodHoursUntil(item, "getOffAgeMax") end
+
+function F.foodAging(item)
+    local age = get(item, "getAge")
+    local limit = F.foodShelfLife(item, "getOffAgeMax") or F.foodShelfLife(item, "getOffAge")
+    if not age or not limit or age >= limit or call(item, "isFertilized") then return nil end
+    if foodAgeRate(item) == 0 then
+        return call(item, "isFrozen") and "Stopped here even after thawing" or "Stopped here"
+    end
+    if call(item, "isFrozen") then return "Paused while frozen" end
+end
+
+function F.foodFreezeProgress(item)
+    local progress = get(item, "getFreezingTime")
+    if progress and progress > 0 and progress < 100 then return progress / 100 end
+end
+
+function F.foodCookable(item)
+    return call(item, "isIsCookable") and not call(item, "isFrozen") and not call(item, "isBurnt")
+end
+
+function F.foodCookingProgress(item)
+    if not F.foodCookable(item) or (get(item, "getHeat") or 0) <= 1.6 then return nil end
+    local time, cook, burn = get(item, "getCookingTime"), get(item, "getMinutesToCook"), get(item, "getMinutesToBurn")
+    if not time or not cook or not burn then return nil end
+    if time > cook and burn > cook then return clamp((time - cook) / (burn - cook), 0, 1), "Burning" end
+    if cook > 0 then return clamp(time / cook, 0, 1), "Cooking" end
+    if burn > 0 then return clamp(time / burn, 0, 1), "Burning" end
+end
+
+local APPLIANCE_C = { microwave = 130, barbecue = 80, barbecuepropane = 80,
+    fireplace = 80, woodstove = 80, brazier = 80, campfire = 80 }
+
+-- Food.update adds heat / 1.5 once each game minute and takes the action only
+-- after passing the threshold. In a cold container it adds 5% of that amount
+-- while the item cools. Quote the time at constant heat, without the ramp.
+function F.foodCookEstimate(item, burning)
+    if not F.foodCookable(item) or (not burning and call(item, "isCooked")) then return nil end
+    local cook, burn, done = get(item, "getMinutesToCook"), get(item, "getMinutesToBurn"), get(item, "getCookingTime")
+    if not cook or not burn or not done then return nil end
+    local cooked = call(item, "isCooked")
+    local burnsFirst = burn <= cook and not cooked
+    if not burning and burnsFirst then return nil end
+    local container = foodContainer(item)
+    local ambient = get(container, "getTemperature") or 1
+    local heat = get(item, "getHeat") or 1
+    if burning and not burnsFirst then
+        if ambient <= COOK_HEAT then return nil end
+        if not cooked and (heat <= COOK_HEAT or not secondNatureFull()) then return nil end
+    end
+
+    local target = ambient
+    if target <= COOK_HEAT then
+        local dial = get(call(container, "getParent"), "getMaxTemperature")
+        local celsius = dial and dial > 60 and dial or APPLIANCE_C[call(container, "getType")] or 200
+        target = 1 + celsius / 100
+    end
+    target = math.min(3, target)
+    local left = (burning and burn or cook) - done
+    local ticks = math.max(1, math.floor(left / (target / 1.5)) + 1)
+    local warmup = heat < target and allInfoFoodOption("CookingWarmUp")
+    return ticks + (warmup and 4 or 0), (target - 1) * 100, warmup
+end
+
+-- Java's tooltip multiplies in float precision before cutting to points.
+local LOG_2 = math.log(2)
+local function foodFloat(value)
+    if value == 0 then return 0 end
+    local a = math.abs(value)
+    local exponent = math.floor(math.log(a) / LOG_2)
+    if 2 ^ exponent > a then exponent = exponent - 1
+    elseif 2 ^ (exponent + 1) <= a then exponent = exponent + 1 end
+    local step = 2 ^ math.max(-149, exponent - 23)
+    local scaled = a / step
+    local rounded = math.floor(scaled)
+    if scaled - rounded > 0.5 or (scaled - rounded == 0.5 and rounded % 2 == 1) then rounded = rounded + 1 end
+    return (value < 0 and -1 or 1) * rounded * step
+end
+
+local function truncate(value) return value < 0 and math.ceil(value) or math.floor(value) end
+
+function F.foodPoints(value)
+    return truncate(foodFloat(foodFloat(value) * 100))
+end
+
+local HALF_CENT = foodFloat(0.005)
+function F.foodLabelNumber(value)
+    return truncate(foodFloat(foodFloat(foodFloat(value) + HALF_CENT) * 100)) / 100
+end
+
+function F.foodHunger(item)
+    if not foodTag(item, "HIDE_HUNGER_CHANGE") then return get(item, "getHungerChange") end
+end
+
+function F.hunger(item)
+    local value = F.foodHunger(item)
+    return value and F.foodPoints(value) or nil
+end
+
+local function foodDebug()
+    return getDebug and getDebug() == true
+end
+
+function F.foodDebugInfo()
+    return foodDebug() and getDebugOptions and call(getDebugOptions(), "getBoolean", "Tooltip.Info") == true
+end
+
+function F.foodFertilized(item)
+    if not call(item, "isFertilized") then return nil end
+    local elapsed, hatch = get(item, "getFertilizedTime"), get(item, "getTimeToHatch")
+    if not elapsed or not hatch then return nil end
+    if foodDebug() then return elapsed .. " / " .. hatch end
+    if elapsed > 0 and hatch / elapsed < 4 then return true end
+end
+
+function F.foodRawDanger(item)
+    if call(item, "isCooked") or call(item, "isBurnt") or not call(item, "isbDangerousUncooked") then return nil end
+    return foodTag(item, "EGG") and "egg" or "raw"
+end
+
+-- Item.DoParam reads the last comma-terminated flag at item scope. The
+-- loaded script bodies are available to Lua even though the flag has no getter.
+local function cookingMoodFlag(body, flag)
+    local depth, start = 0, 1
+    local base = body:find("{", 1, true) and 1 or 0
+    for i = 1, #body do
+        local char = body:sub(i, i)
+        if char == "{" then
+            depth, start = depth + 1, i + 1
+        elseif char == "}" then
+            depth, start = depth - 1, i + 1
+        elseif char == "," then
+            if depth == base then
+                local key, value = body:sub(start, i - 1):match("^%s*([^=]-)%s*=%s*(.-)%s*$")
+                if key and key:lower() == "removeunhappinesswhencooked" then flag = value:lower() == "true" end
+            end
+            start = i + 1
+        end
+    end
+    return flag
+end
+
+local cookingMood = {}
+function F.foodCookRemovesUnhappiness(item)
+    if call(item, "isCooked") or call(item, "isBurnt") then return nil end
+    local script = call(item, "getScriptItem")
+    if not script then return nil end
+    local key, version = fullType(item), call(script, "getScriptVersion")
+    local saved = key and cookingMood[key]
+    if saved and saved.script == script and saved.version == version then return saved.flag end
+    local bodies, flag = call(script, "getLoadedScriptBodies"), false
+    for i = 1, bodies and bodies:size() - 1 or -1, 2 do
+        flag = cookingMoodFlag(bodies:get(i), flag)
+    end
+    if key then cookingMood[key] = { script = script, version = version, flag = flag } end
+    return flag
+end
+
+function F.foodContents(item, method)
+    local items = call(item, method)
+    local order, counts = {}, {}
+    for i = 0, items and items:size() - 1 or -1 do
+        local name = nameOf(items:get(i))
+        if name then
+            if not counts[name] then order[#order + 1], counts[name] = name, 0 end
+            counts[name] = counts[name] + 1
+        end
+    end
+    for i, name in ipairs(order) do
+        if counts[name] > 1 then order[i] = name .. " x" .. counts[name] end
+    end
+    if #order > 0 then return table.concat(order, ", ") end
+end
+
+function F.foodTainted(item)
+    local options = getSandboxOptions and getSandboxOptions()
+    local option = call(options, "getOptionByName", "EnableTaintedWaterText")
+    return call(item, "isTainted") and call(option, "getValue") == true
+end
+
+function F.foodLabel(item, ctx)
+    local chr = ctx.chr
+    if F.foodDebugInfo() or trait(chr, "NUTRITIONIST") or trait(chr, "NUTRITIONIST2") then return "values" end
+    if not chr or not call(item, "isPackaged") then return nil end
+    if trait(chr, "ILLITERATE") then return "illiterate" end
+    if call(chr, "tooDarkToRead") then return "dark" end
+    local data = call(item, "getModData")
+    if not data or rawget(data, "NoLabel") == nil then return "values" end
+end
+
+function F.foodAllInfoNutrition(item, option)
+    return not call(item, "isPackaged") and allInfoFoodOption(option)
+end
+
+local QUALITY = { calories = { 400, 150 }, carbs = { 50, 15 }, fat = { 50, 15 }, protein = { 15, 5 } }
+local GRAY = { r = 0.6, g = 0.6, b = 0.6 }
+
+local function nutritionHelper(item, chr)
+    if not foodModLoaded("NutritionHelper") or not chr or not call(item, "IsFood") then return nil end
+    local option = NH_ModOptions.getOptionValue(NH_ModOptions.config.foodTooltips, true)
+    if option == false or option == 0 then return nil end
+    local api = NH_Calculations
+    if not api.canSeeNutritionInfo(chr) and not call(item, "isPackaged") then return nil end
+    local weight = api.getWeightState(chr)
+    local palette = api.getColorMap()
+    return { palette = palette, light = api.isUnderweightState(weight), heavy = weight == "overweight" or weight == "veryOverweight" }
+end
+
+function F.foodQuality(item, ctx, kind, value)
+    if not NH_Calculations or not NH_ModOptions or not value or value == 0 then return nil end
+    if ctx.foodQuality == nil then
+        local ok, data = pcall(nutritionHelper, item, ctx.chr)
+        ctx.foodQuality = ok and data or false
+    end
+    local data = ctx.foodQuality
+    if not data then return nil end
+    local cuts, palette = QUALITY[kind], data.palette
+    local level = value >= cuts[1] and "High" or value >= cuts[2] and "Medium" or "Low"
+    if kind == "protein" then
+        return level, level == "High" and palette.ok or level == "Medium" and palette.warn or GRAY
+    end
+    if data.light or data.heavy then
+        if level == "Medium" then return level, palette.warn end
+        return level, ((level == "High") == data.light) and palette.ok or palette.danger
+    end
+    return level, (kind == "calories" and level ~= "High") and palette.ok or palette.warn
+end
+
+-- Use Second Nature's food shares, live thresholds and current diet settings.
+-- Reading the nutrition data directly avoids changing its recent-hover record.
+local function secondNatureFood(item, ctx)
+    local hover = AutoMindful and AutoMindful.FoodHover
+    if not hover or not ctx.chr or not foodModLoaded("SecondNature") then return nil end
+    local options = require "AutoMindful/Options"
+    local mode = options.foodHover()
+    if mode == "off" or (mode == "label" and not hover.readable(ctx.chr, item)) then return nil end
+
+    local nutrition = require "AutoMindful/Nutrition"
+    local food = nutrition.food(item)
+    if not food or (food.calories == 0 and food.carbs == 0 and food.fat == 0 and food.protein == 0) then return nil end
+    local diet = require "AutoMindful/Diet"
+    local goal, snapshot, rules = diet.goal(ctx.chr), nutrition.read(ctx.chr), nutrition.rules
+    local result = { food = food, goal = goal, fit = diet.fit(goal, item) }
+    if snapshot then
+        result.before = snapshot.calories
+        result.after = clamp(snapshot.calories + food.calories, rules.calories.low, rules.calories.high)
+        result.gain = snapshot.gainLine
+        result.loss = snapshot.lossLine
+        local p = rules.protein
+        local protein = snapshot.protein + food.protein
+        result.proteinBonus = snapshot.protein <= p.bonus and protein > p.bonus and protein < p.bonusTop
+        result.proteinRecovery = snapshot.proteinEffect == "penalty" and protein >= p.penalty
+        if snapshot.calories + food.calories > snapshot.gainLine and goal ~= "more" then
+            result.richCarbs = snapshot.carbs + food.carbs > rules.gain.rich
+            result.richFat = snapshot.fat + food.fat > rules.gain.rich
+        end
+    end
+    local hunger = F.hunger(item)
+    if hunger and hunger <= -1 then result.density = math.floor(food.calories / (food.hunger * 100) + 0.5) end
+    return result
+end
+
+function F.secondNatureFood(item, ctx)
+    if ctx.secondNatureFood == nil then
+        local ok, value = pcall(secondNatureFood, item, ctx)
+        ctx.secondNatureFood = ok and value or false
+    end
+    return ctx.secondNatureFood or nil
+end
 
 -- Weapon parts ----------------------------------------------------------------
 
