@@ -8,9 +8,23 @@ local function list(values)
 end
 
 function getTextOrNull(key) return f and f.text[key] end
-function getItemNameFromFullType(fullType) return fullType:gsub("^Base%.", "") end
+function getItemNameFromFullType(fullType)
+    assert(fullType:find(".", 1, true), "Game translation needs a module.type ID")
+    return fullType:gsub("^Base%.", "")
+end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
-function getCore() return { getScreenWidth = function() return 1000 end, getScreenHeight = function() return 800 end } end
+local function color(r, g, b)
+    return { getR = function() return r end, getG = function() return g end, getB = function() return b end }
+end
+function getCore()
+    return {
+        getScreenWidth = function() return 1000 end, getScreenHeight = function() return 800 end,
+        getGoodHighlitedColor = function() return color(0.125, 0.75, 0.25) end,
+        getBadHighlitedColor = function() return color(0.875, 0.25, 0.125) end,
+    }
+end
+function getActivatedMods() return { contains = function(_, id) return id == f.activeMod end } end
+function getDebug() return f.debug end
 function getTimestampMs() return f.now end
 function isKeyDown() return f.shift end
 function getSandboxOptions()
@@ -23,9 +37,9 @@ function instanceof(object, class) return type(object) == "table" and object.cla
 Perks = setmetatable({}, { __index = function(_, name) return name end })
 WeaponCategory = setmetatable({}, { __index = function(_, name) return name end })
 MoodleType = { PANIC = "panic" }
-ItemTag = { USES_BATTERY = "battery", HIDE_REMAINING = "hide", NO_MAINTENANCE_XP = "noXP",
+ItemTag = { USES_BATTERY = "battery", HIDE_REMAINING = "hide", NO_MAINTENANCE_XP = "noXP", FISHING_SPEAR = "spear",
     RELOAD_FAST_MAGAZINES = "magazines", RELOAD_FAST_SHELLS = "shells", RELOAD_FAST_BULLETS = "bullets",
-    FISHING_ROD = "rod", FISHING_NET = "net" }
+    FISHING_ROD = "rod", FISHING_NET = "net", FISHING_SPEAR = "spear" }
 ItemBodyLocation = { AMMO_STRAP = "ammo strap" }
 WeaponReloadType = { SHOTGUN = "shotgun", REVOLVER = "revolver",
     BOLT_ACTION_NO_MAG = "bolt", DOUBLE_BARREL_SHOTGUN = "double", HANDGUN = "handgun" }
@@ -65,7 +79,7 @@ local Stats = require "LootBox/ItemStats"
 local Card = require "LootBox/ItemCard"
 
 local function fixture()
-    f = { now = 100000, text = {}, perks = {}, sandbox = {}, panic = 0, equipped = {}, worn = {} }
+    f = { now = 100000, text = {}, perks = {}, sandbox = {}, panic = 0, equipped = {}, worn = {}, options = {} }
     local chr = {}
     function chr:getPerkLevel(perk) return f.perks[perk] or 0 end
     function chr:getPrimaryHandItem() return f.primary end
@@ -78,11 +92,18 @@ local function fixture()
     f.chr = chr
     AllInfo = nil
     Fishing = nil
+    ISReloadWeaponAction = nil
+    getScriptManager = nil
     Card.forget()
 end
 
+local function allInfo()
+    f.activeMod = "\\AllInfo"
+    AllInfo = { enabled = function(option) return f.options[option] ~= false end }
+end
+
 local function row(model, label)
-    for _, group in ipairs(model.groups) do
+    for _, group in ipairs(model and model.groups or {}) do
         for _, r in ipairs(group.rows) do if r.label == label then return r end end
     end
 end
@@ -130,6 +151,7 @@ test("a loaded chamber remains visible with no magazine and rack warnings follow
     local pistol = obj("HandWeapon", {
         isRanged = true, getMaxAmmo = 15, getMagazineType = "Base.9mmClip", haveChamber = true,
         getAmmoType = ammo("Base.Bullets9mm"), getCurrentAmmoCount = function() return loaded end,
+        getSpentRoundCount = 1,
         isRoundChambered = function() return chambered end, isSpentRoundChambered = function() return spent end,
         isContainsClip = function() return inserted end, isJammed = function() return jammed end,
     })
@@ -145,12 +167,14 @@ test("a loaded chamber remains visible with no magazine and rack warnings follow
     expect(model, "Ammo", "4/15")
     expect(model, "Magazine", "Inserted")
     assert(expect(model, "Chamber", "No round in chamber. Rack it.").valueTone == "bad")
+    assert(not row(model, "Spent rounds"))
     spent = true
     expect(card(pistol), "Chamber", "Spent round in chamber. Rack it.")
     jammed = true
     model = card(pistol)
     assert(expect(model, "Action", "Jammed").valueTone == "bad")
     assert(not row(model, "Chamber"), "The jam warning takes precedence over the rack warning")
+    assert(not row(model, "Spent rounds"))
 
     local revolver = obj("HandWeapon", { isRanged = true, getMaxAmmo = 6, getCurrentAmmoCount = 2, getSpentRoundCount = 3 })
     model = card(revolver)
@@ -160,6 +184,7 @@ test("a loaded chamber remains visible with no magazine and rack warnings follow
 end)
 
 test("firearm getter values and effective values stay separate from the wear roll and jam state", function()
+    allInfo()
     f.perks = { Aiming = 3, Strength = 6, Maintenance = 10 }
     f.sandbox.FirearmNoiseMultiplier = 0.5
     local condition = 10
@@ -195,47 +220,138 @@ test("firearm getter values and effective values stay separate from the wear rol
     assert(not row(model, "Jam chance") and model.notes[1].text == "Broken")
 end)
 
+test("AllInfo contrasts raw firearm stats at provider precision using the player's palette", function()
+    allInfo()
+    f.sandbox.FirearmNoiseMultiplier = 0.5
+    local function gun(range, hit, crit, noise)
+        return obj("HandWeapon", { isRanged = true, getMaxRange = range, getHitChance = hit,
+            getCriticalChance = crit, getSoundRadius = noise })
+    end
+    f.primary = gun(15, 45, 20.125, 100)
+    local hovered = gun(15.25, 50, 20.5, 120)
+    local model = card(hovered)
+    local reach = expect(model, "Base range", "15.3 tiles")
+    assert(reach.delta == "+0.3 tiles" and reach.tone.r == 0.125 and reach.tone.g == 0.75 and reach.tone.b == 0.25)
+    assert(expect(model, "Base hit chance", "50%").delta == "+5%")
+    assert(expect(model, "Base critical chance", "20.5%").delta == "+0.4%") -- 20.5 - 20.125 = .375
+    local noise = expect(model, "Base noise radius", "120 tiles")
+    assert(noise.delta == "+20 tiles" and noise.tone.r == 0.875 and noise.tone.g == 0.25 and noise.tone.b == 0.125)
+    assert(expect(model, "Heard from outdoors", "60 tiles").delta == "+10 tiles")
+    local close = gun(15.03125, 45, 20.125, 100)
+    assert(expect(card(close), "Base range", "15 tiles").delta == nil)
+    for _, case in ipairs({
+        { "GunRange", "Base range", "Your range" }, { "GunHitChance", "Base hit chance", "Hit chance at best range" },
+        { "GunCrit", "Base critical chance", "Critical chance" }, { "GunNoise", "Base noise radius", "Heard from outdoors" },
+    }) do
+        f.options[case[1]] = false
+        model = card(hovered, { all = true })
+        assert(not row(model, case[2]) and row(model, case[3]), case[1])
+        f.options[case[1]] = true
+    end
+    f.options.ShowDeltas = false
+    assert(expect(card(hovered), "Base range", "15.3 tiles").delta == nil)
+    assert(expect(card(hovered), "Heard from outdoors", "60 tiles").delta == "+10 tiles")
+    f.options.ShowDeltas = true
+    local melee = obj("HandWeapon", { getMaxRange = 1.5, getHitChance = 1 })
+    assert(expect(card(hovered, { against = melee }), "Base range", "15.3 tiles").delta == nil)
+    f.activeMod = nil
+    assert(not row(card(hovered), "Base range"))
+    f.activeMod = "\\AllInfo"
+    AllInfo.enabled = function() error("provider unavailable") end
+    assert(not row(card(hovered), "Base range"))
+end)
+
+test("clip capacity uses the AllInfo denominator and leaves stock ammo and zero aim alone", function()
+    allInfo()
+    local aiming = 0
+    local clip = 17
+    local pistol = obj("HandWeapon", { isRanged = true, getMaxAmmo = 15, getClipSize = function() return clip end,
+        getCurrentAmmoCount = 4, isRoundChambered = true, getAimingTime = function() return aiming end })
+    local model = card(pistol)
+    expect(model, "Ammo", "4/15")
+    expect(model, "Chamber", "1 live round")
+    assert(expect(model, "Clip capacity (AllInfo)", "4 / 17").delta == nil)
+    assert(not row(model, "Aiming time"))
+    aiming = 15
+    expect(card(pistol), "Aiming time", "0.5 s")
+    f.options.GunClip = false
+    expect(card(pistol), "Ammo", "4/15")
+    assert(not row(card(pistol), "Clip capacity (AllInfo)"))
+    f.options.GunClip, clip = true, 15
+    assert(not row(card(pistol), "Clip capacity (AllInfo)"))
+end)
+
 test("the game's reload events use panic, matching gear and driving, with a different rack speed", function()
     f.perks.Reloading, f.panic = 4, 3
     f.worn.magazines = true
     f.vehicle = { getDriver = function() return f.chr end }
     f.primary = obj("InventoryItem", { getDisplayName = "Unrelated held item" })
-    local pistol = obj("HandWeapon", { isRanged = true, getMagazineType = "Base.9mmClip", getAmmoType = ammo("Base.Bullets9mm") })
+    ISReloadWeaponAction = { canRack = function(gun) return gun:isJammed() end }
+    local pistol = obj("HandWeapon", { isRanged = true, getMagazineType = "Base.9mmClip", getAmmoType = ammo("Base.Bullets9mm"), isJammed = true })
     -- Reload: (.8 + .4 - .15) x 1.15 x .8 = .966. The loaded gun is taken to be in the main hand.
     -- Insert 1.5/.966 = 1.55, eject 1.2/.966 = 1.24. Rack uses (.8 + .16) x 1.15 x .8 = .8832.
     local model = card(pistol)
-    expect(model, "Insert magazine", "1.55 s (est., main hand)")
-    expect(model, "Eject magazine", "1.24 s (est., main hand)")
-    expect(model, "Rack", "1.36 s (est., main hand)")
+    expect(model, "Insert magazine", "1.55 s (server animation est., main hand)")
+    expect(model, "Eject magazine", "1.24 s (server animation est., main hand)")
+    expect(model, "Rack", "1.36 s (server animation est., main hand)")
     assert(not row(model, "Load one round"))
     f.vehicle.getDriver = function() return f.primary end
-    expect(card(pistol), "Insert magazine", "1.24 s (est., main hand)") -- 1.5 / 1.2075 as passenger
+    expect(card(pistol), "Insert magazine", "1.24 s (server animation est., main hand)") -- 1.5 / 1.2075 as passenger
 
     local shotgun = obj("HandWeapon", {
-        isRanged = true, getWeaponReloadType = WeaponReloadType.SHOTGUN, getAmmoType = AmmoType.SHOTGUN_SHELLS,
+        isRanged = true, getWeaponReloadType = WeaponReloadType.SHOTGUN, getAmmoType = AmmoType.SHOTGUN_SHELLS, isJammed = true,
     })
-    expect(card(shotgun), "Load one round", "0.79 s (est., main hand)") -- .833 / 1.05 without a shell strap
+    expect(card(shotgun), "Load one round", "0.79 s (server animation est., main hand)") -- .833 / 1.05 without a shell strap
     f.strap = obj("Clothing", { getClothingItem = {}, getClothingItemName = "AmmoStrap_Shells" })
-    expect(card(shotgun), "Load one round", "0.69 s (est., main hand)") -- .833 / 1.2075
-    expect(card(shotgun), "Rack", "0.54 s (est., main hand)") -- .6 / 1.104
+    expect(card(shotgun), "Load one round", "0.69 s (server animation est., main hand)") -- .833 / 1.2075
+    expect(card(shotgun), "Rack", "0.54 s (server animation est., main hand)") -- .6 / 1.104
     f.strap, f.worn.magazines, f.worn.shells = nil, false, true
-    expect(card(shotgun), "Load one round", "0.79 s (est., main hand)") -- Worn shells alone do not enter the strap branch.
+    expect(card(shotgun), "Load one round", "0.79 s (server animation est., main hand)") -- Worn shells alone do not enter the strap branch.
     f.equipped.shells = true
-    expect(card(shotgun), "Load one round", "0.69 s (est., main hand)")
+    expect(card(shotgun), "Load one round", "0.69 s (server animation est., main hand)")
 end)
 
 test("direct-feed action timing comes from the weapon's reload type", function()
     f.perks.Reloading = 2 -- .8 + .2 = 1, so each game-supplied time reads directly.
     for _, case in ipairs({
         { WeaponReloadType.REVOLVER, "0.95 s" }, { WeaponReloadType.BOLT_ACTION_NO_MAG, "0.59 s" },
-        { WeaponReloadType.DOUBLE_BARREL_SHOTGUN, "2.5 s" }, { WeaponReloadType.HANDGUN, "1 s" },
+        { WeaponReloadType.HANDGUN, "1 s" },
     }) do
         local gun = obj("HandWeapon", { isRanged = true, getWeaponReloadType = case[1], getAmmoType = ammo("Base.Round") })
-        expect(card(gun), "Load one round", case[2] .. " (est., main hand)")
+        expect(card(gun), "Load one round", case[2] .. " (server animation est., main hand)")
     end
 end)
 
+test("one reload event loads both barrels or all available rounds on any bulk-load script", function()
+    f.perks.Reloading = 2
+    local loaded, spent = 0, 0
+    local double = obj("HandWeapon", { isRanged = true, getAmmoType = AmmoType.SHOTGUN_SHELLS, getMaxAmmo = 2,
+        getCurrentAmmoCount = function() return loaded end, getSpentRoundCount = function() return spent end,
+        getWeaponReloadType = WeaponReloadType.DOUBLE_BARREL_SHOTGUN, isInsertAllBulletsReload = true })
+    -- canRack's no-chamber branches for this gun accept a live or spent shell.
+    -- The fixture leaves the engine predicate at its own boundary.
+    ISReloadWeaponAction = { canRack = function(gun)
+        assert(gun == double)
+        return gun:getCurrentAmmoCount() > 0 or gun:getSpentRoundCount() > 0
+    end }
+    local model = card(double)
+    expect(model, "Load up to two shells", "2.5 s (server animation est., main hand)")
+    assert(not row(model, "Load one round"))
+    assert(not row(model, "Rack"))
+    spent = 1
+    expect(card(double), "Rack", "1.36 s (server animation est., main hand)") -- 1.2 / (.8 + 2 x .04)
+    loaded, spent = 1, 0
+    expect(card(double), "Rack", "1.36 s (server animation est., main hand)")
+    ISReloadWeaponAction = nil
+    local cylinder = obj("HandWeapon", { isRanged = true, getAmmoType = ammo("Base.Bullets38"), getMaxAmmo = 6,
+        getWeaponReloadType = WeaponReloadType.REVOLVER, isInsertAllBulletsReload = true })
+    f.primary = double
+    assert(expect(card(cylinder), "Load all available rounds", "0.95 s (server animation est., main hand)").delta == nil)
+    assert(not row(card(cylinder), "Load one round"))
+end)
+
 test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-target estimates", function()
+    allInfo()
     f.text.Tooltip_AllInfo_Swing_Bat = "Swung"
     f.perks = { LongBlade = 6, SmallBlunt = 4, Strength = 5, Maintenance = 1 }
     local weapon = obj("HandWeapon", {
@@ -258,7 +374,7 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     end
     f.primary = weapon
     local model = card(weapon)
-    expect(model, "Weapon type", "Long Blade (yours: 6)")
+    expect(model, "Weapon skill", "Long Blade (yours: 6)")
     expect(model, "Range", "1.8 tiles")
     expect(model, "Swing", "Swung")
     expect(model, "Targets per swing", "3")
@@ -267,11 +383,19 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     expect(model, "Critical chance", "32% (from front, full swing, one hand)")
     -- One-hand strain: (3 x .15 x .3 + 3 / 1.5 / 10) x 8 x .55 x .65 x 2.5 = 2.39525.
     expect(model, "Arm strain per hit", "2.40% (1 target, one hand)")
+    -- AllInfo assumes both hands even in this case: .135 x 8 x .55 x .5 x .65 x 2.5 = .482625.
+    expect(model, "Arm strain per hit (AllInfo)", "0.48% (1 target, both hands)")
+    f.options.WpnStrain = false
+    assert(not row(card(weapon), "Arm strain per hit (AllInfo)"))
+    f.options.WpnStrain = true
     -- (0.8 + 0.03 x (6 + 4 - 1)) / 0.8 = 1.3375.
     expect(model, "Speed vs untrained", "134%")
     expect(model, "Head condition", "0/10")
     expect(model, "Sharpness", "0%")
     expect(model, "Can sharpen to", "0%")
+    f.options.WpnSharp = false
+    expect(card(weapon), "Sharpness", "0%")
+    assert(not row(card(weapon), "Can sharpen to"))
     expect(model, "Handle repaired", "2 times")
     expect(model, "Head repaired", "1 time")
     expect(model, "Bloody", "13%")
@@ -284,25 +408,139 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     f.secondary = weapon
     -- Two-hand strain: 0.135 x 8 x .55 x .5 x .65 x 2.5 = 0.482625.
     expect(card(weapon), "Arm strain per hit", "0.48% (1 target, both hands)")
+    assert(not row(card(weapon), "Arm strain per hit (AllInfo)"))
 end)
 
-test("stock weapon rows apply outside the melee kind and AllInfo can reveal fishing combat rows", function()
-    Fishing = { rods = { ["Base.FishingRod"] = 1 } }
-    local rod = obj("HandWeapon", {
-        getFullType = "Base.FishingRod",
-        getCondition = 4, getConditionMax = 8, hasHeadCondition = true, getHeadCondition = 2, getHeadConditionMax = 4,
-        hasTag = tags(ItemTag.FISHING_ROD), getMinDamage = 0.3, getMaxDamage = 0.5,
-        getCriticalChance = 10, getFireMode = "Single",
+test("AllInfo's script category and skill-adjusted crit coexist with the game's own values", function()
+    allInfo()
+    f.text.Tooltip_AllInfo_Swing_Bat = "Swung"
+    local spear = obj("Perk", { getName = "Spear" })
+    Perks.Spear = spear
+    f.perks[spear], f.perks.LongBlade, f.perks.SmallBlunt = 6, 2, 1
+    f.sandbox["ZombieLore.Toughness"] = 1
+    local crit, swing = 30, "Bat"
+    local weapon = obj("HandWeapon", {
+        isOfWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT"),
+        getScriptItem = obj("Script", { containsWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT"),
+            getSwingAnim = function() return swing end }),
+        getPerk = obj("Perk", { getName = "Long Blade" }), getCriticalChance = function() return crit end,
+        getSwingAnim = "Heavy", getBaseSpeed = 1,
     })
+    local model = card(weapon)
+    expect(model, "Weapon type", "Spear")
+    expect(model, "Weapon skill", "Long Blade (yours: 0)")
+    expect(model, "Critical chance (AllInfo)", "48%") -- 30 + 3 x 6 for Spear.
+    expect(model, "Critical chance", "27% (from front, full swing, one hand)") -- 30 + 3 x 1 - 6.
+    expect(model, "Swing", "Swung")
+    crit = 92
+    expect(card(weapon), "Critical chance (AllInfo)", "100%")
+    crit = 0
+    assert(not row(card(weapon), "Critical chance (AllInfo)"))
+    crit = 30
+    for _, case in ipairs({ { "WpnCategory", "Weapon type" }, { "WpnCrit", "Critical chance (AllInfo)" },
+        { "WpnSwing", "Swing" }, { "WpnSpeed", "Speed vs untrained" } }) do
+        f.options[case[1]] = false
+        assert(not row(card(weapon), case[2]), case[1])
+        f.options[case[1]] = true
+    end
+    swing = "ModdedSwing"
+    model = card(weapon)
+    assert(not row(model, "Swing") and not row(model, "Swing animation (debug)"))
+    f.debug = true
+    expect(card(weapon), "Swing animation (debug)", "Heavy")
+    Perks.Spear = nil
+end)
+
+test("AllInfo hides combat on tagged rods and nets and leaves table-only gear and spears visible", function()
+    allInfo()
+    Fishing = { rods = { ["Base.FishingRod"] = 1, ["Other.TableRod"] = 1 } }
+    for _, case in ipairs({
+        { "Base.FishingRod", tags(ItemTag.FISHING_ROD), true },
+        { "Base.FishingNet", tags(ItemTag.FISHING_NET), true },
+        { "Other.TableRod", tags(), false },
+        { "Base.SpearCrafted", tags(ItemTag.FISHING_SPEAR), false },
+    }) do
+        local weapon = obj("HandWeapon", {
+            getFullType = case[1], hasTag = case[2], getCriticalChance = 10,
+            getMinDamage = 0.3, getMaxDamage = 0.5, getFireMode = "Single",
+        })
+        local model = card(weapon)
+        expect(model, "Damage", "0.3-0.5")
+        expect(model, "Fire mode", "Single")
+        assert((row(model, "Critical chance (AllInfo)") == nil) == case[3], case[1])
+        f.options.HideFishingCombat = false
+        expect(card(weapon), "Critical chance (AllInfo)", "10%")
+        f.options.HideFishingCombat = true
+    end
+end)
+
+test("each HandWeapon archetype draws exactly one handle and head repair row", function()
+    for _, case in ipairs({ {}, { isRanged = true }, { getExplosionPower = 1 }, { hasTag = tags(ItemTag.FISHING_ROD) } }) do
+        case.hasTimesHeadRepaired, case.getTimesHeadRepaired, case.getHaveBeenRepaired = true, 1, 2
+        case.getMinDamage, case.getMaxDamage = 0.3, 0.5
+        local model = card(obj("HandWeapon", case), { all = true })
+        expect(model, "Handle repaired", "2 times")
+        expect(model, "Head repaired", "1 time")
+        assert(not row(model, "Handle repairs") and not row(model, "Head repairs"))
+        local seen = {}
+        for _, group in ipairs(model.groups) do
+            for _, entry in ipairs(group.rows) do
+                assert(not seen[entry.label], "Repeated row " .. entry.label)
+                seen[entry.label] = true
+            end
+        end
+    end
+end)
+
+test("the stock literal default hook is read without changing rod data and tackle rows follow their options", function()
+    allInfo()
+    f.perks.Fishing = 2
+    function f.chr:getModData() return { Fishing_IsFirstFishing = true } end
+    Fishing = { rods = { ["Base.FishingRod"] = 1.25 }, breakRodReplacement = { ["Base.FishingRod"] = "Base.BrokenFishingRod" },
+        line = { ["Base.FishingLine"] = 0.2 / 15, ["Other.Tackle"] = 0.125 },
+        hook = { ["Base.FishingHook"] = 1.2, ["Other.Tackle"] = 0.8 } }
+    local hook = obj("Script", { getDisplayName = "Fishing Hook" })
+    local line = obj("Script", { getDisplayName = "Fishing Line" })
+    local scripts = { FishingHook = hook, ["Base.FishingHook"] = hook, FishingLine = line, ["Base.FishingLine"] = line }
+    function getScriptManager() return { FindItem = function(_, id) return scripts[id] end } end
+    local data = {}
+    local rod = obj("HandWeapon", { getFullType = "Base.FishingRod", getModData = data, hasTag = tags(ItemTag.FISHING_ROD) })
     local model = card(rod)
-    expect(model, "Head condition", "2/4")
-    expect(model, "Damage", "0.3-0.5")
-    expect(model, "Fire mode", "Single")
-    assert(not row(model, "Critical chance"))
-    AllInfo = { enabled = function(option) assert(option == "HideFishingCombat"); return false end }
-    expect(card(rod), "Base critical chance", "10%")
-    AllInfo.enabled = function() error("provider unavailable") end
-    assert(not row(card(rod), "Critical chance"))
+    expect(model, "Hook", "Fishing Hook")
+    expect(model, "Line", "Fishing Line")
+    expect(model, "Fitted hook bite chance", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
+    assert(data.fishing_HookType == nil and not row(model, "Fitted line wear per tug"))
+    for _, note in ipairs(model.notes) do assert(note.text ~= "No hook: nothing will bite") end
+    data.fishing_HookType, data.fishing_LineType = "FishingHook", "FishingLine"
+    model = card(rod)
+    expect(model, "Hook", "Fishing Hook")
+    expect(model, "Line", "Fishing Line")
+    expect(model, "Fitted hook bite chance", "x0")
+    assert(not row(model, "Fitted line wear per tug"))
+    data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = "Base.FishingHook", "Base.FishingLine", 0.625
+    model = card(rod)
+    expect(model, "Fitted hook bite chance", "x1.2")
+    expect(model, "Fitted line wear per tug", "1.3%")
+    assert(row(model, "Line condition").bar.value == 0.625)
+    expect(model, "Rod tension", "x1.25")
+    expect(model, "Holds high tension", "175 ticks")
+    expect(model, "Breaks into", "BrokenFishingRod")
+    local tackle = obj("InventoryItem", { getFullType = "Other.Tackle" })
+    expect(card(tackle), "Line wear per tug", "12.5%")
+    expect(card(tackle), "Hook bite chance", "x0.8")
+    for _, case in ipairs({ { "RodTension", "Rod tension" }, { "RodBreaks", "Breaks into" },
+        { "GearLine", "Fitted line wear per tug", "Line wear per tug" },
+        { "GearHook", "Fitted hook bite chance", "Hook bite chance" } }) do
+        f.options[case[1]] = false
+        assert(not row(card(rod), case[2]), case[1])
+        if case[3] then assert(not row(card(tackle), case[3]), case[1]) end
+        f.options[case[1]] = true
+    end
+    f.activeMod = nil
+    model = card(rod)
+    assert(not row(model, "Rod tension") and not row(model, "Fitted hook bite chance"))
+    expect(model, "Holds high tension", "175 ticks")
+    expect(model, "Hook", "Fishing Hook")
 end)
 
 test("mounted slots and live battery charge come from the parts on the gun", function()
@@ -330,6 +568,7 @@ test("mounted slots and live battery charge come from the parts on the gun", fun
 end)
 
 test("unchanged base stats fold while live readiness stays visible", function()
+    allInfo()
     local function pistol(loaded)
         return obj("HandWeapon", {
             isRanged = true, getDisplayName = "M9", getMaxRange = 15, getMaxAmmo = 15, getCurrentAmmoCount = loaded,

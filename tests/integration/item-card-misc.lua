@@ -148,32 +148,6 @@ test("a battery radio skips a held mains set and uses the one minute clock", fun
     assert(shows(model, "Battery lasts", "1h 30m").delta == "+30 min")
 end)
 
-test("a rod carries both tension numbers and reads fitted and loose tackle", function()
-    f.levels.Fishing = 2
-    function f.chr:getModData() return { Fishing_IsFirstFishing = true } end
-    Fishing = { rods = { ["Base.FishingRod"] = 1.25 }, breakRodReplacement = { ["Base.FishingRod"] = "Base.BrokenRod" },
-        line = { ["Base.FishingLine"] = 0.04, ["Base.Tackle"] = 0.125 }, hook = { ["Base.Tackle"] = 1.2 } }
-    local data = { fishing_LineType = "Base.Tackle", fishing_LineCondition = 0.625, fishing_HookType = "Base.Unrecognized" }
-    local rod = obj({ "HandWeapon" }, { getFullType = "Base.FishingRod", getModData = data })
-    local model = card(rod)
-    shows(model, "Rod tension", "x1.25")
-    -- FishingRod:updateLine: (120 + 2 x 10) x 1.25 = 175 ticks.
-    shows(model, "Holds high tension", "175 ticks")
-    shows(model, "Breaks into", "BrokenRod")
-    shows(model, "Fitted line wear per tug", "12.5%")
-    assert(near(row(model, "Line condition").bar.value, 0.625))
-    shows(model, "Hook", "Unrecognized (bites x0)")
-    data.fishing_HookType, data.fishing_LineType = nil, nil
-    model = card(rod)
-    shows(model, "Hook", "None (bites x0)")
-    shows(model, "Fitted line wear per tug", "4%")
-    assert(data.fishing_HookType == nil and data.fishing_LineType == nil)
-    local loose = card(obj({}, { getFullType = "Base.Tackle" }))
-    shows(loose, "Line wear per tug", "12.5%")
-    shows(loose, "Hook bite chance", "x1.2")
-    shows(loose, "On a rod", "line, frays after about 8 tugs")
-end)
-
 test("bait catch shares use habitat, skill and reeling, while trap compatibility stays independent", function()
     f.levels.Fishing = 3
     local bait = "Base.Worm"

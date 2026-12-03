@@ -21,6 +21,7 @@
 --   health                  its bar is coloured by how full it is
 --   signed                  the value is coloured by its sign and better
 --   tone(value, item, ctx)  the value's colour otherwise
+--   highlightDelta          use the player's good and bad highlight colours
 local F = require "LootBox/ItemFormulas"
 local Links = require "LootBox/ItemLinks"
 
@@ -214,7 +215,30 @@ end
 Catalog.getter = getter
 
 local weaponKinds = { "melee", "firearm", "explosive", "rod" }
-local meleeCombat = F.showMeleeCombat
+local function allInfoMelee(option)
+    return function(item) return F.showMeleeCombat(item, option) end
+end
+
+local function allInfoValue(option, read)
+    return function(item, ctx)
+        if F.allInfo(option) then return read(item, ctx) end
+    end
+end
+
+local function rounded(value, decimals)
+    local scale = 10 ^ decimals
+    return math.floor(value * scale + 0.5) / scale
+end
+
+local function allInfoDelta(decimals, higherIsBetter, suffix)
+    return function(mine, other)
+        if not F.allInfo("ShowDeltas") then return nil end
+        local change = rounded(mine - other, decimals)
+        if change == 0 then return nil end
+        local good = (change > 0) == higherIsBetter
+        return (change > 0 and "+" or "") .. tostring(change) .. suffix, good and 1 or -1
+    end
+end
 
 -- Melee ------------------------------------------------------------------
 
@@ -225,8 +249,9 @@ local function weaponGroup(item)
     return kind == "firearm" and "Shooting" or kind == "explosive" and "Blast" or MELEE
 end
 
-add { id = "skill", group = weaponGroup, kind = function(item) return Catalog.is(item, "firearm") or meleeCombat(item) end,
-    label = "Weapon type", value = F.weaponSkill }
+add { id = "skill", group = weaponGroup, kind = weaponKinds, label = "Weapon skill", value = F.weaponSkill }
+add { id = "weaponCategory", group = MELEE, kind = allInfoMelee("WpnCategory"), label = "Weapon type",
+    value = F.scriptWeaponType, minor = true }
 add { id = "yourDamage", group = MELEE, kind = "melee", label = "Your hit power", short = "hit power",
     value = F.yourDamage, better = 1, bar = true, weight = 10 }
 add { id = "damage", group = weaponGroup, kind = weaponKinds, label = text("Tooltip_weapon_Damage", "Damage"), short = "weapon damage",
@@ -235,22 +260,27 @@ local function critText(value, item, assumption)
     return F.alwaysCrits(item) and "Always" or Catalog.format(value, "share") .. " (" .. assumption .. ")"
 end
 local function critTone(_, item) return F.alwaysCrits(item) and "good" or nil end
-add { id = "critChance", group = MELEE, kind = meleeCombat, label = "Critical chance", short = "crit chance",
+add { id = "critChance", group = MELEE, kind = "melee", label = "Critical chance", short = "crit chance",
     value = F.critChance, unit = "share", better = 1, weight = 4,
     text = function(v, item, ctx) return critText(v, item, "from front, full swing, " .. F.weaponGrip(item, ctx)) end,
     tone = critTone }
-add { id = "meleeBaseCrit", group = MELEE, kind = meleeCombat, label = "Base critical chance",
-    value = F.baseCrit, unit = "share", minor = true }
-add { id = "critMultiplier", group = MELEE, kind = meleeCombat, label = "Critical damage", short = "crit damage",
+add { id = "meleeBaseCrit", group = MELEE, kind = allInfoMelee("WpnCrit"), label = "Base critical chance",
+    value = F.baseCrit, unit = "share", neutral = 0, minor = true }
+add { id = "scriptCrit", group = MELEE, kind = allInfoMelee("WpnCrit"), label = "Critical chance (AllInfo)",
+    value = F.scriptCritChance, text = function(v) return tostring(rounded(v, 1)) .. "%" end,
+    diff = allInfoDelta(1, true, "%"), highlightDelta = true, minor = true }
+add { id = "critMultiplier", group = MELEE, kind = "melee", label = "Critical damage", short = "crit damage",
     value = F.critMultiplier, unit = "times", better = 1, weight = 2 }
-add { id = "swing", group = MELEE, kind = meleeCombat, label = "Swing", value = F.weaponSwing, minor = true }
-add { id = "swingSpeed", group = MELEE, kind = meleeCombat, label = "Swing speed", short = "swing speed",
+add { id = "swing", group = MELEE, kind = allInfoMelee("WpnSwing"), label = "Swing", value = F.weaponSwing, minor = true }
+add { id = "swingAnimation", group = MELEE, kind = "melee", label = "Swing animation (debug)",
+    value = F.weaponSwingAnimation, minor = true }
+add { id = "swingSpeed", group = MELEE, kind = "melee", label = "Swing speed", short = "swing speed",
     value = F.swingSpeed, unit = "times", better = 1, weight = 6,
     text = function(v, item) return Catalog.format(v, "times") ..
         (call(item, "isTwoHandWeapon") and " (both hands, rested)" or " (rested)") end }
-add { id = "relativeSwingSpeed", group = MELEE, kind = meleeCombat, label = "Speed vs untrained",
+add { id = "relativeSwingSpeed", group = MELEE, kind = allInfoMelee("WpnSpeed"), label = "Speed vs untrained",
     value = F.swingSpeedRatio, unit = "share", minor = true }
-add { id = "reach", group = MELEE, kind = meleeCombat, label = text("Tooltip_weapon_Range", "Range"), short = "reach",
+add { id = "reach", group = MELEE, kind = "melee", label = text("Tooltip_weapon_Range", "Range"), short = "reach",
     value = F.weaponReach, unit = "tiles", better = 1, neutral = 0, weight = 4 }
 add { id = "targets", group = weaponGroup, kind = weaponKinds,
     label = function(item) return Catalog.is(item, "firearm") and "Max targets per shot" or "Targets per swing" end,
@@ -263,11 +293,13 @@ add { id = "endurance", group = MELEE, kind = "melee", label = "Stamina per hit"
     value = F.endurance, better = -1, weight = 3,
     text = function(v) return string.format("%.2f%%", v * 100) end,
     deltaText = function(change) return (change > 0 and "+" or "-") .. string.format("%.2f%%", math.abs(change) * 100) end }
-add { id = "muscleStrain", group = MELEE, kind = meleeCombat, label = "Arm strain per hit", short = "arm strain",
+add { id = "muscleStrain", group = MELEE, kind = "melee", label = "Arm strain per hit", short = "arm strain",
     value = F.muscleStrain, better = -1, weight = 2,
     neutral = 0,
     text = function(v, item, ctx) return string.format("%.2f%% (1 target, %s)", v * 100, F.weaponGrip(item, ctx)) end,
     deltaText = function(change) return (change > 0 and "+" or "-") .. string.format("%.2f%%", math.abs(change) * 100) end }
+add { id = "bothHandsStrain", group = MELEE, kind = allInfoMelee("WpnStrain"), label = "Arm strain per hit (AllInfo)",
+    value = F.bothHandsStrain, text = function(v) return string.format("%.2f%% (1 target, both hands)", v * 100) end, minor = true }
 add { id = "noise", group = MELEE, kind = "melee", label = "Heard from", short = "noise",
     value = getter("getSoundRadius"), unit = "tiles", better = -1, neutral = 0, weight = 2 }
 
@@ -285,20 +317,20 @@ local function handle(withHead, without) return function(item) return headed(ite
 add { id = "condition", group = DURABILITY, kind = weaponKinds, short = "condition",
     label = handle(text("Tooltip_weapon_HandleCondition", "Handle condition"), text("Tooltip_weapon_Condition", "Condition")),
     value = F.condition, text = F.conditionText, better = 1, bar = F.conditionMax, always = true, health = true }
-add { id = "conditionChance", group = DURABILITY, kind = meleeCombat, short = "wear per hit",
+add { id = "conditionChance", group = DURABILITY, kind = "melee", short = "wear per hit",
     label = handle("Handle wear per hit", "Wear per hit"), value = F.wearChance, unit = "share", better = -1, weight = 4 }
-add { id = "hitsLeft", group = DURABILITY, kind = meleeCombat, short = "hits left",
+add { id = "hitsLeft", group = DURABILITY, kind = "melee", short = "hits left",
     label = handle("Hits until the handle breaks", "Hits until broken"), value = F.hitsLeft, unit = "whole", better = 1, weight = 5 }
 add { id = "headCondition", group = DURABILITY, kind = weaponKinds, label = text("Tooltip_weapon_HeadCondition", "Head condition"), short = "head condition",
     value = F.headCondition, text = F.headConditionText, better = 1, always = true, health = true,
     bar = function(item) return F.number(F.call(item, "getHeadConditionMax")) end }
-add { id = "headWear", group = DURABILITY, kind = meleeCombat, label = "Head wear per hit", short = "head wear per hit",
+add { id = "headWear", group = DURABILITY, kind = "melee", label = "Head wear per hit", short = "head wear per hit",
     value = F.headWearChance, unit = "share", better = -1, weight = 2 }
-add { id = "headHitsLeft", group = DURABILITY, kind = meleeCombat, label = "Hits until head wears out", short = "head hits left",
+add { id = "headHitsLeft", group = DURABILITY, kind = "melee", label = "Hits until head wears out", short = "head hits left",
     value = F.headHitsLeft, unit = "whole", better = 1, weight = 3 }
 add { id = "sharpness", group = DURABILITY, kind = weaponKinds, label = text("Tooltip_weapon_Sharpness", "Sharpness"),
     value = F.sharpness, unit = "share", better = 1, bar = 1, weight = 3, health = true }
-add { id = "sharpnessCap", group = DURABILITY, kind = weaponKinds, label = "Can sharpen to",
+add { id = "sharpnessCap", group = DURABILITY, kind = allInfoMelee("WpnSharp"), label = "Can sharpen to",
     value = F.sharpnessCap, unit = "share", minor = true }
 local function repairCount(v) return v .. (v == 1 and " time" or " times") end
 add { id = "repaired", group = DURABILITY, kind = weaponKinds,
@@ -323,31 +355,53 @@ add { id = "maintenanceXP", group = weaponGroup, kind = weaponKinds, label = "Ma
 
 local GUN = "Shooting"
 
+local function gunBase(id, label, option, method, decimals, higherIsBetter, suffix)
+    local read = getter(method)
+    add { id = id, group = GUN, kind = "firearm", label = label, minor = true,
+        pair = function(item, _, others)
+            if not F.allInfo(option) then return nil end
+            local value = read(item)
+            if not value or value <= 0 then return nil end
+            local other = others[1]
+            return value, Catalog.is(other, "firearm") and read(other) or nil
+        end,
+        text = function(v) return tostring(rounded(v, decimals)) .. suffix end,
+        diff = allInfoDelta(decimals, higherIsBetter, suffix), highlightDelta = true }
+end
+
 add { id = "hitChance", group = GUN, kind = "firearm", label = "Hit chance at best range", short = "hit chance",
     value = F.hitChance, unit = "percent", better = 1, weight = 8, bar = 100,
     text = function(v) return Catalog.format(v, "percent") .. " (standing still, calm, well lit)" end }
-add { id = "baseHitChance", group = GUN, kind = "firearm", label = "Base hit chance",
-    value = getter("getHitChance"), unit = "percent", neutral = 0, minor = true }
+gunBase("baseHitChance", "Base hit chance", "GunHitChance", "getHitChance", 0, true, "%")
 add { id = "gunCrit", group = GUN, kind = "firearm", label = "Critical chance", short = "crit chance",
     value = F.gunCrit, unit = "share", better = 1, weight = 4,
     text = function(v, item) return critText(v, item, "best range, standing still") end, tone = critTone }
-add { id = "gunBaseCrit", group = GUN, kind = "firearm", label = "Base critical chance",
-    value = F.baseCrit, unit = "share", neutral = 0, minor = true }
+gunBase("gunBaseCrit", "Base critical chance", "GunCrit", "getCriticalChance", 1, true, "%")
 add { id = "sights", group = GUN, kind = "firearm", label = "Best range", short = "best range",
     value = function(item, ctx) local _, high = F.sightRange(item, ctx); return high end, text = F.sightText, better = 1, weight = 3 }
 add { id = "gunRange", group = GUN, kind = "firearm", label = "Your range", short = "range",
     value = F.gunRange, unit = "tiles", better = 1, weight = 5 }
-add { id = "gunBaseRange", group = GUN, kind = "firearm", label = "Base range",
-    value = getter("getMaxRange"), unit = "tiles", neutral = 0, minor = true }
+gunBase("gunBaseRange", "Base range", "GunRange", "getMaxRange", 1, true, " tiles")
 add { id = "fireMode", group = GUN, kind = weaponKinds, label = text("Tooltip_item_FireMode", "Fire mode"), value = F.fireMode, always = true }
 -- What is in it now is not a reason to prefer one gun; what a load holds is.
 add { id = "ammo", group = GUN, kind = weaponKinds, label = text("Tooltip_weapon_Ammo", "Ammo"),
     value = F.ammo, text = F.ammoText, always = true, diff = function() return nil, 0 end,
     tone = function(v) return v <= 0 and "warn" or nil end }
+add { id = "clipCapacity", group = GUN, kind = "firearm", label = "Clip capacity (AllInfo)", always = true,
+    value = allInfoValue("GunClip", function(item)
+        local clip = number(call(item, "getClipSize"))
+        if not clip or clip <= 0 or clip == call(item, "getMaxAmmo") then return nil end
+        local count = number(call(item, "getCurrentAmmoCount"))
+        if count then return count .. " / " .. clip end
+    end), minor = true }
+local function chamberWarning(item)
+    return not call(item, "isJammed") and call(item, "haveChamber") and not call(item, "isRoundChambered")
+        and (number(call(item, "getCurrentAmmoCount")) or 0) > 0
+end
 add { id = "chamber", group = GUN, kind = weaponKinds, label = "Chamber", always = true,
     value = function(item)
         if call(item, "isRoundChambered") then return "1 live round" end
-        if call(item, "isJammed") or not call(item, "haveChamber") or (F.ammo(item) or 0) <= 0 then return nil end
+        if not chamberWarning(item) then return nil end
         if call(item, "isSpentRoundChambered") then
             return text("Tooltip_weapon_SpentRoundChambered", "Spent round in chamber. Rack it.")
         end
@@ -357,7 +411,9 @@ add { id = "jammed", group = GUN, kind = weaponKinds, label = "Action", always =
     value = function(item) if call(item, "isJammed") then return text("Tooltip_weapon_Jammed", "Jammed") end end,
     tone = function() return "bad" end }
 add { id = "spentRounds", group = GUN, kind = weaponKinds, label = text("Tooltip_weapon_SpentRounds", "Spent rounds"), always = true,
-    value = function(item) if not call(item, "isJammed") then return F.number(call(item, "getSpentRoundCount")) end end,
+    value = function(item)
+        if not call(item, "isJammed") and not chamberWarning(item) then return number(call(item, "getSpentRoundCount")) end
+    end,
     neutral = 0, text = F.ammoText, diff = function() return nil, 0 end, tone = function() return "bad" end }
 add { id = "magazineState", group = GUN, kind = weaponKinds, label = "Magazine", always = true,
     value = function(item)
@@ -419,16 +475,19 @@ add { id = "aimTime", group = GUN, kind = "firearm", label = "Aiming time", shor
 add { id = "reloadSpeed", group = GUN, kind = "firearm", label = "Your reload speed", short = "reload speed",
     value = F.reloadSpeed, unit = "times", better = 1, weight = 2,
     text = function(v) return Catalog.format(v, "times") .. " (main hand)" end }
+local function reloadEstimateText(v) return Catalog.format(v, "seconds") .. " (server animation est., main hand)" end
 for _, operation in ipairs({
     { "insertMagazineTime", "Insert magazine", function(item, ctx) return F.magazineTime(item, ctx, 1.5) end },
     { "ejectMagazineTime", "Eject magazine", function(item, ctx) return F.magazineTime(item, ctx, 1.2) end },
-    { "loadRoundTime", "Load one round", F.loadRoundTime },
+    { "loadRoundTime", "Load one round", function(item, ctx) if not F.loadsAllRounds(item) then return F.loadRoundTime(item, ctx) end end },
     { "rackTime", "Rack", F.rackTime },
 }) do
     add { id = operation[1], group = GUN, kind = "firearm", label = operation[2], value = operation[3],
-        unit = "seconds", better = -1, minor = true,
-        text = function(v) return Catalog.format(v, "seconds") .. " (est., main hand)" end }
+        unit = "seconds", better = -1, minor = true, text = reloadEstimateText }
 end
+add { id = "loadRoundsTime", group = GUN, kind = "firearm", label = F.loadRoundsLabel,
+    value = function(item, ctx) if F.loadsAllRounds(item) then return F.loadRoundTime(item, ctx) end end,
+    diff = function() return nil, 0 end, minor = true, text = reloadEstimateText }
 add { id = "recoil", group = GUN, kind = "firearm", label = "Recoil delay", short = "recoil",
     value = F.recoilDelay, unit = "seconds", better = -1, weight = 2 }
 add { id = "jam", group = GUN, kind = "firearm", label = "Jam chance", short = "jam chance",
@@ -437,8 +496,7 @@ add { id = "shotWear", group = DURABILITY, kind = "firearm", label = "Wear per s
     value = F.shotWear, unit = "share", better = -1 }
 add { id = "gunNoise", group = GUN, kind = "firearm", label = "Heard from outdoors", short = "noise",
     value = F.gunNoise, unit = "tiles", better = -1, weight = 2 }
-add { id = "gunBaseNoise", group = GUN, kind = "firearm", label = "Base noise radius",
-    value = getter("getSoundRadius"), unit = "tiles", neutral = 0, minor = true }
+gunBase("gunBaseNoise", "Base noise radius", "GunNoise", "getSoundRadius", 0, false, " tiles")
 add { id = "stopPower", group = GUN, kind = "firearm", label = "Stopping power", short = "stopping power",
     value = getter("getStopPower"), better = 1, neutral = 0, weight = 2 }
 
@@ -1271,23 +1329,28 @@ add { id = "caffeineStress", group = HEAL, label = "Stress per dose",
 
 local FISH = text("Tooltip_fishing_info", "Fishing")
 local function preciseShare(v) return Catalog.format(v * 100, "percent") end
-add { id = "rodCoefficient", group = FISH, label = "Rod tension", value = F.rod, unit = "times", better = 1 }
+add { id = "rodCoefficient", group = FISH, label = "Rod tension", value = allInfoValue("RodTension", F.rod), unit = "times" }
 add { id = "fishTension", group = FISH, label = "Holds high tension", short = "line strength",
     value = F.rodTension, better = 1, weight = 5, text = function(v) return math.floor(v + 0.5) .. " ticks" end }
-add { id = "rodBreaks", group = FISH, label = "Breaks into", value = F.rodBreakProduct }
+add { id = "rodBreaks", group = FISH, label = "Breaks into", value = allInfoValue("RodBreaks", F.rodBreakProduct) }
 add { id = "fishLine", group = FISH, label = text("Tooltip_fishing_line", "Line"),
     value = F.rodLine, always = true }
 add { id = "fishLineCondition", group = FISH,
     label = text("Tooltip_fishing_line_Condition", "Line condition"), value = F.rodLineCondition, unit = "share", better = 1, bar = 1, health = true }
-add { id = "rodLineWear", group = FISH, label = "Fitted line wear per tug", value = F.rodLineWear, unit = "share", text = preciseShare, better = -1 }
+add { id = "rodLineWear", group = FISH, label = "Fitted line wear per tug", value = allInfoValue("GearLine", F.rodLineWear),
+    text = function(v) return tostring(rounded(v * 100, 1)) .. "%" end }
 add { id = "fishHook", group = FISH, label = text("Tooltip_fishing_hook", "Hook"),
     value = F.rodHook, always = true }
+add { id = "rodHookChance", group = FISH, label = "Fitted hook bite chance", value = allInfoValue("GearHook", F.rodHookChance),
+    text = function(v) return "x" .. rounded(v, 2) end }
 add { id = "fishBait", group = FISH, label = text("Tooltip_fishing_bait", "Bait"),
     value = F.rodBait, always = true }
 add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
 add { id = "tackle", group = FISH, label = "On a rod", value = F.tackleText }
-add { id = "lineWear", group = FISH, label = "Line wear per tug", value = F.looseLineWear, unit = "share", text = preciseShare, better = -1 }
-add { id = "hookChance", group = FISH, label = "Hook bite chance", value = F.looseHookChance, unit = "times", better = 1 }
+add { id = "lineWear", group = FISH, label = "Line wear per tug", value = allInfoValue("GearLine", F.looseLineWear),
+    text = function(v) return tostring(rounded(v * 100, 1)) .. "%" end }
+add { id = "hookChance", group = FISH, label = "Hook bite chance", value = allInfoValue("GearHook", F.looseHookChance),
+    text = function(v) return "x" .. rounded(v, 2) end }
 add { id = "fishingLure", group = FISH, label = "Fishing lure", value = function(item)
     if call(item, "isFishingLure") then return "Yes" end
 end, minor = true }
@@ -1379,7 +1442,7 @@ add { id = "genericCondition", group = DURABILITY, kind = function(item) return 
     value = F.genericCondition, text = F.conditionText, better = 1, bar = F.conditionMax, health = true }
 add { id = "genericSharpness", group = DURABILITY, label = text("Tooltip_weapon_Sharpness", "Sharpness"),
     value = F.genericSharpness, unit = "share", better = 1, bar = 1, health = true }
-local function genericRepair(item) return not instanceof(item, "HandWeapon") or F.isRod(item) end
+local function genericRepair(item) return not instanceof(item, "HandWeapon") end
 add { id = "genericRepaired", group = DURABILITY, kind = genericRepair, label = function(item)
     return call(item, "hasTimesHeadRepaired") and "Handle repairs" or "Repaired"
 end, value = F.repaired, unit = "whole", neutral = 0, minor = true }

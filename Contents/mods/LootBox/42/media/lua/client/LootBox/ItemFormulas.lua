@@ -163,10 +163,18 @@ end
 
 local function modData(item) return call(item, "getModData") end
 
+local function rodPartName(part, stock)
+    if not part then return nil end
+    local manager = getScriptManager and getScriptManager()
+    if has(manager, "FindItem") then return call(call(manager, "FindItem", part), "getDisplayName") end
+    if part == stock then return nameOf("Base." .. stock) end
+    return part:find(".", 1, true) and nameOf(part) or part
+end
+
 function F.rodLine(item)
     if not F.isRod(item) then return nil end
     local data = modData(item)
-    return nameOf(data and data.fishing_LineType or "Base.FishingLine")
+    return rodPartName(data and data.fishing_LineType or "FishingLine", "FishingLine") or "None"
 end
 
 -- The line's condition (FishingRod:damageLine), from 1 when new.
@@ -176,14 +184,23 @@ function F.rodLineCondition(item)
     return clamp(number(data and data.fishing_LineCondition) or 1, 0, 1)
 end
 
-function F.rodHook(item)
-    if not F.isRod(item) then return nil end
+local function rodHookType(item)
     local data = modData(item)
-    local hook = data and data.fishing_HookType
-    if not hook then return "None (bites x0)" end
-    local hooks = fishing() and fishing().hook
-    local coeff = hooks and hooks[hook] or 0
-    return nameOf(hook) .. " (bites x" .. coeff .. ")"
+    if data and data.fishing_HookType ~= nil then return data.fishing_HookType end
+    -- HandWeapon.DoTooltip seeds the unqualified ID. The bite roll looks up
+    -- that literal key, so the default can have a name and a zero multiplier.
+    if itemTag(item, "FISHING_ROD") then return "FishingHook" end
+end
+
+function F.rodHook(item)
+    if F.isRod(item) then return rodPartName(rodHookType(item), "FishingHook") or "None" end
+end
+
+function F.rodHookChance(item)
+    if not F.rod(item) then return nil end
+    local hook = rodHookType(item)
+    if not hook then return nil end
+    return fishing().hook and fishing().hook[hook] or 0
 end
 
 function F.rodBait(item)
@@ -877,14 +894,14 @@ end
 -- two-handed weapon in both hands strains each arm half as much; in one hand
 -- it adds its weight / 1.5 / 10 before the x4 and is not halved. One not in
 -- hand is counted as the game equips it, in both hands.
-function F.muscleStrain(item, ctx)
+function F.muscleStrain(item, ctx, bothHands)
     if not isMelee(item) or call(item, "isUseEndurance") == false then return nil end
     local factor = sandbox("MuscleStrainFactor") or 1
     local weight = get(item, "getWeight")
     if factor <= 0 or not weight then return nil end
     local chr = ctx.chr
     local twoHanded = call(item, "isTwoHandWeapon") == true
-    local oneHanded = twoHanded and F.weaponGrip(item, ctx) == "one hand"
+    local oneHanded = twoHanded and not bothHands and F.weaponGrip(item, ctx) == "one hand"
     local strain = weight * 0.15 * (get(item, "getEnduranceMod") or 1) * 0.3 + (oneHanded and weight / 1.5 / 10 or 0)
     strain = strain * 4 * 2 * (15 - ctx.perk("Strength")) / 10
     local mod = chr and get(item, "muscleStrainMod", chr)
@@ -896,6 +913,13 @@ function F.muscleStrain(item, ctx)
     strain = strain * mod
     if twoHanded and not oneHanded then strain = strain * 0.5 end
     return strain * 0.65 * 2.5 * factor / 100
+end
+
+function F.bothHandsStrain(item, ctx)
+    if not ctx.chr or not call(item, "isUseEndurance") or not call(item, "isTwoHandWeapon")
+        or F.weaponGrip(item, ctx) ~= "one hand" then return nil end
+    local strain = F.muscleStrain(item, ctx, true)
+    return strain and strain > 0 and strain or nil
 end
 
 -- Hits a tree takes (IsoTree.WeaponHit): its health drops by the tree damage,
@@ -1087,7 +1111,7 @@ local function aimTrait(ctx) return trait(ctx.chr, "DEXTROUS") and 0.8 or trait(
 function F.aimingTime(item, ctx)
     if not isGun(item) then return nil end
     local time = get(item, "getAimingTime")
-    if not time then return nil end
+    if not time or time <= 0 then return nil end
     return time * aimTrait(ctx) / aimRate(ctx)
 end
 -- What a part adds to a gun's aiming time, in the same seconds for this character.
@@ -1171,9 +1195,45 @@ function F.weaponReach(item, ctx)
 end
 
 function F.weaponSwing(item)
-    local swing = call(call(item, "getScriptItem"), "getSwingAnim") or call(item, "getSwingAnim")
+    local swing = call(call(item, "getScriptItem"), "getSwingAnim")
     if not swing or swing == "" then return nil end
-    return getTextOrNull and getTextOrNull("Tooltip_AllInfo_Swing_" .. swing) or swing
+    return getTextOrNull and getTextOrNull("Tooltip_AllInfo_Swing_" .. swing) or nil
+end
+
+function F.weaponSwingAnimation(item)
+    if not (getDebug and getDebug()) then return nil end
+    local swing = call(item, "getSwingAnim")
+    return swing and swing ~= "" and swing or nil
+end
+
+local SCRIPT_CATEGORIES = { { "AXE", "Axe" }, { "BLUNT", "Blunt" }, { "SPEAR", "Spear" },
+    { "LONG_BLADE", "LongBlade" }, { "SMALL_BLADE", "SmallBlade" }, { "SMALL_BLUNT", "SmallBlunt" } }
+
+local function scriptCategory(item, ctx)
+    if ctx.scriptCategory ~= nil then return ctx.scriptCategory end
+    local script = call(item, "getScriptItem")
+    for _, entry in ipairs(SCRIPT_CATEGORIES) do
+        local category = WeaponCategory and WeaponCategory[entry[1]]
+        if category and call(script, "containsWeaponCategory", category) then
+            ctx.scriptCategory = entry[2]
+            return entry[2]
+        end
+    end
+    ctx.scriptCategory = false
+end
+
+function F.scriptWeaponType(item, ctx)
+    local name = scriptCategory(item, ctx)
+    if not name then return nil end
+    return call(Perks and Perks[name], "getName") or name
+end
+
+function F.scriptCritChance(item, ctx)
+    local chance = get(item, "getCriticalChance")
+    if not chance or chance <= 0 then return nil end
+    local category = ctx.chr and scriptCategory(item, ctx)
+    if category then chance = chance + 3 * ctx.perk(category) end
+    return math.min(100, chance)
 end
 
 function F.weaponGrip(item, ctx)
@@ -1202,15 +1262,9 @@ function F.swingSpeedRatio(item, ctx)
     return speed / floor
 end
 
-function F.showMeleeCombat(item)
-    if not isMelee(item) then return false end
-    local fishing = F.rod(item) or (ItemTag and (
-        ItemTag.FISHING_ROD and call(item, "hasTag", ItemTag.FISHING_ROD)
-        or ItemTag.FISHING_NET and call(item, "hasTag", ItemTag.FISHING_NET)))
-    if not fishing then return true end
-    if type(AllInfo) ~= "table" or type(AllInfo.enabled) ~= "function" then return false end
-    local ok, hidden = pcall(AllInfo.enabled, "HideFishingCombat")
-    return ok and hidden == false
+function F.showMeleeCombat(item, option)
+    return isMelee(item) and F.allInfo(option)
+        and not ((itemTag(item, "FISHING_ROD") or itemTag(item, "FISHING_NET")) and F.allInfo("HideFishingCombat"))
 end
 
 function F.weaponBlood(item)
@@ -1262,6 +1316,15 @@ end
 -- The game times these events in milliseconds at speed 1 on the server.
 -- Local actions finish on animation events. Use the same server times for
 -- this estimate, assuming the hovered gun is in the main hand.
+function F.loadsAllRounds(item) return call(item, "isInsertAllBulletsReload") == true end
+
+function F.loadRoundsLabel(item)
+    if get(item, "getMaxAmmo") == 2 and AmmoType and call(item, "getAmmoType") == AmmoType.SHOTGUN_SHELLS then
+        return "Load up to two shells"
+    end
+    return "Load all available rounds"
+end
+
 function F.loadRoundTime(item, ctx)
     if magazineType(item) or not call(item, "getAmmoType") then return nil end
     local seconds = 1
@@ -1278,7 +1341,7 @@ function F.magazineTime(item, ctx, seconds)
 end
 
 function F.rackTime(item, ctx)
-    if not magazineType(item) and not call(item, "getAmmoType") then return nil end
+    if not ISReloadWeaponAction or not ISReloadWeaponAction.canRack or not ISReloadWeaponAction.canRack(item) then return nil end
     local seconds = reloadType(item, "SHOTGUN") and 0.6 or 1.2
     return seconds / F.reloadSpeed(item, ctx, true)
 end
@@ -1960,15 +2023,16 @@ function F.drainableCharge(item)
 end
 
 function F.rodBreakProduct(item)
-    local data = fishing()
-    return data and data.breakRodReplacement and nameOf(data.breakRodReplacement[fullType(item)]) or nil
+    if not F.rod(item) then return nil end
+    local replacements = fishing().breakRodReplacement
+    return replacements and nameOf(replacements[fullType(item)]) or nil
 end
 
 function F.rodLineWear(item)
-    if not F.isRod(item) then return nil end
+    if not F.rod(item) then return nil end
     local data, config = modData(item), fishing()
-    local line = data and data.fishing_LineType or "Base.FishingLine"
-    return config and config.line and number(config.line[line]) or nil
+    local line = data and data.fishing_LineType
+    return line and config.line and number(config.line[line]) or nil
 end
 
 function F.looseLineWear(item)
@@ -2331,8 +2395,7 @@ function F.notes(item, ctx)
         if fits(item, gun) then add("Fits your " .. tostring(call(gun, "getDisplayName") or "gun"), "good"); break end
     end
     if F.isRod(item) then
-        local data = modData(item)
-        if not (data and data.fishing_HookType) then add("No hook: nothing will bite", "bad") end
+        if not rodHookType(item) then add("No hook: nothing will bite", "bad") end
     end
     local bookNote = F.bookNote(item, ctx)
     if bookNote then notes[#notes + 1] = bookNote end

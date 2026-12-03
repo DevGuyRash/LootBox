@@ -477,7 +477,7 @@ test("a fishing rod says how long its line holds, its line, hook and bait, and b
     f.chr.modData.Fishing_IsFirstFishing = nil
     assert(F.rodTension(rod, ctx()) == 450)
     assert(F.rodLine(rod) == "FishingLine" and F.rodLineCondition(rod) == 0.5)
-    assert(F.rodHook(rod) == "FishingHook (bites x1.2)")
+    assert(F.rodHook(rod) == "FishingHook")
     -- FishingRod:consumeLure: a roll of 20 beats level 3 sixteen times in twenty; a lure goes once in 120.
     assert(F.lureText(obj({}, { getFullType = "Base.Worm" }), ctx()) == "used up on 80% of catches")
     assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 1% of catches")
@@ -634,7 +634,7 @@ test("a weapon that always knocks down always crits, as the game rolls it, and a
     local sledge = weapon({ getCriticalChance = 20, isAlwaysKnockdown = true, getMinDamage = 2, getMaxDamage = 3, isOfWeaponCategory = categories("BLUNT"),
         getSwingAnim = "Heavy" })
     local crit = row(Stats.card(sledge, f.chr, {}), "Critical chance")
-    assert(row(Stats.card(sledge, f.chr, {}), "Swing").text == "Heavy")
+    assert(row(Stats.card(sledge, f.chr, {}), "Swing") == nil)
     assert(crit.text == "Always" and crit.valueTone == "good")
     -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
     local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
