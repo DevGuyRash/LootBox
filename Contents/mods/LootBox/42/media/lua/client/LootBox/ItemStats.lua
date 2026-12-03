@@ -84,15 +84,19 @@ function Stats.level(share)
 end
 
 -- Two numbers that a row writes the same way have no change between them. Each is written as the row writes
--- it for its own item: the hovered one with the hovered item, the compared one with the compared item. A row
--- with a text but no single item to write the other number for (nothing, or several items, replaced) is
--- judged on its numbers.
+-- it for its own item: the hovered one with the hovered item, the compared one with the compared item.
+-- With no compared item (an empty slot, or several items combined) the baseline is written with the hovered
+-- item, but only if the row's text answers to the value: a text that reads the same for any number (a damage
+-- range, "Always") is about the item, not the value, and is judged on the numbers.
 function Stats.readsSame(stat, a, b, item, ctx, other)
     if stat.diff or type(a) ~= "number" or type(b) ~= "number" then return false end
     if not stat.text then return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit) end
-    if not other then return false end
-    local ok, mine, theirs = pcall(function() return text(stat, a, item, ctx), text(stat, b, other.item, other.ctx) end)
-    return ok and mine == theirs
+    local ok, same = pcall(function()
+        if other then return text(stat, a, item, ctx) == text(stat, b, other.item, other.ctx) end
+        if text(stat, b, item, ctx) == text(stat, b * 2 + 1, item, ctx) then return false end
+        return text(stat, a, item, ctx) == text(stat, b, item, ctx)
+    end)
+    return ok and same
 end
 
 -- The change to show and how much better it is, as a signed share.

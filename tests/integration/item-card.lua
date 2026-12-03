@@ -965,6 +965,31 @@ test("the summary writes a relative change by the card's percent rule and leaves
     assert(shown and shown.delta == nil and shown.tone == nil)
 end)
 
+test("a jacket with nothing in its slot folds a vision that reads the same as none, and a small amount is never written as nothing", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    local function jacket(vision)
+        return obj({ "InventoryItem", "Clothing" }, { getDisplayName = "Bare", getBodyLocation = "Jacket",
+            getInsulation = 0.5, getVisionModifier = vision })
+    end
+    -- Retained vision 0.99996 reads 0.004% impairment, "0%", as the baseline of 1 does.
+    f.worn = {}
+    local model = Card.model(jacket(0.99996), 0)
+    assert(model.vs ~= nil and row(model, "Insulation") ~= nil)
+    assert(row(model, "Vision impairment") == nil, "reads the same as no impairment, so it folds")
+    f.keys[Keyboard.KEY_LSHIFT] = true
+    f.now = f.now + Card.CACHE_MS
+    local shown = row(Card.model(jacket(0.99996), 0), "Vision impairment")
+    f.keys[Keyboard.KEY_LSHIFT] = nil
+    assert(shown and shown.valueTone == nil and shown.delta == nil and shown.tone == nil, "no red for a 0%")
+    -- Real impairment still shows, and is red.
+    f.now = f.now + Card.CACHE_MS
+    local real = row(Card.model(jacket(0.9), 0), "Vision impairment")
+    assert(real and real.text == "10%" and real.valueTone == "bad")
+    -- A positive amount under a hundredth says so; zero is zero, and such a change is no change.
+    assert(Catalog.number(0.0039) == "< 0.01" and Catalog.number(-0.0039) == "> -0.01" and Catalog.number(0) == "0")
+    assert(Catalog.number(0.004) ~= "0" and Catalog.number(0.05) == "0.05" and Catalog.size(0.0039) == nil)
+end)
+
 test("a summary slot left by a phrase that reads as nothing goes to the next change", function()
     local Catalog = require "LootBox/ItemCatalog"
     -- Two stats of our own: the heavier one's phrase reads as nothing, the lighter one's does not. The card must

@@ -93,11 +93,14 @@ end
 local function trim(text) return (text:gsub("(%.%d-)0+$", "%1"):gsub("%.$", "")) end
 
 -- A number as people read it: whole when large, two figures after the point when small.
+-- A small amount is never written as nothing: what rounds to zero says it is under a hundredth.
 function Catalog.number(value)
     local size = math.abs(value)
     if size >= 100 or value == math.floor(value) then return tostring(math.floor(value + 0.5)) end
     if size >= 10 then return trim(string.format("%.1f", value)) end
-    return trim(string.format("%.2f", value))
+    local text = trim(string.format("%.2f", value))
+    if text == "0" or text == "-0" then return value > 0 and "< 0.01" or "> -0.01" end
+    return text
 end
 
 -- A day and more read in days and whole hours, the minutes dropped:
@@ -178,7 +181,7 @@ function Catalog.size(change, unit)
     local size
     if unit == "times" or unit == "wears" then size = Catalog.number(math.abs(change))
     else size = Catalog.format(math.abs(change), unit == "signedPercent" and "percent" or unit) end
-    if not size:find("[1-9]") then return nil end
+    if not size:find("[1-9]") or size:find("^[<>]") then return nil end
     return size
 end
 
@@ -643,7 +646,11 @@ for _, sense in ipairs({
 }) do
     add { id = sense[1], group = WORN, label = sense[2], value = getter(sense[3]),
         text = function(value) return Catalog.format((1 - value) * 100, "percent") end,
-        tone = function(value) return value < 1 and "bad" or value > 1 and "good" or nil end,
+        -- A change too small to be written is no worse than none.
+        tone = function(value)
+            if Catalog.format((1 - value) * 100, "percent") == "0%" then return nil end
+            return value < 1 and "bad" or "good"
+        end,
         deltaText = function(change) return Catalog.format(-100 * change, "signedPercent") end,
         phrase = function(mine, other) return Catalog.format((other - mine) * 100, "signedPercent") .. " " .. sense[2]:lower() end,
         better = 1, neutral = 1, zero = 1, combine = "product", weight = 3 }
