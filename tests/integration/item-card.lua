@@ -586,6 +586,25 @@ test("a rebuilt card reads the current kind of the same weapon", function()
     assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
 end)
 
+test("a list too long for the screen is cut at its width, and the card says how many lines it hides", function()
+    local names = {}
+    for i = 1, 160 do names[i] = { text = "Item " .. i } end
+    local model = { title = "Big Bag", summary = {}, notes = {}, folded = 0,
+        groups = { { name = "Bag", rows = { { label = "Contents", text = "", items = names } } } } }
+    local width, height = 640 - Card.GAP * 2, 480 - Card.GAP * 2
+    local layout = Card.layout(model, height, width)
+    assert(layout.width <= width and layout.height <= height, layout.width .. "x" .. layout.height)
+    local shown = 0
+    for _, column in ipairs(layout.columns) do for _, unit in ipairs(column) do if unit.line then shown = shown + 1 end end end
+    assert(layout.hidden > 0 and shown + layout.hidden == 160, shown .. " + " .. layout.hidden)
+    local tip = tooltip(nil, 100, 100)
+    Card.draw(tip, model, layout)
+    assert(shows(tip, layout.hidden .. " more lines than fit on screen"))
+    -- With room for every column nothing is cut and nothing is said.
+    local roomy = Card.layout(model, height)
+    assert(roomy.hidden == 0)
+end)
+
 test("a card taller than the screen goes on in a further column, every row on screen", function()
     local rows = {}
     for i = 1, 60 do rows[i] = { label = "Row " .. i, text = tostring(i) } end

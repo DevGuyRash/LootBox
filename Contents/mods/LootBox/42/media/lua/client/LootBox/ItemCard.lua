@@ -44,8 +44,9 @@ local function rowHeight(row) return K.LINE + (row.bar and Card.BAR + 2 or 0) en
 -- Sizes every part once, so drawing only places them. A card taller than
 -- maxHeight goes on in a further column, beside the first, so every row stays
 -- on screen, a long list split between columns line by line; a group's name
--- or a list's name is never left at the foot of a column.
-function Card.layout(model, maxHeight)
+-- or a list's name is never left at the foot of a column. Columns that would
+-- go past maxWidth are left out, and the card says how many lines that hides.
+function Card.layout(model, maxHeight, maxWidth)
     local label, value, delta, entry = 0, 0, 0, 0
     for _, group in ipairs(model.groups) do
         for _, row in ipairs(group.rows) do
@@ -70,7 +71,6 @@ function Card.layout(model, maxHeight)
     local top = K.LINE + (layout.twoLineHead and K.LINE or 0) + #layout.chips * K.LINE + (#layout.chips > 0 and 2 or 0) + #layout.notes * K.LINE
     layout.head = top
     local foot = model.folded and model.folded > 0 and K.LINE or 0
-    local limit = maxHeight and maxHeight - PAD * 2 - top - foot or math.huge
     -- Every group name, row and line in order, then dealt into columns. A
     -- list is one entry a line and a long value wraps under its name, each
     -- line its own unit, wrapped again when wider than the column.
@@ -103,17 +103,34 @@ function Card.layout(model, maxHeight)
         if not unit then return 0 end
         return unit.height + (unit.keep and needed(index + 1) or 0)
     end
-    local dealt, current, used, tallest = {}, {}, 0, 0
-    for index, unit in ipairs(units) do
-        if #current > 0 and used + needed(index) > limit then
-            dealt[#dealt + 1], current, used = current, {}, 0
+    local fit = maxWidth and math.max(1, math.floor(maxWidth / width)) or math.huge
+    local function deal(footHeight)
+        local limit = maxHeight and maxHeight - PAD * 2 - top - footHeight or math.huge
+        local dealt, current, used = {}, {}, 0
+        for index, unit in ipairs(units) do
+            if #current > 0 and used + needed(index) > limit then
+                dealt[#dealt + 1], current, used = current, {}, 0
+            end
+            current[#current + 1] = unit
+            used = used + unit.height
         end
-        current[#current + 1] = unit
-        used = used + unit.height
+        if #current > 0 then dealt[#dealt + 1] = current end
+        local hidden = 0
+        while #dealt > fit do
+            for _, unit in ipairs(table.remove(dealt)) do if not unit.group then hidden = hidden + 1 end end
+        end
+        return dealt, hidden
+    end
+    local dealt, hidden = deal(foot)
+    -- Saying what is hidden takes the foot line too.
+    if hidden > 0 and foot == 0 then foot = K.LINE; dealt, hidden = deal(foot) end
+    local tallest = 0
+    for _, column in ipairs(dealt) do
+        local used = 0
+        for _, unit in ipairs(column) do used = used + unit.height end
         tallest = math.max(tallest, used)
     end
-    if #current > 0 then dealt[#dealt + 1] = current end
-    layout.columns = dealt
+    layout.columns, layout.hidden = dealt, hidden
     layout.width = width * math.max(1, #dealt)
     layout.height = PAD * 2 + top + tallest + foot
     return layout
@@ -207,9 +224,12 @@ function Card.draw(tip, model, layout)
         end
         bottom = math.max(bottom, cy)
     end
-    if model.folded and model.folded > 0 then
-        text(tip, "Shift: " .. model.folded .. " more", left, bottom, K.colors.faint)
+    local foot = {}
+    if model.folded and model.folded > 0 then foot[#foot + 1] = "Shift: " .. model.folded .. " more" end
+    if layout.hidden and layout.hidden > 0 then
+        foot[#foot + 1] = layout.hidden .. (layout.hidden == 1 and " more line" or " more lines") .. " than fit on screen"
     end
+    if #foot > 0 then text(tip, table.concat(foot, ", "), left, bottom, K.colors.faint) end
     return x, y
 end
 
@@ -235,7 +255,7 @@ function Card.model(item, playerIndex, stackWeight, where)
         where = where, stamp = now }
     local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight, where = where })
     known.model = model
-    known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2) or nil
+    known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2, getCore():getScreenWidth() - Card.GAP * 2) or nil
     return known.model, known.layout
 end
 
