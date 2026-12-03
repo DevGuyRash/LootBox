@@ -118,8 +118,7 @@ function Navigation.onKeyStartPressed(key)
         or (ISMouseDrag and ISMouseDrag.dragging) then return false end
     local player = getSpecificPlayer(0)
     if not player or player:isDead() or player:getJoypadBind() ~= -1 then return false end
-    local menu = getPlayerContextMenu and getPlayerContextMenu(0)
-    if menu and menu:isAnyVisible() then return false end
+    if require("LootBox/MenuKit").open(0) then return false end
     local action
     for _, binding in ipairs(bindings) do
         if core:isKey(binding.name, key) then

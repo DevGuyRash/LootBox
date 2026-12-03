@@ -45,10 +45,9 @@ local function acting(player)
         or player:isSitOnGround() or player:isSittingOnFurniture() or getCore():isDoingTextEntry()
         or ISMouseDrag and ISMouseDrag.dragging ~= nil then return true end
     local index = player:getPlayerNum()
-    local menu = getPlayerContextMenu and getPlayerContextMenu(index)
     local search = ISSearchManager and ISSearchManager.players and ISSearchManager.players[player]
     return getCell():getDrag(index) ~= nil
-        or menu ~= nil and menu:isAnyVisible() or search ~= nil and search.isSearchMode == true
+        or require("LootBox/MenuKit").open(index) or search ~= nil and search.isSearchMode == true
         or Auto.windows ~= nil and Auto.windows(index) == true or crafting(index)
 end
 

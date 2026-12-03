@@ -3,6 +3,14 @@
 -- ObjectMenu borrows a world object's menu with them, ItemMenu an item's.
 local MenuKit = { PARAMS = 10, DEPTH = 8 }
 
+-- Whether a player's right-click menu is really open. The game leaves an empty
+-- menu visible, moved off screen, for example after a right-click on the Floor
+-- button, and nothing is open then.
+function MenuKit.open(playerIndex)
+    local menu = getPlayerContextMenu and getPlayerContextMenu(playerIndex)
+    return menu ~= nil and menu.isAnyVisible ~= nil and menu:isAnyVisible() == true and not (menu.isEmpty and menu:isEmpty())
+end
+
 function MenuKit.remove(menu, index)
     local option = menu.options[index]
     table.remove(menu.options, index)

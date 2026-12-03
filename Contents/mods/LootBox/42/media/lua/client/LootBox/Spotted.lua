@@ -615,8 +615,7 @@ function Spotted.menu(playerIndex, items, x, y, build, original)
         end or nil,
         -- A menu made again closes the one on screen, so that waits for none.
         idle = function()
-            local open = getPlayerContextMenu and getPlayerContextMenu(playerIndex)
-            return not (open and open.isAnyVisible and open:isAnyVisible()) and not (ISMouseDrag and ISMouseDrag.dragging)
+            return not require("LootBox/MenuKit").open(playerIndex) and not (ISMouseDrag and ISMouseDrag.dragging)
         end,
         later = function(run) deferred[#deferred + 1] = run end,
         say = function(text)

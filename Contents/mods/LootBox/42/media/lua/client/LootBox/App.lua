@@ -1008,10 +1008,7 @@ local ESCAPE_GRACE_MS = 1000
 local escapeSpentAt = {}
 local function closing(playerIndex)
     if getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry() then return true end
-    local menu = getPlayerContextMenu and getPlayerContextMenu(playerIndex)
-    -- The game leaves an empty menu visible, moved off screen, for example after a
-    -- right-click on the Floor button; Escape has nothing to close there.
-    if menu and menu.isAnyVisible and menu:isAnyVisible() and not (menu.isEmpty and menu:isEmpty()) then return true end
+    if require("LootBox/MenuKit").open(playerIndex) then return true end
     if App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true then return true end
     return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
 end
