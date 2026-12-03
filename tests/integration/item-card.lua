@@ -606,6 +606,17 @@ test("the card never covers the tooltip or a box another mod drew beside it whil
     f.screenW, f.screenH = w0, h0
 end)
 
+test("a name too long for the card wraps inside it", function()
+    local K = require "LootBox/UIKit"
+    local name = string.rep("Very Long Custom Bag Name ", 8)
+    local model = { title = name, vs = "vs ALICE Pack", summary = {}, notes = {}, folded = 0,
+        groups = { { name = "Bag", rows = { { label = "Capacity", text = "28" } } } } }
+    local layout = Card.layout(model, 900, 1200)
+    assert(#layout.title > 1 and layout.twoLineHead, "Wrapped, with the comparison on a line of its own")
+    for _, line in ipairs(layout.title) do assert(K.width(line) <= layout.inner, line) end
+    assert(layout.head >= #layout.title * K.LINE + K.LINE, "The height counts every title line")
+end)
+
 test("a value written under its name still draws its bar", function()
     local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Macronutrients", rows = {
         { label = "Carbohydrates (Second Nature)", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
@@ -646,6 +657,8 @@ test("a list too long for the screen is cut at its width, and the card says how 
     local shown = 0
     for _, column in ipairs(layout.columns) do for _, unit in ipairs(column) do if unit.line then shown = shown + 1 end end end
     assert(layout.hidden > 0 and shown + layout.hidden == 160, shown .. " + " .. layout.hidden)
+    -- The foot line saying so has room: the height stays on screen with it.
+    assert(layout.height <= height and layout.height >= layout.head + 2 * 8)
     local tip = tooltip(nil, 100, 100)
     Card.draw(tip, model, layout)
     assert(shows(tip, layout.hidden .. " more lines than fit on screen"))

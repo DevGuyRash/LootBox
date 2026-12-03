@@ -67,8 +67,10 @@ function Card.layout(model, maxHeight, maxWidth)
     for _, note in ipairs(model.notes or {}) do
         for _, line in ipairs(K.wrap(note.text, inner)) do layout.notes[#layout.notes + 1] = { text = line, tone = note.tone } end
     end
-    layout.twoLineHead = model.vs ~= nil and head + PAD * 2 > width
-    local top = K.LINE + (layout.twoLineHead and K.LINE or 0) + #layout.chips * K.LINE + (#layout.chips > 0 and 2 or 0) + #layout.notes * K.LINE
+    -- A name too long for the card wraps; what it is set against then goes on a line of its own.
+    layout.title = K.wrap(model.title, inner)
+    layout.twoLineHead = model.vs ~= nil and (head + PAD * 2 > width or #layout.title > 1)
+    local top = #layout.title * K.LINE + (layout.twoLineHead and K.LINE or 0) + #layout.chips * K.LINE + (#layout.chips > 0 and 2 or 0) + #layout.notes * K.LINE
     layout.head = top
     local foot = model.folded and model.folded > 0 and K.LINE or 0
     -- Every group name, row and line in order, then dealt into columns. A
@@ -119,7 +121,7 @@ function Card.layout(model, maxHeight, maxWidth)
         if #current > 0 then dealt[#dealt + 1] = current end
         local hidden = 0
         while #dealt > fit do
-            for _, unit in ipairs(table.remove(dealt)) do if not unit.group then hidden = hidden + 1 end end
+            for _, unit in ipairs(table.remove(dealt)) do if unit.line or unit.row then hidden = hidden + 1 end end
         end
         return dealt, hidden
     end
@@ -186,7 +188,10 @@ function Card.draw(tip, model, layout)
     tip:drawRectBorder(x, y, layout.width, layout.height, e.a, e.r, e.g, e.b)
     local left, edge = x + PAD, x + layout.column - PAD
     local top = y + PAD
-    text(tip, model.title, left, top, K.colors.accent)
+    for index, line in ipairs(layout.title or { model.title }) do
+        if index > 1 then top = top + K.LINE end
+        text(tip, line, left, top, K.colors.accent)
+    end
     if model.vs then
         if layout.twoLineHead then top = top + K.LINE; text(tip, model.vs, left, top, K.colors.dim)
         else right(tip, model.vs, edge, top, K.colors.dim) end
@@ -238,7 +243,7 @@ function Card.draw(tip, model, layout)
     if layout.hidden and layout.hidden > 0 then
         foot[#foot + 1] = layout.hidden .. (layout.hidden == 1 and " more line" or " more lines") .. " than fit on screen"
     end
-    if #foot > 0 then text(tip, table.concat(foot, ", "), left, bottom, K.colors.faint) end
+    if #foot > 0 then text(tip, K.fit(table.concat(foot, ", "), layout.width - PAD * 2), left, bottom, K.colors.faint) end
     return x, y
 end
 
