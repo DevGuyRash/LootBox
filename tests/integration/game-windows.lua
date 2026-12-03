@@ -22,8 +22,8 @@ local App = {preferences = {}}
 function App.preference(key) return App.preferences[key] end
 function App.spendEscape(index) f.spent[#f.spent + 1] = index end
 function App.escapeRecentlySpent(index) return f.recent[index] == true end
-function App.holdKey(index, key) f.held[index] = key end
-function App.heldKey(index) return f.held[index] end
+function App.holdKey(index, key) f.held[index] = f.held[index] or {}; f.held[index][key] = true end
+function App.heldKeys(index) return f.held[index] or {} end
 package.loaded["LootBox/App"] = App
 package.loaded["LootBox/Log"] = {guard = function(_, run, ...) return run(...) end}
 local events = {}
@@ -138,7 +138,7 @@ test("a walk keeps going while Escape is spent closing something, and stops othe
     assert(GameWindows.holdsCancel(keyboard) == true, "The press that closes a crafting window")
     f.ui = {}; f.recent[0] = true
     assert(GameWindows.holdsCancel(keyboard) == true, "A press right after it")
-    f.recent[0], f.held[0] = false, Keyboard.KEY_ESCAPE
+    f.recent[0], f.held[0] = false, {[Keyboard.KEY_ESCAPE] = true}
     assert(GameWindows.holdsCancel(keyboard) == true, "The closing press still held after the grace")
     f.cancelKey = 45
     assert(GameWindows.holdsCancel(keyboard) == false, "A held Escape that is not the Cancel Action key keeps nothing back")
@@ -417,9 +417,11 @@ test("a rebound key shared by the pause menu and Cancel Action closes the menu a
     local root = show(0)
     key(66)
     assert(not root.visible and menus.paused == 0 and #f.spent == 0, "The menu closes; only Escape counts as a spent Escape")
-    assert(f.held[0] == 66, "The key it took is held for the player")
+    assert(f.held[0] and f.held[0][66], "The key it took is held for the player")
     local keyboard = {getJoypadBind = function() return -1 end, getPlayerNum = function() return 0 end}
     assert(GameWindows.holdsCancel(keyboard) == true, "Walking does not see that held key as Cancel Action")
+    App.holdKey(0, Keyboard.KEY_ESCAPE)
+    assert(GameWindows.holdsCancel(keyboard) == true, "An Escape spent closing a search box meanwhile does not replace it")
 end)
 
 test("an Escape held before the menu opened is released to the game", function()

@@ -128,9 +128,10 @@ end
 function GameWindows.holdsCancel(player)
     if player and player.getJoypadBind and player:getJoypadBind() ~= -1 then return false end
     local index = player and player.getPlayerNum and player:getPlayerNum() or 0
-    -- The key that closed a menu, also bound to Cancel Action, still held.
-    local held = App.heldKey(index)
-    if held and getCore():isKey(KeybindId.CANCEL_ACTION, held) then return true end
+    -- A key that closed something, also bound to Cancel Action, still held.
+    for key in pairs(App.heldKeys(index)) do
+        if getCore():isKey(KeybindId.CANCEL_ACTION, key) then return true end
+    end
     if not isKeyDown(Keyboard.KEY_ESCAPE) or not getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE) then return false end
     return App.escapeRecentlySpent(index) or GameWindows.takesEscape(index)
 end

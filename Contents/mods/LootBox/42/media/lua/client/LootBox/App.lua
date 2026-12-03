@@ -1015,22 +1015,33 @@ end
 -- A key that closed something stays spent while it is held, however long, so
 -- holding it never reaches Cancel Action. A tick that runs even while the game
 -- is paused clears this on release.
-local heldBy, heldKey
+local held = {} -- player index -> { key -> true }, only while a key is held
 -- The key itself: the ordinary isKeyDown reads false while a text box has focus,
 -- even with the key held, which would end a hold early.
 local function down(key)
     if GameKeyboard and GameKeyboard.isKeyDownRaw then return GameKeyboard.isKeyDownRaw(key) == true end
     return isKeyDown ~= nil and isKeyDown(key) == true
 end
-function App.holdKey(playerIndex, key) heldBy, heldKey = playerIndex, key end
+function App.holdKey(playerIndex, key)
+    held[playerIndex] = held[playerIndex] or {}
+    held[playerIndex][key] = true
+end
 function App.spendEscape(playerIndex, now)
     escapeSpentAt[playerIndex] = now or getTimestampMs()
     if Keyboard then App.holdKey(playerIndex, Keyboard.KEY_ESCAPE) end
 end
--- The key a player's spent press is still holding down, or nil.
-function App.heldKey(playerIndex) return heldBy ~= nil and heldBy == playerIndex and heldKey or nil end
+-- Whether a key a player's spent press took is still held down.
+function App.keyHeld(playerIndex, key) return held[playerIndex] ~= nil and held[playerIndex][key] == true end
+-- The keys a player's spent presses are still holding down: { key -> true }.
+function App.heldKeys(playerIndex) return held[playerIndex] or {} end
 function App.escapeHoldTick()
-    if heldBy ~= nil and not down(heldKey) then heldBy, heldKey = nil, nil end
+    for index, keys in pairs(held) do
+        local left = false
+        for key in pairs(keys) do
+            if down(key) then left = true else keys[key] = nil end
+        end
+        if not left then held[index] = nil end
+    end
 end
 function App.escapeRecentlySpent(playerIndex, now)
     now = now or getTimestampMs()
@@ -1142,7 +1153,7 @@ function App.reset()
     end
     sessions, definitions, graph, loadError, merged, nativeCatalog = {}, nil, nil, nil, nil, nil
     preferences, preferencesError = nil, nil
-    App.escapeDown, App.typing, lastNeedsUpdate, heldBy, heldKey = false, false, {}, nil, nil
+    App.escapeDown, App.typing, lastNeedsUpdate, held = false, false, {}, {}
 end
 
 if Events then

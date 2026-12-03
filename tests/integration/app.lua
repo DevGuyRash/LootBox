@@ -555,20 +555,20 @@ test("a spent Escape stays held until the key comes up, separately from the grac
     local held = true
     isKeyDown = function(key) return held and key == 1 end
     clock = 90000; App.escapeDown = true; App.spendEscape(0)
-    assert(App.heldKey(0) and not App.heldKey(1), "Held for the player who spent it")
+    assert(App.keyHeld(0, 1) and not App.keyHeld(1, 1), "Held for the player who spent it")
     clock = 92500; App.escapeHoldTick()
-    assert(App.heldKey(0) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
+    assert(App.keyHeld(0, 1) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
     held = false; App.escapeHoldTick()
-    assert(not App.heldKey(0), "Released")
+    assert(not App.keyHeld(0, 1), "Released")
     held = true; App.spendEscape(0); App.reset()
-    assert(not App.heldKey(0), "Leaving the world forgets it")
+    assert(not App.keyHeld(0, 1), "Leaving the world forgets it")
     -- In a text box the ordinary read says up while the key is held; the raw one does not.
     isKeyDown = function() return false end
     GameKeyboard = {isKeyDownRaw = function(key) return held and key == 1 end}
     App.spendEscape(0); App.escapeHoldTick()
-    assert(App.heldKey(0), "Still held while typing")
+    assert(App.keyHeld(0, 1), "Still held while typing")
     held = false; App.escapeHoldTick()
-    assert(not App.heldKey(0), "Released")
+    assert(not App.keyHeld(0, 1), "Released")
     Keyboard, getCore, isKeyDown, GameKeyboard = nil, nil, nil, nil
 end)
 
@@ -594,6 +594,21 @@ test("an Escape pressed in a text box is the box's, and leaving the box with it 
     assert(pressed == 2, "The next one is a press")
     App.onKeyStartPressed = start
     Keyboard, getCore, GameKeyboard = nil, nil, nil
+end)
+
+test("each key a spent press took is held on its own and ends on its own release", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    local downs = {[66] = true, [1] = true}
+    GameKeyboard = {isKeyDownRaw = function(key) return downs[key] == true end}
+    App.holdKey(0, 66)
+    App.spendEscape(0)
+    assert(App.keyHeld(0, 66) and App.keyHeld(0, 1), "A rebound key and Escape held together")
+    downs[1] = nil; App.escapeHoldTick()
+    assert(App.keyHeld(0, 66) and not App.keyHeld(0, 1), "Releasing Escape leaves the rebound key held")
+    downs[66] = nil; App.escapeHoldTick()
+    assert(not App.keyHeld(0, 66), "Released")
+    Keyboard, GameKeyboard = nil, nil
 end)
 
 test("the hold ends on the tick that runs even while paused, or on the ordinary tick where there is none", function()
