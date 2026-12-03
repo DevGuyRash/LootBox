@@ -477,7 +477,7 @@ test("a fishing rod says how long its line holds, its line, hook and bait, and b
     f.chr.modData.Fishing_IsFirstFishing = nil
     assert(F.rodTension(rod, ctx()) == 450)
     assert(F.rodLine(rod) == "FishingLine" and F.rodLineCondition(rod) == 0.5)
-    assert(F.rodHook(rod) == "FishingHook (bites x1.2)")
+    assert(F.rodHook(rod) == "FishingHook")
     -- FishingRod:consumeLure: a roll of 20 beats level 3 sixteen times in twenty; a lure goes once in 120.
     assert(F.lureText(obj({}, { getFullType = "Base.Worm" }), ctx()) == "used up on 80% of catches")
     assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 1% of catches")
@@ -604,10 +604,13 @@ test("a value too wide for its column is written under its name, so labels keep 
     assert(layout.lines[model.groups[1].rows[2]] ~= nil and layout.value == 6 * #"15 tiles")
 end)
 
-test("an item with nothing more than its weight or what it burns for gets no card", function()
+test("stock Screws gets no card for category, weight or burn time alone", function()
+    local screws = obj({ "InventoryItem" }, {
+        getName = "Screws", getFullType = "Base.Screws", getDisplayCategory = "Material", getActualWeight = 0.05,
+    })
+    assert(Stats.card(screws, f.chr, {}) == nil)
     ISCampingMenu = { isValidFuel = function() return true end, getFuelDurationForItem = function() return 1.5 end }
-    local card = obj({ "InventoryItem" }, { getDisplayName = "ID Card", getActualWeight = 0.1 })
-    assert(Stats.card(card, f.chr, {}) == nil)
+    assert(Stats.card(screws, f.chr, {}) == nil)
     ISCampingMenu = nil
 end)
 

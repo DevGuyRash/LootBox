@@ -62,19 +62,33 @@ end
 function F.weight(item)
     return number(call(item, "getUnequippedWeight")) or number(call(item, "getActualWeight")) or number(call(item, "getWeight"))
 end
--- What it weighs where it would be carried, as the game's tooltip has it
--- (InventoryItem.DoTooltip): on a belt or holster at the hotbar's share
--- (getHotbarEquippedWeight); for what is equipped, a weapon, clothing, a
--- drainable, a walkie-talkie or a key ring, at the equipped share
--- (getEquippedWeight); nothing else, which weighs the same anywhere.
-function F.carriedWeight(item)
+-- InventoryItem.DoTooltipEmbedded orders the displayed weights separately
+-- from the off-body value used for comparisons.
+function F.tooltipWeight(item, off)
     local slot = number(call(item, "getAttachedSlot"))
-    if slot and slot > -1 then return number(call(item, "getHotbarEquippedWeight")), "attached" end
-    local equips = call(item, "isEquipped") == true or instanceof(item, "HandWeapon") or instanceof(item, "Clothing")
+    local attached = slot and slot > -1 and number(call(item, "getHotbarEquippedWeight")) or nil
+    local equipped = call(item, "isEquipped") == true
+    local equips = equipped or instanceof(item, "HandWeapon") or instanceof(item, "Clothing")
         or instanceof(item, "DrainableComboItem") or tostring(fullType(item) or ""):find("Walkie", 1, true) ~= nil
         or call(item, "isKeyRing") == true
-    if not equips then return nil end
-    return number(call(item, "getEquippedWeight")), "equipped"
+    if equips then
+        local on = number(call(item, "getEquippedWeight"))
+        if on and (equipped or call(item, "isFakeEquipped")) then return on, off, "Unequipped" end
+        if attached then return attached, off, "Unattached" end
+        if on then return off, on, "Equipped" end
+    elseif instanceof(item, "AnimalInventoryItem") then
+        return number(call(item, "getWeight")) or off
+    elseif attached then
+        return attached, off, "Unattached"
+    end
+    return off > 0 and math.max(off, 0.01) or off
+end
+
+function F.inventoryOrigin(_, ctx)
+    if type(ctx.where) == "string" and ctx.where ~= "" and F.modActive("NeatUI_Inventory")
+        and NeatInventory and NeatInventory.enabled then
+        return ctx.where
+    end
 end
 
 function F.condition(item)
@@ -108,15 +122,26 @@ function F.usesText(value, item)
     return max and (math.floor(value + 0.5) .. "/" .. math.floor(max + 0.5)) or tostring(math.floor(value + 0.5))
 end
 
--- How far a light reaches, for items that give light.
-function F.light(item)
-    if not instanceof(item, "DrainableComboItem") and has(item, "canEmitLight") and not item:canEmitLight() then return nil end
+function F.lightReach(item)
     local distance = number(call(item, "getLightDistance"))
     if not distance or distance <= 0 then return nil end
     return distance
 end
+
+local function emittingLight(item)
+    if call(item, "canEmitLight") == false then return nil end
+    return F.lightReach(item)
+end
+
+-- Existing light estimates still describe working lights. AllInfo also
+-- describes the hardware on a depleted drainable.
+function F.light(item)
+    if instanceof(item, "DrainableComboItem") and F.allInfo("LightDistance") then return F.lightReach(item) end
+    return emittingLight(item)
+end
 function F.lightStrength(item)
-    if not F.light(item) then return nil end
+    local specs = instanceof(item, "DrainableComboItem") and F.allInfo("LightStrength") and F.lightReach(item)
+    if not specs and not emittingLight(item) then return nil end
     return number(call(item, "getLightStrength"))
 end
 
@@ -180,10 +205,16 @@ function F.rodHook(item)
     if not F.isRod(item) then return nil end
     local data = modData(item)
     local hook = data and data.fishing_HookType
-    if not hook then return "None (bites x0)" end
+    return nameOf(hook) or "None"
+end
+
+function F.rodHookChance(item)
+    if not F.allInfo("GearHook") or not F.rod(item) then return nil end
+    local data = modData(item)
+    local hook = data and data.fishing_HookType
+    if not hook then return nil end
     local hooks = fishing() and fishing().hook
-    local coeff = hooks and hooks[hook] or 0
-    return nameOf(hook) .. " (bites x" .. coeff .. ")"
+    return hooks and hooks[hook] or 0
 end
 
 function F.rodBait(item)
@@ -1364,9 +1395,35 @@ end
 -- Wearables -----------------------------------------------------------------
 
 function F.stompPower(item)
-    if ItemBodyLocation and call(item, "getBodyLocation") == ItemBodyLocation.SHOES then
+    if F.allInfo("ClothStomp") and ItemBodyLocation and call(item, "getBodyLocation") == ItemBodyLocation.SHOES then
         return get(item, "getStompPower")
     end
+end
+
+function F.garmentResistance(item, method, option)
+    local value = get(item, method)
+    if value == nil then return nil end
+    if F.allInfo(option) then return value end
+    if not call(item, "isCosmetic") and (method == "getInsulation" or value > 0) then return value end
+end
+
+function F.wearableCondition(item)
+    local value = F.condition(item)
+    if not value then return nil end
+    if instanceof(item, "Clothing") then
+        if not call(item, "isCosmetic") or F.allInfo("ClothCondition") then return value end
+        if value < F.conditionMax(item) or itemTag(item, "SHOW_CONDITION") or (get(item, "getMechanicType") or 0) > 0 then
+            return value
+        end
+    else
+        return value
+    end
+end
+
+function F.maskDefense(item)
+    if not F.allInfo("MaskDefense") then return nil end
+    local value = get(item, "getCorpseSicknessDefense")
+    if value and value > 0 then return value end
 end
 
 local function wearableTag(item, key)
@@ -1389,15 +1446,25 @@ function F.breathingPart(item, part)
     end
 end
 
+function F.breathingCharge(item, part)
+    local stock = F.breathingPart(item, part)
+    local extra = part == "Filter" and F.allInfo("MaskCharge")
+        and (get(item, "getCorpseSicknessDefense") or 0) > 0 and call(item, "hasFilter")
+    if stock or extra then return get(item, "getUsedDelta") end
+end
+
 -- The charge worn at this exposure (Clothing.drainGasMask, defines.lua).
 function F.filterLife(item, ctx)
-    local filter = F.breathingPart(item, "Filter")
-    local charge = filter and get(item, "getUsedDelta")
-    if charge == nil or not filter then return nil end
+    if not F.allInfo("MaskLeft") or (get(item, "getCorpseSicknessDefense") or 0) <= 0 then return nil end
+    if not call(item, "hasFilter") then return nil end
+    local charge = get(item, "getUsedDelta")
+    if charge == nil then return nil end
     local body = call(ctx.chr, "getBodyDamage")
     local base = get(body, "GetBaseCorpseSickness")
     if not base then return nil end
     if base <= 0 then return nil, 0 end
+    local filter = call(item, "getFilterType")
+    if not filter then return nil end
     local manager = getScriptManager and getScriptManager()
     local script = call(manager, "getItem", filter)
     local use = get(script, "getUseDelta")
@@ -1419,7 +1486,7 @@ function F.filterLife(item, ctx)
 end
 
 function F.pillowRest(item)
-    if wearableTag(item, "PILLOW") then return 5 end
+    if F.allInfo("SleepQuality") and wearableTag(item, "PILLOW") then return 5 end
 end
 
 -- Bags (InventoryContainer) ---------------------------------------------------
@@ -1899,19 +1966,21 @@ end
 -- Hours left at one use per ten game minutes while active in a hand or attached.
 function F.lightHours(item)
     if not instanceof(item, "DrainableComboItem") then return nil end
-    local activates = call(item, "canBeActivated")
-    if activates == false or (activates == nil and not F.light(item)) then return nil end
     local charge, delta = get(item, "getCurrentUsesFloat"), get(item, "getUseDelta")
-    if delta and delta <= 0 then return nil end
-    local uses = charge and delta and charge / delta or get(item, "getCurrentUses")
+    if F.allInfo("PowerLife") and call(item, "canBeActivated") and charge and delta and delta > 0 then
+        return charge / (delta * 6)
+    end
+    if not emittingLight(item) or call(item, "isUseWhileEquiped") == false then return nil end
+    local uses = F.uses(item)
     return uses and uses / 6 or nil
 end
 -- How wide a torch's beam is, from its cone.
 function F.beam(item)
-    if not F.light(item) then return nil end
-    if not call(item, "isTorchCone") then return "All directions" end
+    local specs = instanceof(item, "DrainableComboItem") and F.allInfo("LightBeam") and F.lightReach(item)
+    if not specs and not emittingLight(item) then return nil end
+    if not call(item, "isTorchCone") then return specs and "All directions" or nil end
     local dot = get(item, "getTorchDot")
-    if not dot or dot <= -1 or dot >= 1 then return nil end
+    if not dot or dot <= -1 or dot >= 1 then return specs and "All directions" or nil end
     return math.deg(math.acos(dot)) * 2
 end
 -- Hours a radio's battery lasts while on (power drains by its use delta each minute).
@@ -1955,67 +2024,72 @@ local function localized(key, fallback)
 end
 
 function F.drainableCharge(item)
-    if not instanceof(item, "DrainableComboItem") or itemTag(item, "HIDE_REMAINING") then return nil end
+    if not instanceof(item, "DrainableComboItem") or not F.allInfo("PowerLeft") then return nil end
     return get(item, "getCurrentUsesFloat")
 end
 
 function F.rodBreakProduct(item)
+    if not F.allInfo("RodBreaks") or not F.rod(item) then return nil end
     local data = fishing()
     return data and data.breakRodReplacement and nameOf(data.breakRodReplacement[fullType(item)]) or nil
 end
 
 function F.rodLineWear(item)
-    if not F.isRod(item) then return nil end
+    if not F.allInfo("GearLine") or not F.rod(item) then return nil end
     local data, config = modData(item), fishing()
-    local line = data and data.fishing_LineType or "Base.FishingLine"
-    return config and config.line and number(config.line[line]) or nil
+    local line = data and data.fishing_LineType
+    return line and config and config.line and number(config.line[line]) or nil
 end
 
 function F.looseLineWear(item)
+    if not F.allInfo("GearLine") then return nil end
     local data = fishing()
     return data and data.line and number(data.line[fullType(item)]) or nil
 end
 
 function F.looseHookChance(item)
+    if not F.allInfo("GearHook") then return nil end
     local data = fishing()
     return data and data.hook and number(data.hook[fullType(item)]) or nil
 end
 
-local function catchList(fishes, bait, limit, habitat)
-    local eligible, total = {}, 0
-    for _, fish in ipairs(fishes) do
-        local weight = fish.lure and number(fish.lure[bait])
-        if fish[habitat] and weight and weight > 0 and (not limit or not fish.maxWeight or fish.maxWeight <= limit) then
-            eligible[#eligible + 1] = { name = nameOf(fish.itemType), weight = weight, predator = fish.isPredator }
-            total = total + weight
-        end
-    end
-    table.sort(eligible, function(a, b)
-        if a.weight ~= b.weight then return a.weight > b.weight end
-        return a.name < b.name
+-- Second Nature's same rendered bait lines, including its shared habitat case.
+function F.baitTargets(item, ctx)
+    if not ctx.chr or not F.modActive("SecondNature") then return nil end
+    local hover = AutoMindful and AutoMindful.FoodHover
+    if not hover then return nil end
+    local ok, result = pcall(function()
+        if require("AutoMindful/Options").foodHover() == "off" then return nil end
+        local lines = hover.bait(ctx.chr, item)
+        if not lines then return nil end
+        local rows = {}
+        for _, line in ipairs(lines) do rows[#rows + 1] = { text = line.text, tone = line.color } end
+        return #rows > 0 and rows or nil
     end)
-    return eligible, total
+    return ok and result or nil
 end
 
--- Fish.generateFish draws from the weights for this water and Fishing level.
-function F.baitTargets(item, ctx, habitat)
+function F.bestBaitFish(item)
+    if not F.allInfo("BaitFor") then return nil end
     local config = fishing()
-    if not config or not config.fishes or not F.lure(item) then return nil end
-    if instanceof(item, "Food") and call(item, "isCooked") then return nil end
-    local level = skill(ctx, "Fishing")
-    local limit = config.Utils and config.Utils.skillSizeLimit and config.Utils.skillSizeLimit[level]
-    local rows = { { text = "While reeling at Fishing " .. level, tone = "dim" } }
-    local fish, total = catchList(config.fishes, fullType(item), limit, habitat)
-    for _, candidate in ipairs(fish) do
-        local share = math.floor(candidate.weight / total * 100 + 0.5)
-        rows[#rows + 1] = { text = candidate.name .. " " .. share .. "%" .. (candidate.predator and " (reel only)" or "") }
+    local bait = fullType(item)
+    if not config or not config.fishes or not config.lure or not config.lure.All or not config.lure.All[bait] then return nil end
+    local ranked = {}
+    for _, fish in ipairs(config.fishes) do
+        local weight = fish.lure and number(fish.lure[bait])
+        if weight and weight > 0 then ranked[#ranked + 1] = { item = fish.itemType, weight = weight } end
     end
-    if #fish == 0 then rows[#rows + 1] = { text = "None at your level", tone = "warn" } end
-    return rows
+    table.sort(ranked, function(a, b)
+        if a.weight ~= b.weight then return a.weight > b.weight end
+        return a.item < b.item
+    end)
+    local names = {}
+    for index = 1, math.min(3, #ranked) do names[index] = nameOf(ranked[index].item) end
+    return #names > 0 and table.concat(names, " | ") or nil
 end
 
 function F.trapPrey(item)
-    if not TrapAnimals or not instanceof(item, "Food") then return nil end
+    if not F.allInfo("TrapAttracts") or not TrapAnimals or not instanceof(item, "Food") then return nil end
     local kind, names = fullType(item), {}
     for _, animal in ipairs(TrapAnimals) do
         if animal.baits and animal.baits[kind] then
@@ -2048,29 +2122,19 @@ function F.riskyMonths(item, ctx)
 end
 
 function F.fuelPotential(item)
-    local category, kind = call(item, "getCategory"), call(item, "getType")
-    local ratio = get(item, "getFireFuelRatio") or 0
-    local byCategory = campingFuelCategory and campingFuelCategory[category]
-    local byType = campingFuelType and campingFuelType[kind]
-    if not itemTag(item, "IS_FIRE_FUEL") and ratio <= 0 and (byCategory or 0) == 0 and (byType or 0) == 0 then return nil end
-    local helper = ISCampingMenu and ISCampingMenu.getFuelDurationForItem
-    if helper then
-        local ok, minutes = pcall(helper, item)
-        if ok and number(minutes) then return minutes > 0 and minutes or nil end
+    if not F.allInfo("FuelBurn") then return nil end
+    local hours
+    if itemTag(item, "IS_FIRE_FUEL") then
+        local ratio = get(item, "getFireFuelRatio") or 0
+        if ratio <= 0 then
+            ratio = (instanceof(item, "Clothing") or instanceof(item, "Literature")) and 0.25 or 2 / 3
+        end
+        local weight = get(item, "getActualWeight")
+        if weight then hours = weight * ratio end
     end
-    -- The camping tables can be absent on a client. Use any available cap.
-    if ratio <= 0 then
-        local light = instanceof(item, "Clothing") or instanceof(item, "Literature")
-            or instanceof(item, "InventoryContainer") or call(item, "IsMap")
-        ratio = light and 0.25 or 2 / 3
-    end
-    local weight = get(item, "getActualWeight")
-    if not weight then return nil end
-    local hours = weight * ratio
-    local cap = (campingLightFireCategory and campingLightFireCategory[category]) or byCategory
-        or (campingLightFireType and campingLightFireType[kind]) or byType
-    if cap then hours = math.min(hours, cap) end
-    return hours > 0 and hours * 60 or nil
+    local listed = campingFuelType and number(campingFuelType[call(item, "getType")])
+    if listed and listed > 0 then hours = hours and math.min(hours, listed) or listed end
+    return hours and hours > 0 and hours * 60 or nil
 end
 
 local function timeText(hour, minute)
@@ -2099,19 +2163,35 @@ function F.animalSex(item)
     return female and localized("IGUI_Animal_Female", "Female") or localized("IGUI_Animal_Male", "Male")
 end
 
+local function debugField(object, fieldName)
+    if not (object and getDebug and getDebug() and getNumClassFields and getClassField and getClassFieldVal) then return nil end
+    for index = 0, getNumClassFields(object) - 1 do
+        local field = getClassField(object, index)
+        if field:getName() == fieldName then return getClassFieldVal(object, field) end
+    end
+end
+
 local function animalCheat(ctx)
-    if AnimalContextMenu then return AnimalContextMenu.cheat == true end
-    return call(ctx and ctx.chr, "isAnimalCheat") == true
+    if ctx.animalCheat == nil then
+        ctx.animalCheat = debugField(getCore and getCore(), "animalCheat") == true
+    end
+    return ctx.animalCheat
+end
+
+local function husbandry(ctx)
+    local player = getPlayer and getPlayer()
+    if player and Perks and Perks.Husbandry then return get(player, "getPerkLevel", Perks.Husbandry) or 0 end
+    return skill(ctx, "Husbandry")
 end
 
 function F.animalAge(item, ctx)
     local animal = call(item, "getAnimal")
-    if animal then return call(animal, "getAgeText", animalCheat(ctx), skill(ctx, "Husbandry")) end
+    if animal then return call(animal, "getAgeText", animalCheat(ctx), husbandry(ctx)) end
 end
 
 function F.animalHealth(item, ctx)
     local animal = call(item, "getAnimal")
-    if animal then return call(animal, "getHealthText", animalCheat(ctx), skill(ctx, "Husbandry")) end
+    if animal then return call(animal, "getHealthText", animalCheat(ctx), husbandry(ctx)) end
 end
 
 function F.animalAppearance(item, ctx)
@@ -2121,14 +2201,17 @@ end
 
 function F.animalStress(item, ctx)
     local animal = call(item, "getAnimal")
-    if animal and animalCheat(ctx) then return get(animal, "getStress") end
+    if not animal or not animalCheat(ctx) then return nil end
+    local stress = get(animal, "getStress")
+    if stress then return math.floor(stress + 0.5) end
 end
 
 function F.animalAcceptance(item, ctx)
     local animal = call(item, "getAnimal")
-    if not animal or not animalCheat(ctx) or not call(animal, "isHeld") then return nil end
-    local owner = call(call(item, "getOutermostContainer"), "getParent")
-    if owner and instanceof(owner, "IsoPlayer") then return get(animal, "getAcceptanceLevel", owner) end
+    if not animal or not animalCheat(ctx) then return nil end
+    local holder = debugField(animal, "heldBy")
+    local acceptance = holder and get(animal, "getAcceptanceLevel", holder)
+    if acceptance then return math.floor(acceptance + 0.5) end
 end
 
 local compassKeys = { N = 9, NW = 8, W = 7, SW = 4, S = 1, SE = 2, E = 3, NE = 6 }
@@ -2237,43 +2320,108 @@ local function durabilityValue(item, method, fieldName)
     if not component then return nil end
     local ok, value = pcall(call, component, method)
     if ok and value ~= nil then return value end
-    -- This build exposes debug field inspection, but no Durability methods.
-    if not (getDebug and getDebug() and getNumClassFields and getClassField and getClassFieldVal) then return nil end
-    for index = 0, getNumClassFields(component) - 1 do
-        local field = getClassField(component, index)
-        if field:getName() == fieldName then return getClassFieldVal(component, field) end
-    end
+    return debugField(component, fieldName)
 end
 
 function F.durabilityMaterial(item)
     local material = durabilityValue(item, "getMaterial", "material")
-    return material and tostring(material) or nil
+    return material and (call(material, "name") or tostring(material)) or nil
 end
 
 function F.durabilityHitPoints(item)
     return number(durabilityValue(item, "getCurrentHitPoints", "currentHitPoints"))
 end
 
-function F.itemModName(item)
+local function showModInfo(item)
     local core = getCore and getCore()
-    if call(core, "getOptionShowItemModInfo") and call(item, "isVanilla") == false then return call(item, "getModName") end
+    return call(core, "getOptionShowItemModInfo") and call(item, "isVanilla") == false
+end
+
+function F.itemModName(item)
+    if showModInfo(item) then return call(item, "getModName") end
+end
+
+-- ScriptBucket records the mod IDs in the same order that InitLoadPP
+-- registers each definition with the world dictionary.
+function F.itemOverrides(item)
+    if not showModInfo(item) then return nil end
+    local bodies = call(call(item, "getScriptItem"), "getLoadedScriptBodies")
+    local size = get(bodies, "size") or 0
+    if size < 4 or size % 2 ~= 0 or bodies:get(size - 2) ~= call(item, "getModID") then return nil end
+    local seen, names = {}, {}
+    for index = 0, size - 4, 2 do
+        local mod = bodies:get(index)
+        if mod and mod ~= bodies:get(index + 2) and not seen[mod] then
+            seen[mod] = true
+            local info = mod ~= "pz-vanilla" and getModInfoByID and getModInfoByID(mod)
+            local name = mod == "pz-vanilla" and "Project Zomboid" or call(info, "getName") or "Unknown mod"
+            names[#names + 1] = { text = name }
+        end
+    end
+    return #names > 0 and names or nil
+end
+
+function F.tooltipDebug()
+    return getDebug and getDebug() and getDebugOptions and call(getDebugOptions(), "getBoolean", "Tooltip.Info") == true
+end
+
+function F.itemReport(item)
+    if getSandboxOptions and call(getSandboxOptions(), "isUnstableScriptNameSpam") then return fullType(item) end
+end
+
+function F.clothingDefinition(item)
+    return debugField(call(item, "getClothingItem"), "mame")
+end
+
+function F.lootCategory(item)
+    if not F.tooltipDebug() and not (isAdmin and isAdmin()) then return nil end
+    local loot = call(item, "getLootType")
+    if loot then return localized("Sandbox_" .. loot .. "LootNew", loot) end
 end
 
 function F.lootSenseTag(item)
+    if not F.modActive("LootSenseStorage") then return nil end
     local api = LootSense and LootSense.API
     if not (api and api.getItemTag) then return nil end
     local ok, value = pcall(function()
-        local mods = getActivatedMods and getActivatedMods()
-        if mods and not mods:contains("LootSenseStorage") and not mods:contains("\\LootSenseStorage") then return nil end
         local tag = api.getItemTag(item)
         if type(tag) ~= "string" or tag == "" then return nil end
         local tags = LootSense.Constants and LootSense.Constants.TAGS
         local entry = tags and tags[tag]
         local color = entry and entry.color
-        return { text = entry and entry.prefix and entry.prefix .. " " .. tag or tag,
+        local prefix = entry and entry.prefix or ""
+        local tr = LootSense.Tr
+        local template = tr and tr.t and tr.t("LootSense_TooltipTagFmt", prefix, tag)
+        return { text = template or (prefix ~= "" and prefix .. " Tag: " or "Tag: ") .. tag,
             tone = color and { r = color.r, g = color.g, b = color.b, a = 1 } or nil }
     end)
     return ok and value or nil
+end
+
+local function lootSenseBag(item, ctx)
+    if ctx.lootSenseBag ~= nil then return ctx.lootSenseBag or nil end
+    local api = LootSense and LootSense.API
+    local ok, snapshot = pcall(function()
+        if not F.modActive("LootSenseStorage") or not api or not api.getContainerSnapshot then return nil end
+        local inside = call(item, "getInventory")
+        if inside then return api.getContainerSnapshot(inside) end
+    end)
+    ctx.lootSenseBag = ok and type(snapshot) == "table" and snapshot or false
+    return ctx.lootSenseBag or nil
+end
+
+function F.lootSenseBagLabel(item, ctx)
+    local snapshot = lootSenseBag(item, ctx)
+    local label = snapshot and snapshot.label
+    if type(label) ~= "string" or label == "" then return nil end
+    local api = LootSense.API
+    local ok, color = pcall(function() return api.getLabelColor and api.getLabelColor(label) end)
+    return { text = label, tone = ok and color or nil }
+end
+
+function F.lootSenseBagFavorite(item, ctx)
+    local snapshot = lootSenseBag(item, ctx)
+    if snapshot and snapshot.favorite == true then return "Yes" end
 end
 
 -- Notes ----------------------------------------------------------------------

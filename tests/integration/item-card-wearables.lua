@@ -24,6 +24,8 @@ function getSandboxOptions() return { getDayLengthMinutes = function() return 60
 function getScriptManager() return { getItem = function(_, name) return f.scripts[name] end } end
 function getDebug() return f.debug end
 function getDebugOptions() return { getBoolean = function(_, key) return key == "Tooltip.Info" and f.tooltipInfo end } end
+function getActivatedMods() return { contains = function(_, id) return id == "\\AllInfo" and f.allInfo == true end } end
+AllInfo = { enabled = function(option) return f.options[option] == true end }
 function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift end
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 ItemBodyLocation = { SHOES = "base:shoes" }
@@ -46,7 +48,7 @@ package.loaded["LootBox/UIKit"] = {
 local Card = require "LootBox/ItemCard"
 
 local function fixture()
-    f = { now = 100000, worn = {}, corpses = 0, names = {}, scripts = {} }
+    f = { now = 100000, worn = {}, corpses = 0, names = {}, scripts = {}, options = {} }
     f.chr = {
         getPrimaryHandItem = function() return nil end,
         getSecondaryHandItem = function() return nil end,
@@ -132,8 +134,7 @@ test("garment ratings appear beside layered body protection and unchanged rows f
     drawn = hover(coat)
     assert(drawn["8/10"] and drawn["37.5%"] and drawn["0%"])
     expect(coat, "Scratch defense", "50%")
-    expect(coat, "Wind resistance", "0%")
-    expect(coat, "Water resistance", "0%")
+    assert(not row(coat, "Wind resistance") and not row(coat, "Water resistance"))
 end)
 
 test("footwear shows live state, signed speed and stomp power, and only applicable zeroes", function()
@@ -141,6 +142,8 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
         getRunSpeedModifier = 0.9, getCombatSpeedModifier = 1.04, getStompPower = 2.5,
         getVisionModifier = 0.75, getHearingModifier = 0.6, getBloodLevel = 25.2,
         getDirtiness = 36, getWetness = 70, getHolesNumber = 2, getCondition = 19, getConditionMax = 30 }
+    assert(not hover(boots)["Stomp power"])
+    f.allInfo, f.options.ClothStomp, f.now = true, true, f.now + 500
     local drawn = hover(boots)
     assert(drawn["-10%"] and drawn["+4%"] and drawn["250%"] and drawn["Holes"])
     assert(drawn["25 / 100"] and drawn["36 / 100"] and drawn["70 / 100"])
@@ -159,6 +162,23 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     assert(not drawn["Holes"] and not drawn["Bloody"] and not drawn["Dirty"] and not drawn["Wet"])
     local wraps = clothing { getBodyLocation = ItemBodyLocation.SHOES, getStompPower = 1 }
     expect(wraps, "Stomp power", "100%")
+    f.options.ClothStomp, f.now = false, f.now + 500
+    assert(not row(wraps, "Stomp power"))
+end)
+
+test("cosmetic garments and zero wind and water follow their individual provider gates", function()
+    local glasses = clothing { isCosmetic = true, getCondition = 10, getConditionMax = 10,
+        getInsulation = 0.125, getWindresistance = 0, getWaterResistance = 0, getVisionModifier = 0.75 }
+    assert(not row(glasses, "Condition") and not row(glasses, "Insulation"))
+    f.allInfo, f.options.ClothCondition, f.options.ClothInsulation, f.options.ClothWind = true, true, true, true
+    f.now = f.now + 500
+    expect(glasses, "Condition", "10/10")
+    expect(glasses, "Insulation", "12.5%")
+    expect(glasses, "Wind resistance", "0%")
+    assert(not row(glasses, "Water resistance"))
+    f.options.ClothWind, f.options.ClothWater, f.now = false, true, f.now + 500
+    assert(not row(glasses, "Wind resistance"))
+    expect(glasses, "Water resistance", "0%")
 end)
 
 test("a bag uses effective capacity and its own fluid-inclusive load, and previews direct contents", function()
@@ -213,6 +233,7 @@ test("a replacement bag folds the same contents and shows a changed preview", fu
 end)
 
 test("fitted filter charge, remaining life and corpse count refresh without draining the filter", function()
+    f.allInfo, f.options.MaskDefense, f.options.MaskLeft = true, true, true
     f.names["Base.GasmaskFilter"] = "Gas Mask Filter"
     f.scripts["Base.GasmaskFilter"] = obj({}, { getUseDelta = 0.01 })
     local charge = 0.01
@@ -236,6 +257,14 @@ test("fitted filter charge, remaining life and corpse count refresh without drai
     charge = 0.04
     -- The game caps the rate at 25 bodies: 0.04 / 0.000756 = 52.91 min.
     assert(hover(mask)["52 min (25+ corpses)"])
+    f.options.MaskLeft, f.now = false, f.now + 500
+    expect(mask, "Filter charge", "4%")
+    assert(not row(mask, "Filter life if worn"))
+    function mask:getCorpseSicknessDefense() return 0 end
+    f.options.MaskLeft, f.now = true, f.now + 500
+    expect(mask, "Filter", "Gas Mask Filter")
+    expect(mask, "Filter charge", "4%")
+    assert(not row(mask, "Filter life if worn") and not row(mask, "Corpse sickness defense"))
 end)
 
 test("breathing gear distinguishes a missing fitting from an installed empty tank", function()
@@ -253,6 +282,10 @@ end)
 
 test("a pillow is worth five points of rest quality on a bed", function()
     local cushion = obj({ "InventoryItem" }, { getDisplayName = "Crafted Pillow", hasTag = tags("PILLOW") })
+    assert(not hover(cushion)["Rest quality"])
+    f.allInfo, f.now = true, f.now + 500
+    assert(not hover(cushion)["Rest quality"])
+    f.options.SleepQuality, f.now = true, f.now + 500
     -- Average bed recovery rises from 1.00 to 1.05 in updateStats_Sleeping.
     assert(hover(cushion)["+5% in bed"])
     assert(expect(cushion, "Rest quality", "+5% in bed").valueTone == "good")

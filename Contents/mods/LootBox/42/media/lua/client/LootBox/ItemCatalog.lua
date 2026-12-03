@@ -565,18 +565,18 @@ for _, defense in ipairs({
 end
 add { id = "neck", group = PROTECT, kind = "clothing", label = "Neck protection", value = getter("getNeckProtectionModifier"),
     unit = "times", better = 1, neutral = 1 }
-add { id = "corpseSickness", group = PROTECT, kind = "clothing", label = "Corpse sickness defense", value = getter("getCorpseSicknessDefense"),
-    unit = "percent", better = 1, neutral = 0, zero = 0 }
-local function insulation(item)
-    if not call(item, "isCosmetic") then return number(call(item, "getInsulation")) end
-end
+add { id = "corpseSickness", group = PROTECT, kind = "clothing", label = "Corpse sickness defense", value = F.maskDefense,
+    unit = "percent", better = 1 }
 local function resistancePercent(value) return trim(string.format("%.1f", value * 100)) .. "%" end
 add { id = "insulation", group = WORN, kind = "clothing", label = text("Tooltip_item_Insulation", "Insulation"), short = "insulation",
-    value = insulation, unit = "share", text = resistancePercent, better = 1, weight = 3 }
+    value = function(item) return F.garmentResistance(item, "getInsulation", "ClothInsulation") end,
+    unit = "share", text = resistancePercent, better = 1, weight = 3 }
 add { id = "wind", group = WORN, kind = "clothing", label = text("Tooltip_item_Windresist", "Wind resistance"), short = "wind resistance",
-    value = getter("getWindresistance"), unit = "share", text = resistancePercent, better = 1, weight = 2 }
+    value = function(item) return F.garmentResistance(item, "getWindresistance", "ClothWind") end,
+    unit = "share", text = resistancePercent, better = 1, weight = 2 }
 add { id = "water", group = WORN, kind = "clothing", label = text("Tooltip_item_Waterresist", "Water resistance"), short = "water resistance",
-    value = getter("getWaterResistance"), unit = "share", text = resistancePercent, better = 1, weight = 2 }
+    value = function(item) return F.garmentResistance(item, "getWaterResistance", "ClothWater") end,
+    unit = "share", text = resistancePercent, better = 1, weight = 2 }
 local function speedPercent(value)
     local amount = trim(string.format("%.1f", math.abs(value)))
     return (amount == "0" and "" or value < 0 and "-" or "+") .. amount .. "%"
@@ -585,14 +585,16 @@ add { id = "runSpeed", group = WORN, kind = { "clothing", "bag" }, label = text(
     value = F.wearableRun, unit = "percent", text = speedPercent, deltaText = speedPercent, better = 1, neutral = 0, zero = 0, scale = 100, weight = 5 }
 add { id = "combatSpeed", group = WORN, kind = { "clothing", "bag" }, label = text("Tooltip_CombatSpeedModifier", "Combat speed"), short = "combat speed",
     value = F.wearableCombat, unit = "percent", text = speedPercent, deltaText = speedPercent, better = 1, neutral = 0, zero = 0, scale = 100, weight = 5 }
-add { id = "discomfort", group = WORN, kind = { "clothing", "bag" }, label = text("Tooltip_item_Discomfort", "Discomfort"), short = "discomfort",
-    value = getter("getDiscomfortModifier"), unit = "share", better = -1, neutral = 0, zero = 0, weight = 2 }
+add { id = "discomfort", group = WORN, label = text("Tooltip_item_Discomfort", "Discomfort"), short = "discomfort",
+    value = getter("getDiscomfortModifier"), unit = "share", text = resistancePercent,
+    better = -1, neutral = 0, zero = 0, signed = true, weight = 2 }
 for _, sense in ipairs({
     { "vision", text("Tooltip_item_VisionImpariment", "Vision impairment"), "getVisionModifier" },
     { "hearing", text("Tooltip_item_HearingImpariment", "Hearing impairment"), "getHearingModifier" },
 }) do
-    add { id = sense[1], group = WORN, kind = { "clothing", "bag" }, label = sense[2], value = getter(sense[3]),
+    add { id = sense[1], group = WORN, label = sense[2], value = getter(sense[3]),
         text = function(value) return Catalog.format((1 - value) * 100, "percent") end,
+        tone = function(value) return value < 1 and "bad" or value > 1 and "good" or nil end,
         deltaText = function(change) return speedPercent(-100 * change) end,
         phrase = function(mine, other) return speedPercent((other - mine) * 100) .. " " .. sense[2]:lower() end,
         better = 1, neutral = 1, zero = 1, combine = "product", weight = 3 }
@@ -603,10 +605,7 @@ add { id = "holes", group = DURABILITY, kind = "clothing", label = text("Tooltip
     value = getter("getHolesNumber"), unit = "whole", better = -1, neutral = 0 }
 add { id = "patches", group = DURABILITY, kind = "clothing", label = "Patches", value = getter("getPatchesNumber"), unit = "whole", neutral = 0 }
 add { id = "clothingCondition", group = DURABILITY, kind = { "clothing", "bag" }, label = text("Tooltip_weapon_Condition", "Condition"),
-    value = function(item)
-        local value = F.condition(item)
-        if value and (not call(item, "isCosmetic") or value < F.conditionMax(item)) then return value end
-    end,
+    value = F.wearableCondition,
     text = F.conditionText, better = 1, bar = F.conditionMax, health = true }
 for _, state in ipairs({
     { "clothingBlood", text("Tooltip_clothing_bloody", "Bloody"), "getBloodLevel", "bloodLevel" },
@@ -617,8 +616,7 @@ for _, state in ipairs({
         text = function(value) return math.floor(value + 0.5) .. " / 100" end, bar = 100, minor = true }
     add { id = state[1] .. "Debug", group = "Debug", kind = "clothing", label = state[4],
         value = function(item)
-            local debugOptions = getDebug and getDebug() and getDebugOptions and getDebugOptions()
-            if debugOptions and call(debugOptions, "getBoolean", "Tooltip.Info") then
+            if F.tooltipDebug() then
                 local value = number(call(item, state[3]))
                 if value and value ~= 0 then return math.ceil(value) end
             end
@@ -633,7 +631,7 @@ for _, fitting in ipairs({ { "Filter", "Tooltip_NoFilter", "No filter" }, { "Tan
         text = function(value) return F.nameOf(value) or text(fitting[2], fitting[3]) end,
         tone = function(value) if value == false then return "bad" end end }
     add { id = part:lower() .. "Charge", group = BREATHING, kind = "clothing", label = part .. " charge",
-        value = function(item) if F.breathingPart(item, part) then return number(call(item, "getUsedDelta")) end end,
+        value = function(item) return F.breathingCharge(item, part) end,
         unit = "share", bar = 1, health = true, better = 1 }
 end
 add { id = "filterLife", group = BREATHING, kind = "clothing", label = "Filter life if worn",
@@ -670,6 +668,10 @@ add { id = "bagContents", group = CARRY, kind = "bag", label = "Contents", value
         for i, item in ipairs(a) do if item.text ~= b[i].text then return false end end
         return true
     end }
+add { id = "lootSenseBagLabel", group = CARRY, kind = "bag", label = "Storage label", value = F.lootSenseBagLabel,
+    text = function(v) return v.text end, tone = function(v) return v.tone end,
+    equal = function(a, b) return a.text == b.text end }
+add { id = "lootSenseBagFavorite", group = CARRY, kind = "bag", label = "Favorite storage", value = F.lootSenseBagFavorite }
 
 -- Food -------------------------------------------------------------------
 
@@ -1185,21 +1187,30 @@ add { id = "shelfOwnership", group = function(item) return call(item, "isRecorde
 -- Light, power, uses ------------------------------------------------------
 
 local USE = "Use"
+local function powerCompare(option)
+    return function(item)
+        if not instanceof(item, "DrainableComboItem") and not instanceof(item, "Radio") then return true end
+        return F.allInfo("ShowDeltas") and F.allInfo(option)
+    end
+end
 add { id = "charge", group = USE, kind = "drainable", label = text("IGUI_invpanel_Remaining", "Remaining"),
-    value = F.drainableCharge, unit = "share", better = 1, bar = 1, health = true }
-add { id = "uses", group = USE, kind = "drainable", label = "Uses left",
+    value = F.drainableCharge, unit = "share", better = 1, bar = 1, health = true, compare = powerCompare("PowerLeft") }
+add { id = "uses", group = USE, kind = "drainable", label = "Uses left", compare = false,
     value = F.uses, text = F.usesText, better = 1, bar = F.usesMax, health = true }
 add { id = "lightDistance", group = USE, label = "Light reach", short = "light reach",
-    value = F.light, unit = "tiles", better = 1, neutral = 0, weight = 4 }
+    value = F.light, unit = "tiles", better = 1, neutral = 0, weight = 4, compare = powerCompare("LightDistance") }
 add { id = "lightStrength", group = USE, label = "Brightness",
-    value = F.lightStrength, better = 1, neutral = 0 }
-add { id = "lightHours", group = USE, kind = "drainable", label = function(item) return F.light(item) and "Light lasts" or "Lasts while in use" end,
-    value = F.lightHours, unit = "hours", better = 1 }
+    value = F.lightStrength, better = 1, neutral = 0, compare = powerCompare("LightStrength") }
+add { id = "lightHours", group = USE, kind = "drainable", label = function(item) return F.lightReach(item) and "Light lasts" or "Lasts while in use" end,
+    value = F.lightHours, unit = "hours", better = 1, compare = powerCompare("PowerLife") }
 add { id = "beam", group = USE, label = "Beam width",
-    value = F.beam, text = function(v) return type(v) == "number" and math.floor(v + 0.5) .. " degrees" or v end, better = 1 }
-add { id = "radioHours", group = USE, kind = "radio", label = "Battery lasts", value = F.radioHours, unit = "hours", better = 1 }
+    value = F.beam, text = function(v) return type(v) == "number" and math.floor(v + 0.5) .. " degrees" or v end,
+    better = 1, compare = powerCompare("LightBeam") }
+add { id = "radioHours", group = USE, kind = "radio", label = "Battery lasts", value = F.radioHours, unit = "hours",
+    better = 1, compare = powerCompare("PowerLife") }
 add { id = "radioRange", group = USE, kind = "radio", label = "Talks to", value = F.radioRange, unit = "tiles", better = 1 }
-add { id = "battery", group = USE, kind = function(item) return F.battery(item) ~= nil end, label = "Battery", value = F.battery, unit = "share", better = 1, bar = 1, health = true }
+add { id = "battery", group = USE, kind = "radio", label = "Battery", value = F.battery, unit = "share",
+    better = 1, bar = 1, health = true, compare = powerCompare("PowerLeft") }
 add { id = "remote", group = USE, kind = function(item) return (number(call(item, "getRemoteRange")) or 0) > 0 end, label = "Remote range",
     value = getter("getRemoteRange"), unit = "tiles", better = 1 }
 
@@ -1271,7 +1282,8 @@ add { id = "caffeineStress", group = HEAL, label = "Stress per dose",
 
 local FISH = text("Tooltip_fishing_info", "Fishing")
 local function preciseShare(v) return Catalog.format(v * 100, "percent") end
-add { id = "rodCoefficient", group = FISH, label = "Rod tension", value = F.rod, unit = "times", better = 1 }
+add { id = "rodCoefficient", group = FISH, label = "Rod tension", unit = "times", better = 1,
+    value = function(item) if F.allInfo("RodTension") then return F.rod(item) end end }
 add { id = "fishTension", group = FISH, label = "Holds high tension", short = "line strength",
     value = F.rodTension, better = 1, weight = 5, text = function(v) return math.floor(v + 0.5) .. " ticks" end }
 add { id = "rodBreaks", group = FISH, label = "Breaks into", value = F.rodBreakProduct }
@@ -1282,6 +1294,7 @@ add { id = "fishLineCondition", group = FISH,
 add { id = "rodLineWear", group = FISH, label = "Fitted line wear per tug", value = F.rodLineWear, unit = "share", text = preciseShare, better = -1 }
 add { id = "fishHook", group = FISH, label = text("Tooltip_fishing_hook", "Hook"),
     value = F.rodHook, always = true }
+add { id = "rodHookChance", group = FISH, label = "Fitted hook bite chance", value = F.rodHookChance, unit = "times", better = 1 }
 add { id = "fishBait", group = FISH, label = text("Tooltip_fishing_bait", "Bait"),
     value = F.rodBait, always = true }
 add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
@@ -1297,10 +1310,8 @@ local function sameList(a, b)
     for index, entry in ipairs(a) do if entry.text ~= b[index].text then return false end end
     return true
 end
-add { id = "riverTargets", group = FISH, label = "Bait for river fish", list = true, equal = sameList,
-    value = function(item, ctx) return F.baitTargets(item, ctx, "isRiver") end }
-add { id = "lakeTargets", group = FISH, label = "Bait for lake fish", list = true, equal = sameList,
-    value = function(item, ctx) return F.baitTargets(item, ctx, "isLake") end }
+add { id = "baitFor", group = FISH, label = "Bait for", wrap = true, value = F.bestBaitFish }
+add { id = "baitTargets", group = FISH, label = "Bait by habitat", list = true, equal = sameList, value = F.baitTargets }
 add { id = "trapPrey", group = "Trapping", kind = "food", label = "Attracts", value = F.trapPrey, wrap = true }
 
 -- Growing ----------------------------------------------------------------
@@ -1316,7 +1327,6 @@ add { id = "plantWater", group = GROW, label = "Needs water", value = F.plantWat
 -- Everything -------------------------------------------------------------
 
 local ITEM = "Item"
--- Off the body, and what it weighs where it would be carried.
 -- The stack under the pointer, as the game's tooltip shows it when the pane
 -- hands it over (ObjectTooltip.getWeightOfStack, shown above 0, at least 0.01).
 add { id = "stackWeight", group = ITEM, label = text("Tooltip_item_StackWeight", "Stack encumbrance"), minor = true,
@@ -1324,25 +1334,31 @@ add { id = "stackWeight", group = ITEM, label = text("Tooltip_item_StackWeight",
         local v = ctx.stackWeight
         if type(v) == "number" and v > 0 then return math.max(v, 0.01) end
     end, unit = "weight" }
+add { id = "inventoryOrigin", group = ITEM, label = "Inventory source", value = F.inventoryOrigin, wrap = true, minor = true, compare = false }
 add { id = "weight", group = ITEM, label = text("Tooltip_item_Weight", "Weight"), short = "weight",
     value = F.weight, unit = "weight", better = -1, weight = 1, minor = true,
     text = function(v, item)
-        local carried, where = F.carriedWeight(item)
-        if not carried or Catalog.number(carried) == Catalog.number(v) then return Catalog.number(v) end
-        -- In the game's own words: "0.7 (1 unattached)", "1 (0.3 equipped)".
-        if where == "attached" then return Catalog.number(carried) .. " (" .. Catalog.number(v) .. " " .. text("Tooltip_item_Unattached", "unattached") .. ")" end
-        return Catalog.number(v) .. " (" .. Catalog.number(carried) .. " " .. text("Tooltip_item_Equipped", "equipped") .. ")"
+        local shown, other, state = F.tooltipWeight(item, v)
+        if not other then return Catalog.number(shown) end
+        local first = call(item, "getCleanString", shown) or Catalog.number(shown)
+        local second = call(item, "getCleanString", other) or Catalog.number(other)
+        return first .. " (" .. second .. " " .. text("Tooltip_item_" .. state, state:lower()) .. ")"
     end }
-add { id = "burnTime", group = ITEM, kind = function(item) return F.fuel(item) ~= nil end, label = "Burns for",
-    value = F.fuel, unit = "minutes", minor = true }
-add { id = "fuelPotential", group = ITEM, label = "Fuel potential", value = function(item)
-    if not F.fuel(item) then return F.fuelPotential(item) end
-end, unit = "minutes" }
+add { id = "burnTime", group = ITEM, label = "Burns for", unit = "minutes", minor = true,
+    value = function(item)
+        local burn = F.fuel(item)
+        if burn and burn ~= F.fuelPotential(item) then return burn end
+    end }
+add { id = "fuelPotential", group = ITEM, label = "Fuel potential", value = F.fuelPotential, unit = "minutes" }
 
-add { id = "category", group = ITEM, label = "Category", value = F.itemCategory }
+add { id = "category", group = ITEM, label = "Category", value = F.itemCategory, minor = true }
+add { id = "extraItems", group = ITEM, label = "Ingredients", wrap = true,
+    value = function(item) if not instanceof(item, "Food") then return F.foodContents(item, "getExtraItems") end end }
 add { id = "itemTooltip", group = ITEM, label = "Details", value = F.tooltipText, wrap = true }
 add { id = "itemMod", group = ITEM, label = "Mod", value = F.itemModName, minor = true, wrap = true,
     tone = function() return { r = 0.39, g = 0.58, b = 0.93, a = 1 } end }
+add { id = "itemOverrides", group = ITEM, label = "Overridden definitions", value = F.itemOverrides, list = true,
+    equal = sameList, minor = true }
 add { id = "lootSenseTag", group = ITEM, label = "LootSense tag", value = F.lootSenseTag,
     text = function(value) return value.text end, tone = function(value) return value.tone end,
     equal = function(a, b) return a.text == b.text end }
@@ -1368,7 +1384,7 @@ end, "bad")
 add { id = "forageFocus", group = "Foraging", label = "Search focus", value = F.forageFocus, wrap = true }
 add { id = "remoteID", group = USE, label = "Remote controller ID", value = F.remoteID, unit = "whole" }
 add { id = "wetCooldown", group = ITEM, label = "Wetness", value = F.itemWetness, unit = "share", bar = 1 }
-add { id = "fatigueEffect", group = function(item) return instanceof(item, "Food") and EAT or USE end,
+add { id = "fatigueEffect", group = USE, kind = function(item) return not instanceof(item, "Food") end,
     label = "Fatigue", value = getter("getFatigueChange"), unit = "share", neutral = 0, signed = true, better = -1,
     text = function(v) return (v > 0 and "+" or "") .. preciseShare(v) end }
 add { id = "genericCondition", group = DURABILITY, kind = function(item) return not instanceof(item, "InventoryContainer") end,
@@ -1379,7 +1395,7 @@ add { id = "genericCondition", group = DURABILITY, kind = function(item) return 
     value = F.genericCondition, text = F.conditionText, better = 1, bar = F.conditionMax, health = true }
 add { id = "genericSharpness", group = DURABILITY, label = text("Tooltip_weapon_Sharpness", "Sharpness"),
     value = F.genericSharpness, unit = "share", better = 1, bar = 1, health = true }
-local function genericRepair(item) return not instanceof(item, "HandWeapon") or F.isRod(item) end
+local function genericRepair(item) return not instanceof(item, "HandWeapon") end
 add { id = "genericRepaired", group = DURABILITY, kind = genericRepair, label = function(item)
     return call(item, "hasTimesHeadRepaired") and "Handle repairs" or "Repaired"
 end, value = F.repaired, unit = "whole", neutral = 0, minor = true }
@@ -1404,6 +1420,24 @@ add { id = "animalHealth", group = "Animal", label = "Health", value = F.animalH
 add { id = "animalAppearance", group = "Animal", label = "Appearance", value = F.animalAppearance, wrap = true }
 add { id = "animalStress", group = "Animal", label = "Stress", value = F.animalStress, unit = "whole" }
 add { id = "animalAcceptance", group = "Animal", label = "Acceptance", value = F.animalAcceptance, unit = "whole" }
+
+add { id = "itemReport", group = "Debug", label = "Item report", value = F.itemReport, minor = true }
+add { id = "lootCategory", group = "Debug", label = "Loot category", value = F.lootCategory, minor = true }
+for _, method in ipairs({ "getActualWeight", "getWeight", "getEquippedWeight", "getUnequippedWeight", "getContentsWeight" }) do
+    add { id = method, group = "Debug", label = method .. "()", unit = "weight", minor = true,
+        value = function(item) if F.tooltipDebug() then return number(call(item, method)) end end }
+end
+for _, field in ipairs({ { "Key ID", "getKeyId" }, { "Item ID", "getID" }, { "Dictionary ID", "getRegistry_id" } }) do
+    add { id = field[2], group = "Debug", label = field[1], unit = "whole", minor = true,
+        value = function(item)
+            if not F.tooltipDebug() then return nil end
+            if field[2] ~= "getKeyId" or instanceof(item, "Key") or call(item, "getType") == "Doorknob" then
+                return number(call(item, field[2]))
+            end
+        end }
+end
+add { id = "clothingDefinition", group = "Debug", label = "Clothing item", minor = true,
+    value = function(item) if F.tooltipDebug() then return F.clothingDefinition(item) end end }
 
 function Catalog.notes(item, ctx) return F.notes(item, ctx) end
 

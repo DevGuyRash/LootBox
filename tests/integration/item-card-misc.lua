@@ -21,7 +21,7 @@ function getTextOrNull(key) return f and f.words[key] or nil end
 function getText(key) return f.words[key] or key end
 function getItemNameFromFullType(key) return (key:gsub("^Base%.", "")) end
 function getCore()
-    return obj({}, { getOptionShowItemModInfo = f.showMod, getScreenWidth = 1200, getScreenHeight = 800 })
+    return f.core
 end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
 function getTimestampMs() return 1000 end
@@ -29,7 +29,7 @@ function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift == true en
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 function getGameTime() return obj({}, { getHour = 6, getMinutes = 29 }) end
 function getSandboxOptions()
-    return { getOptionByName = function(_, key)
+    return { isUnstableScriptNameSpam = function() return f.report end, getOptionByName = function(_, key)
         if f.options[key] ~= nil then return { getValue = function() return f.options[key] end } end
     end }
 end
@@ -37,9 +37,11 @@ function getActivatedMods()
     return { contains = function(_, mod) return f.active[mod] == true end }
 end
 function getDebugOptions()
-    return { getBoolean = function(_, option) return option == "Tooltip.Attributes" and f.debug end }
+    return { getBoolean = function(_, option) return (option == "Tooltip.Attributes" or option == "Tooltip.Info" and f.tooltipInfo) and f.debug end }
 end
 function getDebug() return f.debug == true end
+function isAdmin() return f.admin == true end
+function getPlayer() return f.stockPlayer end
 
 ItemTag = { HIDE_REMAINING = "hide", COMPASS = "compass", SHOW_CONDITION = "show", IS_FIRE_FUEL = "fire", FISHING_ROD = "rod" }
 Perks = { Fishing = "Fishing", Farming = "Farming", Husbandry = "Husbandry" }
@@ -66,17 +68,24 @@ local function shows(model, label, expected)
 end
 local function near(a, b) return math.abs(a - b) < 0.000001 end
 local function card(item, all) return Stats.card(item, f.chr, { all = all }) end
+local function allInfo(...)
+    f.active["\\AllInfo"] = true
+    for _, option in ipairs({ ... }) do f.options[option] = true end
+    AllInfo = { enabled = function(option) return f.options[option] == true end }
+end
 local passed = 0
 local function test(name, run)
     f = { words = {}, options = {}, levels = {}, active = {} }
+    f.core = obj({}, { getOptionShowItemModInfo = function() return f.showMod end, getScreenWidth = 1200, getScreenHeight = 800 })
     f.chr = obj({ "IsoPlayer" }, {
         getPerkLevel = function(_, perk) return f.levels[perk] or 0 end,
         getPrimaryHandItem = function() return f.primary end,
         getSecondaryHandItem = function() return f.secondary end,
-        isAnimalCheat = function() return f.cheat == true end,
     })
     Fishing, AllInfo, TrapAnimals, ISCampingMenu, farming_vegetableconf, LootSense = nil, nil, nil, nil, nil, nil
-    AnimalContextMenu = nil
+    AnimalContextMenu, AutoMindful, NeatInventory, campingFuelType = nil, nil, nil, nil
+    getNumClassFields, getClassField, getClassFieldVal = nil, nil, nil
+    package.loaded["AutoMindful/Options"] = nil
     Card.forget()
     run()
     passed = passed + 1
@@ -84,21 +93,22 @@ local function test(name, run)
 end
 
 test("an empty lantern draws its optics, charge and comparison beside the tooltip", function()
-    f.secondary = obj({ "DrainableComboItem" }, {
-        getDisplayName = "Hand torch", getCurrentUsesFloat = 0.6, getUseDelta = 0.006, getCurrentUses = 100, getMaxUses = 166,
+    allInfo("PowerLeft", "PowerLife", "LightDistance", "LightStrength", "LightBeam", "ShowDeltas")
+    f.primary = obj({ "DrainableComboItem" }, {
+        getFullType = "Base.HandTorch", getDisplayName = "Hand torch", getCurrentUsesFloat = 0.6, getUseDelta = 0.006, getCurrentUses = 100, getMaxUses = 166,
         canBeActivated = true, getLightDistance = 15, getLightStrength = 1.8, isTorchCone = true, getTorchDot = 0.5,
     })
     local empty = obj({ "InventoryItem", "DrainableComboItem" }, {
-        getDisplayName = "Lantern", canEmitLight = false, canBeActivated = true,
-        getCurrentUsesFloat = 0, getUseDelta = 0.006, getCurrentUses = 0, getMaxUses = 166,
-        getLightDistance = 15, getLightStrength = 1.1, isTorchCone = false,
+        getFullType = "Base.Lantern_HurricaneLit", getDisplayName = "Lantern", canEmitLight = false, canBeActivated = false,
+        getCurrentUsesFloat = 0, getUseDelta = 0.007000000216066837, getCurrentUses = 0, getMaxUses = 142,
+        getLightDistance = 15, getLightStrength = 1.5, isTorchCone = false,
     })
     local model = card(empty)
     assert(model.vs == "vs Hand torch" and not row(model, "Light reach"))
     local charge = shows(model, "Remaining", "0%")
     assert(charge.delta == "-60%" and charge.bar.value == 0 and near(charge.bar.other, 0.6))
-    shows(model, "Light lasts", "0 min")
-    shows(model, "Brightness", "1.1")
+    assert(not row(model, "Light lasts"))
+    shows(model, "Brightness", "1.5")
     assert(shows(model, "Beam width", "All directions").delta == nil)
     shows(card(empty, true), "Light reach", "15 tiles")
     local drawn = {}
@@ -113,15 +123,21 @@ test("an empty lantern draws its optics, charge and comparison beside the toolti
     tip.borderColor = { r = 0, g = 0, b = 0, a = 1 }
     Card.show(tip, 0)
     assert(drawn["vs Hand torch"] and drawn["All directions"] and drawn["-60%"])
-    assert(drawn["0 min"] and not drawn["Light reach"])
+    assert(not drawn["Light lasts"] and not drawn["Light reach"])
     f.shift = true
     Card.show(tip, 0)
     assert(drawn["Light reach"] and drawn["15 tiles"])
+    for option, label in pairs({ PowerLeft = "Remaining", LightDistance = "Light reach", LightStrength = "Brightness", LightBeam = "Beam width" }) do
+        f.options[option] = false
+        assert(not row(card(empty, true), label), option)
+        f.options[option] = true
+    end
 end)
 
-test("raw drainable charge differs from a full count and the hide tag suppresses both", function()
+test("raw drainable charge differs from the use count and follows the AllInfo options", function()
+    allInfo("PowerLeft", "PowerLife")
     local battery = obj({ "DrainableComboItem" }, {
-        getCurrentUsesFloat = 0.96, getCurrentUses = 3, getMaxUses = 3, getUseDelta = 0.32,
+        getCurrentUsesFloat = 0.9599999785423279, getCurrentUses = 3, getMaxUses = 3, getUseDelta = 0.3199999928474426,
         canBeActivated = true, getLightDistance = 0,
     })
     local model = card(battery)
@@ -131,24 +147,67 @@ test("raw drainable charge differs from a full count and the hide tag suppresses
     shows(model, "Lasts while in use", "30 min")
     function battery:hasTag(tag) return tag == ItemTag.HIDE_REMAINING end
     model = card(battery)
-    assert(not row(model, "Remaining") and not row(model, "Uses left"))
+    shows(model, "Remaining", "96%")
+    assert(not row(model, "Uses left"))
     shows(model, "Lasts while in use", "30 min")
+    f.options.PowerLeft = false
+    assert(not row(card(battery), "Remaining"))
+    f.options.PowerLife = false
+    assert(card(battery) == nil)
 end)
 
-test("a battery radio skips a held mains set and uses the one minute clock", function()
+test("tape and pills do not compare to a held flashlight, while lights compare raw fill", function()
+    allInfo("PowerLeft", "PowerLife", "ShowDeltas")
+    local function drainable(kind, name, count, delta, max, reach)
+        return obj({ "InventoryItem", "DrainableComboItem" }, {
+            getFullType = "Base." .. kind, getDisplayName = name, getCurrentUses = count, getMaxUses = max,
+            getCurrentUsesFloat = count * delta, getUseDelta = delta, getLightDistance = reach,
+            canBeActivated = reach > 0, canEmitLight = reach > 0 and count > 0,
+        })
+    end
+    f.primary = drainable("HandTorch", "Flashlight", 100, 0.006000000052154064, 166, 15)
+    local tape = drainable("DuctTape", "Duct Tape", 3, 0.25, 4, 0)
+    local pills = drainable("Pills", "Painkillers", 8, 0.10000000149011612, 9, 0)
+    for _, item in ipairs({ tape, pills }) do
+        local model = card(item)
+        assert(not model.vs and not row(model, "Uses left").delta and not row(model, "Remaining").bar.other)
+    end
+    local heavy = drainable("Torch", "Heavy-duty Flashlight", 50, 0.007000000216066837, 142, 25)
+    local model = card(heavy)
+    assert(model.vs == "vs Flashlight")
+    assert(shows(model, "Remaining", "35%").delta == "-25%")
+    assert(shows(model, "Uses left", "50/142").delta == nil)
+    f.options.PowerLeft = false
+    assert(not row(card(heavy), "Remaining"))
+    f.options.ShowDeltas = false
+    assert(card(heavy).vs == nil)
+end)
+
+test("a battery radio compares a primary battery radio and uses its one minute clock", function()
+    allInfo("PowerLeft", "PowerLife", "ShowDeltas")
     local function radio(name, battery, power)
         return obj({ "Radio" }, { getDisplayName = name,
             getDeviceData = obj({}, { getIsBatteryPowered = battery, getPower = power, getUseDelta = 0.005 }) })
     end
     f.primary, f.secondary = radio("Television", false, 0), radio("Walkie-talkie", true, 0.3)
-    local model = card(radio("Radio", true, 0.45))
+    local candidate = radio("Radio", true, 0.45)
+    assert(card(candidate).vs == nil)
+    f.primary, f.secondary = f.secondary, f.primary
+    local model = card(candidate)
     assert(model.vs == "vs Walkie-talkie")
     -- DeviceData.update spends 0.005 per game minute. 0.45 / 0.005 = 90 minutes.
     assert(shows(model, "Battery", "45%").delta == "+15%")
     assert(shows(model, "Battery lasts", "1h 30m").delta == "+30 min")
+    f.options.PowerLeft = false
+    model = card(candidate)
+    assert(shows(model, "Battery", "45%").delta == nil)
+    assert(shows(model, "Battery lasts", "1h 30m").delta == "+30 min")
+    f.options.PowerLife = false
+    assert(card(candidate).vs == nil)
 end)
 
-test("a rod carries both tension numbers and reads fitted and loose tackle", function()
+test("a rod keeps its tension estimate and stock fittings with AllInfo options off", function()
+    allInfo("RodTension", "RodBreaks", "GearLine", "GearHook")
     f.levels.Fishing = 2
     function f.chr:getModData() return { Fishing_IsFirstFishing = true } end
     Fishing = { rods = { ["Base.FishingRod"] = 1.25 }, breakRodReplacement = { ["Base.FishingRod"] = "Base.BrokenRod" },
@@ -162,11 +221,19 @@ test("a rod carries both tension numbers and reads fitted and loose tackle", fun
     shows(model, "Breaks into", "BrokenRod")
     shows(model, "Fitted line wear per tug", "12.5%")
     assert(near(row(model, "Line condition").bar.value, 0.625))
-    shows(model, "Hook", "Unrecognized (bites x0)")
+    shows(model, "Hook", "Unrecognized")
+    shows(model, "Fitted hook bite chance", "x0")
+    for option, label in pairs({ RodTension = "Rod tension", RodBreaks = "Breaks into", GearLine = "Fitted line wear per tug",
+        GearHook = "Fitted hook bite chance" }) do
+        f.options[option] = false
+        assert(not row(card(rod), label), option)
+        f.options[option] = true
+    end
     data.fishing_HookType, data.fishing_LineType = nil, nil
     model = card(rod)
-    shows(model, "Hook", "None (bites x0)")
-    shows(model, "Fitted line wear per tug", "4%")
+    shows(model, "Hook", "None")
+    shows(model, "Holds high tension", "175 ticks")
+    assert(not row(model, "Fitted line wear per tug") and not row(model, "Fitted hook bite chance"))
     assert(data.fishing_HookType == nil and data.fishing_LineType == nil)
     local loose = card(obj({}, { getFullType = "Base.Tackle" }))
     shows(loose, "Line wear per tug", "12.5%")
@@ -174,27 +241,49 @@ test("a rod carries both tension numbers and reads fitted and loose tackle", fun
     shows(loose, "On a rod", "line, frays after about 8 tugs")
 end)
 
-test("bait catch shares use habitat, skill and reeling, while trap compatibility stays independent", function()
+test("bait ranks AllInfo species separately from Second Nature's habitat lines", function()
+    allInfo("BaitFor", "TrapAttracts")
     f.levels.Fishing = 3
     local bait = "Base.Worm"
-    Fishing = { lure = { All = { [bait] = true } }, Utils = { skillSizeLimit = { [3] = 2.2 } }, fishes = {
+    Fishing = { lure = { All = { [bait] = true } }, fishes = {
         { itemType = "Base.Catfish", maxWeight = 2, isRiver = true, lure = { [bait] = 1 } },
         { itemType = "Base.Bass", maxWeight = 2.2, isRiver = true, isPredator = true, lure = { [bait] = 3 } },
         { itemType = "Base.Panfish", maxWeight = 1, isLake = true, lure = { [bait] = 4 } },
         { itemType = "Base.LargePike", maxWeight = 9, isRiver = true, isLake = true, lure = { [bait] = 100 } },
+        { itemType = "Base.Aperch", maxWeight = 9, isRiver = true, lure = { [bait] = 4 } },
     } }
     TrapAnimals = { { type = "bird", baits = { [bait] = 25 } }, { type = "rabbit", baits = {} } }
     local food = obj({ "Food" }, { getFullType = bait, isCooked = false })
+    local mode, equalHabitat = "label", false
+    package.loaded["AutoMindful/Options"] = { foodHover = function() return mode end }
+    AutoMindful = { FoodHover = { bait = function(player, item)
+        assert(player == f.chr and item == food)
+        if item:isCooked() then return { { text = "Cooked, so it is no longer fishing bait." } } end
+        if equalHabitat then return { { text = "While reeling at Fishing 3" }, { text = "Bass 100% (reel)" } } end
+        -- At 2.2 kg the river weights are 3:1, lake has one eligible fish.
+        return { { text = "While reeling at Fishing 3" }, { text = "Rivers: Bass 75% (reel), Catfish 25%" },
+            { text = "Lakes: Panfish 100%" } }
+    end } }
     local model = card(food)
-    -- With the skill gate's maximum 2.2 kg, river weights are 3:1, lake has one fish.
-    shows(model, "Bait for river fish", "While reeling at Fishing 3, Bass 75% (reel only), Catfish 25%")
-    shows(model, "Bait for lake fish", "While reeling at Fishing 3, Panfish 100%")
+    -- AllInfo includes the two heavy fish, ordering the tied 4s by item type.
+    shows(model, "Bait for", "LargePike | Aperch | Panfish")
     shows(model, "As bait", "used up on 80% of catches")
     shows(model, "Attracts", "Bird")
+    assert(not row(model, "Bait by habitat"))
+    f.active["\\SecondNature"] = true
+    local habitats = row(card(food), "Bait by habitat")
+    assert(#habitats.items == 3 and habitats.items[2].text == "Rivers: Bass 75% (reel), Catfish 25%"
+        and habitats.items[3].text == "Lakes: Panfish 100%")
+    equalHabitat = true
+    habitats = row(card(food), "Bait by habitat")
+    assert(#habitats.items == 2 and habitats.items[2].text == "Bass 100% (reel)")
     function food:isCooked() return true end
     model = card(food)
     shows(model, "As bait", "Cooked, no longer fishing bait")
-    assert(not row(model, "Bait for river fish") and not row(model, "Bait for lake fish"))
+    shows(model, "Bait by habitat", "Cooked, so it is no longer fishing bait.")
+    mode, f.options.TrapAttracts, f.options.BaitFor = "off", false, false
+    model = card(food)
+    assert(not row(model, "Bait by habitat") and not row(model, "Bait for") and not row(model, "Attracts"))
 end)
 
 test("seed stage and harvest are distinct, with the stock season gate", function()
@@ -228,12 +317,20 @@ test("seed stage and harvest are distinct, with the stock season gate", function
 end)
 
 test("a favorite book keeps its burn potential while the action is unavailable", function()
+    allInfo("FuelBurn")
     ISCampingMenu = { isValidFuel = function(item) return not item:isFavorite() end }
     local book = obj({ "Literature" }, { getActualWeight = 1, isFavorite = true, hasTag = function(_, tag) return tag == ItemTag.IS_FIRE_FUEL end })
     -- ISCampingMenu.getFuelDurationForItemInHours uses a quarter-hour per weight for literature.
     local model = card(book)
     shows(model, "Fuel potential", "15 min")
     assert(not row(model, "Burns for"))
+    local legacy = obj({ "Literature" }, { getType = "GraphPaper", getFullType = "Base.GraphPaper", getActualWeight = 0.10000000149011612 })
+    campingFuelType = { GraphPaper = 5 / 60 }
+    -- Untagged graph paper gets the five-minute table value. Weight at the
+    -- literature ratio would give only 1.5 minutes.
+    shows(card(legacy), "Fuel potential", "5 min")
+    f.options.FuelBurn = false
+    assert(card(legacy) == nil and card(book) == nil)
 end)
 
 test("both clock classes use ten-minute display buckets and only show a set alarm", function()
@@ -249,11 +346,12 @@ end)
 
 test("animal text uses Husbandry and cheat gates, and compass heading uses the carrying player", function()
     f.words.IGUI_AnimalType_hen, f.words.Tooltip_compass_8 = "Hen", "Compass heading: Northwest."
-    f.levels.Husbandry = 3
+    f.stockPlayer = obj({ "IsoPlayer" }, { getPerkLevel = function(_, perk) assert(perk == Perks.Husbandry); return 3 end })
     local owner = obj({ "IsoPlayer" }, { getDir = "NW" })
+    local holder = obj({ "IsoPlayer" }, {})
     local container = obj({}, { getParent = owner })
     local animal = obj({}, { getAnimalType = "hen", isFemale = true, isHeld = true, getStress = 23.6,
-        getAcceptanceLevel = function(_, player) assert(player == owner); return 36.1 end,
+        getAcceptanceLevel = function(_, player) assert(player == holder); return 36.1 end,
         getAgeText = function(_, cheat, level) assert(level == 3); return cheat and "200 days" or "Adult" end,
         getHealthText = function(_, cheat, level) assert(level == 3); return cheat and "91%" or "Healthy" end,
         getAppearanceText = function(_, cheat) return cheat and "Thin (2)" or "Thin" end })
@@ -266,13 +364,20 @@ test("animal text uses Husbandry and cheat gates, and compass heading uses the c
     shows(model, "Appearance", "Thin")
     assert(not row(model, "Stress") and not row(model, "Acceptance"))
     AnimalContextMenu = { cheat = true }
+    shows(card(item), "Age", "Adult")
+    f.debug, f.core.animalCheat, animal.heldBy = true, true, holder
+    function getNumClassFields(object) assert(object == animal or object == f.core); return 1 end
+    function getClassField(object) return obj({}, { getName = object == animal and "heldBy" or "animalCheat" }) end
+    function getClassFieldVal(object, field) return object[field:getName()] end
     model = card(item)
     shows(model, "Age", "200 days")
     shows(model, "Health", "91%")
     shows(model, "Appearance", "Thin (2)")
     shows(model, "Stress", "24")
     shows(model, "Acceptance", "36")
-    AnimalContextMenu.cheat, f.cheat = false, true
+    animal.heldBy = nil
+    assert(not row(card(item), "Acceptance"))
+    f.core.animalCheat = false
     model = card(item)
     shows(model, "Age", "Adult")
     assert(not row(model, "Stress") and not row(model, "Acceptance"))
@@ -360,12 +465,161 @@ test("LootSense uses the active provider and its palette and tolerates an API er
         Constants = { TAGS = { Keep = { prefix = "[K]", color = { r = 0.4, g = 1, b = 0.5 } } } } }
     assert(not row(card(item), "LootSense tag"))
     f.active.LootSenseStorage = true
-    local tag = shows(card(item), "LootSense tag", "[K] Keep")
+    local tag = shows(card(item), "LootSense tag", "[K] Tag: Keep")
     assert(tag.valueTone.r == 0.4 and tag.valueTone.g == 1 and tag.valueTone.b == 0.5)
     LootSense.API.getItemTag = function() error("Unavailable") end
     assert(not row(card(item), "LootSense tag"))
     LootSense = nil
     assert(not row(card(item), "LootSense tag"))
+end)
+
+test("a bag label and favorite come from its inventory snapshot and use the label palette", function()
+    local inside = obj({}, {})
+    local bag = obj({ "InventoryItem", "InventoryContainer" }, { getInventory = inside, getCapacity = 15 })
+    local reads = 0
+    LootSense = { API = {
+        getContainerSnapshot = function(container)
+            assert(container == inside)
+            reads = reads + 1
+            return { label = "Medical", favorite = true }
+        end,
+        getLabelColor = function(label)
+            assert(label == "Medical")
+            return { r = 1, g = 0.45, b = 0.45 }
+        end,
+    } }
+    assert(not row(card(bag), "Storage label") and reads == 0)
+    f.active["\\LootSenseStorage"] = true
+    local model = card(bag)
+    local label = shows(model, "Storage label", "Medical")
+    assert(label.valueTone.r == 1 and label.valueTone.g == 0.45 and label.valueTone.b == 0.45)
+    shows(model, "Favorite storage", "Yes")
+    assert(reads == 1)
+    LootSense.API.getContainerSnapshot = function() error("Unavailable") end
+    model = card(bag)
+    assert(not row(model, "Storage label") and not row(model, "Favorite storage"))
+end)
+
+test("stock title and weight account for equipped, fake equipped, attached and animal items", function()
+    local item = obj({ "InventoryItem", "DrainableComboItem" }, {
+        getFullType = "Base.Inhaler", getDisplayName = "Inhaler", getCurrentUses = 0, getMaxUses = 25,
+        getName = function(_, player) assert(player == f.chr); return "Inhaler (Empty)" end,
+        getUnequippedWeight = 0.5, getEquippedWeight = 0.15, getHotbarEquippedWeight = 0.35, getAttachedSlot = 0,
+    })
+    local model = card(item)
+    assert(model.title == "Inhaler (Empty)")
+    shows(model, "Weight", "0.35 (0.5 unattached)")
+    function item:isFakeEquipped() return true end
+    shows(card(item), "Weight", "0.15 (0.5 unequipped)")
+    local other = obj({ "InventoryItem", "DrainableComboItem" }, {
+        getFullType = "Base.Inhaler", getUnequippedWeight = 0.3, getEquippedWeight = 0.09, isEquipped = true,
+    })
+    model = Stats.card(item, f.chr, { against = other })
+    assert(shows(model, "Weight", "0.15 (0.5 unequipped)").delta == "+0.2")
+    function item:isFakeEquipped() return false end
+    function item:isEquipped() return true end
+    shows(card(item), "Weight", "0.15 (0.5 unequipped)")
+    function item:isEquipped() return false end
+    function item:getAttachedSlot() return -1 end
+    shows(card(item), "Weight", "0.5 (0.15 equipped)")
+    local rabbit = obj({ "InventoryItem", "AnimalInventoryItem" }, {
+        getAnimal = obj({}, { getAnimalType = "rabbit" }), getWeight = 3.2,
+        getUnequippedWeight = 1, getHotbarEquippedWeight = 0.7, getAttachedSlot = 0,
+    })
+    shows(card(rabbit), "Weight", "3.2")
+    local light = obj({ "InventoryItem" }, { getItemCapacity = 1, getMaxCapacity = 1, getUnequippedWeight = 0.001 })
+    shows(card(light), "Weight", "0.01")
+end)
+
+test("the card model reads the current localized NeatUI source and native stack weight", function()
+    local light = obj({ "InventoryItem", "DrainableComboItem" }, { getCurrentUses = 3, getMaxUses = 4 })
+    local hover = { stackWeight = 0.004, where = "Dans : Caisse, Réfrigérateur" }
+    NeatInventory = { enabled = true }
+    assert(not row(Stats.card(light, f.chr, hover), "Inventory source"))
+    f.active["\\NeatUI_Inventory"] = true
+    local model = Stats.card(light, f.chr, hover)
+    shows(model, "Inventory source", "Dans : Caisse, Réfrigérateur")
+    shows(model, "Stack encumbrance", "0.01")
+    NeatInventory.enabled = false
+    assert(not row(Stats.card(light, f.chr, hover), "Inventory source"))
+end)
+
+test("generic modifier and extra-item rows apply outside the clothing and food classes", function()
+    local item = obj({ "InventoryItem" }, { getVisionModifier = 0.75, getHearingModifier = 0.800000011920929,
+        getDiscomfortModifier = -0.125, getExtraItems = list({ "Base.Screwdriver", "Base.Screws", "Base.Screws" }) })
+    local model = card(item)
+    assert(shows(model, "Vision impairment", "25%").valueTone == "bad")
+    shows(model, "Hearing impairment", "20%")
+    assert(shows(model, "Discomfort", "-12.5%").valueTone == "good")
+    shows(model, "Ingredients", "Screwdriver, Screws x2")
+end)
+
+test("general diagnostics respect report mode, debug options, admin and mod provenance", function()
+    f.words.Sandbox_MechanicsLootNew = "Mechanics"
+    local clothing = { mame = "ClothingDefinition" }
+    function getNumClassFields(object) assert(object == clothing); return 1 end
+    function getClassField() return obj({}, { getName = "mame" }) end
+    function getClassFieldVal(object, field) return object[field:getName()] end
+    function getModInfoByID(id)
+        assert(id == "\\Prior")
+        return obj({}, { getName = "Previous Mod" })
+    end
+    local item = obj({ "InventoryItem", "Key" }, {
+        getFullType = "Base.Key1", getType = "Key1", getTooltip = "Door key", getLootType = "Mechanics",
+        getActualWeight = 0.1, getWeight = 0.2, getEquippedWeight = 0.3, getUnequippedWeight = 0.4, getContentsWeight = 0.5,
+        getKeyId = 616, getID = 9001, getRegistry_id = 243, getClothingItem = clothing, isVanilla = false,
+        getModName = "Current Mod", getModID = "\\Current", getScriptItem = obj({}, {
+            getLoadedScriptBodies = list({ "pz-vanilla", "item Key1 {}", "\\Prior", "item Key1 {}", "\\Prior", "item Key1 {}",
+                "\\Current", "item Key1 {}" }),
+        }),
+    })
+    local model = card(item)
+    assert(not row(model, "Loot category") and not row(model, "Key ID") and not row(model, "Item report"))
+    f.admin, f.report, f.showMod = true, true, true
+    model = card(item)
+    shows(model, "Loot category", "Mechanics")
+    shows(model, "Item report", "Base.Key1")
+    shows(model, "Mod", "Current Mod")
+    shows(model, "Overridden definitions", "Project Zomboid, Previous Mod")
+    assert(not row(model, "Key ID") and not row(model, "getActualWeight()"))
+    f.admin, f.debug = false, true
+    assert(not row(card(item), "Loot category") and not row(card(item), "Key ID"))
+    f.tooltipInfo = true
+    model = card(item)
+    for label, expected in pairs({ ["Key ID"] = "616", ["Item ID"] = "9001", ["Dictionary ID"] = "243",
+        ["Clothing item"] = "ClothingDefinition", ["Loot category"] = "Mechanics", ["getActualWeight()"] = "0.1",
+        ["getWeight()"] = "0.2", ["getEquippedWeight()"] = "0.3", ["getUnequippedWeight()"] = "0.4", ["getContentsWeight()"] = "0.5" }) do
+        shows(model, label, expected)
+    end
+    local ordinary = obj({ "InventoryItem" }, { getType = "Hammer", getTooltip = "Tool", getKeyId = -1 })
+    assert(not row(card(ordinary), "Key ID"))
+    local knob = obj({ "InventoryItem" }, { getType = "Doorknob", getTooltip = "Fitting", getKeyId = 617 })
+    shows(card(knob), "Key ID", "617")
+    assert(card(obj({ "InventoryItem" }, { getID = 42, getLootType = "Mechanics" })) == nil)
+end)
+
+test("food, rod and generic item cards print fatigue and repairs once", function()
+    Fishing = { rods = { ["Base.FishingRod"] = 1 } }
+    local cases = {
+        { obj({ "InventoryItem", "Food" }, { getFatigueChange = -0.125 }), { Fatigue = "-12" } },
+        { obj({ "InventoryItem", "HandWeapon" }, { getFullType = "Base.FishingRod", getHaveBeenRepaired = 2,
+            hasTimesHeadRepaired = true, getTimesHeadRepaired = 3 }), { ["Handle repaired"] = "2 times", ["Head repaired"] = "3 times" } },
+        { obj({ "InventoryItem" }, { getTooltip = "Tool", getFatigueChange = -0.125, getHaveBeenRepaired = 2 }),
+            { Fatigue = "-12.5%", Repaired = "2" } },
+    }
+    for _, case in ipairs(cases) do
+        local model = card(case[1], true)
+        local seen = {}
+        for _, group in ipairs(model.groups) do
+            for _, entry in ipairs(group.rows) do
+                assert(not seen[entry.label], "Repeated row: " .. entry.label)
+                seen[entry.label] = true
+            end
+        end
+        for label, expected in pairs(case[2]) do shows(model, label, expected) end
+    end
+    local rod = card(cases[2][1], true)
+    assert(not row(rod, "Handle repairs") and not row(rod, "Head repairs"))
 end)
 
 print(passed .. " misc item card cases passed")
