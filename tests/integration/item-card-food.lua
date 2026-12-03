@@ -153,7 +153,7 @@ test("freshness follows the grid, keeps the cold-storage rate while thawed, and 
 
     f.worldHour = 24
     c = model(apple)
-    reads(c, "Stale in", "24h")
+    reads(c, "Stale in", "1 day")
     reads(c, "Rotten in", "3 days")
     apple.getAge = function() return 2 end
     c = model(apple)
@@ -296,13 +296,13 @@ test("LootBox's own countdowns ignore AllInfo's food switches; only the warm-up 
     local function cooks() return row(model(steak), "Cooked in") end
     local function burns() return row(model(steak), "Burnt in") end
     -- Every AllInfo food switch reads off, and LootBox's forecasts that came before AllInfo still show.
-    assert(stale().text == "24h" and rots().text == "3 days")
+    assert(stale().text == "1 day" and rots().text == "3 days")
     -- 10 to past 20 at 3 / 1.5 = 2 a minute takes 6 ticks; no warm-up without CookingWarmUp.
     assert(cooks().text == "6 min at 200 C")
     options.FoodStale, options.FoodRots, options.FoodCooking, options.FoodBurning = true, true, true, true
-    assert(stale().text == "24h" and rots().text == "3 days" and cooks().text == "6 min at 200 C")
+    assert(stale().text == "1 day" and rots().text == "3 days" and cooks().text == "6 min at 200 C")
     options.FoodStale, options.FoodRots, options.FoodCooking, options.FoodBurning = false, false, false, false
-    assert(stale().text == "24h" and rots().text == "3 days" and cooks().text == "6 min at 200 C")
+    assert(stale().text == "1 day" and rots().text == "3 days" and cooks().text == "6 min at 200 C")
     options.CookingWarmUp = true
     assert(cooks().text == "10 min at 200 C incl. about 4 min warm-up")
     steak.isCooked = function() return true end
@@ -613,7 +613,7 @@ test("equal food comparisons keep the same Shift rule as the other card rows", f
     local b = food({ getDisplayName = "Apple", getHungerChange = -0.2, getAge = 0, getOffAge = 2, getOffAgeMax = 4 })
     local c = Stats.card(a, f.chr, { against = b })
     assert(c.folded > 0 and not row(c, "Hunger"))
-    assert(reads(c, "Stale in", "24h").delta == "-24h", "one day less before going stale")
+    assert(reads(c, "Stale in", "1 day").delta == "-1 day", "one day less before going stale")
     reads(Stats.card(a, f.chr, { against = b, all = true }), "Hunger", "-20")
     b.getHungerChange = function() return -0.24 end
     c = Stats.card(a, f.chr, { against = b })

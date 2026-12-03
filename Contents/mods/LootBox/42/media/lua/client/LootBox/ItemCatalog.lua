@@ -99,7 +99,7 @@ function Catalog.number(value)
 end
 
 -- A span of minutes as a clock reads it: "45 min", "12h 50m".
--- Two days and more read in days and whole hours, as the user's mods show them
+-- A day and more read in days and whole hours, as the user's mods show them
 -- (Second Nature's clock): "4d 23h" for 4 days 23 hours 30 minutes.
 function Catalog.days(minutes)
     local hours = math.floor(math.floor(minutes + 0.5) / 60)
@@ -130,11 +130,11 @@ local units = {
     times = function(v) return "x" .. Catalog.number(v) end,
     hits = function(v) return Catalog.number(v) .. (v == 1 and " hit" or " hits") end,
     minutes = function(v)
-        if v >= 48 * 60 then return Catalog.days(v) end
+        if v >= 24 * 60 then return Catalog.days(v) end
         return Catalog.clock(v)
     end,
     hours = function(v)
-        if v >= 48 then return Catalog.days(v * 60) end
+        if v >= 24 then return Catalog.days(v * 60) end
         return Catalog.clock(v * 60)
     end,
     days = function(v) return Catalog.number(v) .. (v == 1 and " day" or " days") end,

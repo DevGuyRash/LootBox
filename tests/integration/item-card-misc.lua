@@ -300,7 +300,7 @@ test("seed stage and harvest are distinct, with the stock season gate", function
     local seed = obj({}, { getFullType = "Base.CropSeed" })
     local model = card(seed)
     -- 48 hours / 2 = one day per stage, four stages = four days to harvest.
-    shows(model, "Growth stage", "24h")
+    shows(model, "Growth stage", "1 day")
     shows(model, "Grows in", "4 days")
     shows(model, "Sow in", "April, May, August")
     shows(model, "Best months", "May")
@@ -309,7 +309,7 @@ test("seed stage and harvest are distinct, with the stock season gate", function
     AllInfo = { enabled = function(option) return option == "SeedGrow" or option == "SeedMonths" end }
     f.active.AllInfo = true
     model = card(seed)
-    shows(model, "Growth stage", "24h")
+    shows(model, "Growth stage", "1 day")
     shows(model, "Sow in", "April, May, August")
     assert(not row(model, "Best months") and not row(model, "Grows in"))
     AllInfo.enabled = function(option) return option == "SeedMonths" end

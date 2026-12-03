@@ -894,7 +894,8 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
     assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
     assert(Catalog.format(49, "hours") == "2d 1h")
-    assert(Catalog.format(47, "hours") == "47h")
+    assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, as Second Nature's and AllInfo's clocks switch")
+    assert(Catalog.format(23, "hours") == "23h")
     -- Rounded down, as AllInfo's "Burn time 7 minutes" counts 7.5 minutes.
     assert(Catalog.format(7.5, "minutes") == "7 min")
     assert(Catalog.format(12 * 60 + 50.9, "minutes") == "12h 50m")
