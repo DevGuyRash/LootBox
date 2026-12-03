@@ -35,7 +35,11 @@ local function marker() return {
 function getWorldMarkers() return f.markers end
 ISToolTipInv = {render = function(tip) tip.rendered = (tip.rendered or 0) + 1 end}
 -- The item card beside the tooltip has its own suite; here it only records being asked.
-package.loaded["LootBox/ItemCard"] = {show = function(tip, owner) tip.cards = (tip.cards or 0) + 1; tip.cardOwner = owner end,
+package.loaded["LootBox/ItemCard"] = {show = function(tip, owner)
+        tip.cards = (tip.cards or 0) + 1; tip.cardOwner = owner
+        if tip.cardFails then return nil end -- as Log.guard returns when drawing throws
+        return true
+    end,
     replaces = function(tip) return tip.cardReplaces == true end, forget = function() end, install = function() end}
 function getMouseX() return 200 end
 function getMouseY() return 150 end
@@ -232,18 +236,29 @@ test("where the card stands in for the tooltip, the tooltip is not drawn and the
     function tip:drawText(text) self.text = text end
     ISContextMenu = {instance = {visibleCheck = false}}
     ISToolTipInv.render(tip)
-    -- ISToolTipInv.render puts the tooltip 24 past the pointer; the card takes that spot, with no tooltip under it.
+    -- ISToolTipInv.render keeps its tooltip off the 48-pixel square around the pointer (adjustPositionToAvoidOverlap
+    -- with x - 48, y - 48 from 24 past it); the stand-in is that square, so the card goes beside it, not over the pointer.
     assert(not tip.rendered, "the game's tooltip is not drawn")
-    assert(tip.cards == 1 and tip.x == 224 and tip.y == 174 and tip.width == 0 and tip.height == 0)
+    assert(tip.cards == 1 and tip.x == 176 and tip.y == 126 and tip.width == 48 and tip.height == 48 and not tip.lootBoxUp)
     assert(tip.text == "Goes to Pantry", "LootBox's own lines still show")
     -- A tooltip its owner placed stays where it was put.
     tip.followMouse, tip.x, tip.y = false, 40, 60
     ISToolTipInv.render(tip)
-    assert(tip.x == 40 and tip.y == 60 and not tip.rendered)
+    assert(tip.x == 40 and tip.y == 60 and tip.width == 0 and not tip.rendered and not tip.lootBoxUp)
+    -- A controller's tooltip hangs above its window from the anchor; the card is told to hang too.
+    tip.anchorBottomLeft = {x = 300, y = 400}
+    ISToolTipInv.render(tip)
+    assert(tip.x == 300 and tip.y == 400 and tip.lootBoxUp == true and not tip.rendered)
+    tip.anchorBottomLeft, tip.followMouse = nil, true
+    -- A card that fails to draw leaves the game's tooltip, not nothing.
+    tip.cardFails = true
+    ISToolTipInv.render(tip)
+    assert(tip.rendered == 1, "the tooltip draws when the card cannot")
+    tip.cardFails = nil
     -- Where the card cannot stand in, the game's tooltip draws as before, with the card beside it.
     tip.cardReplaces, tip.width, tip.height = false, 100, 50
     ISToolTipInv.render(tip)
-    assert(tip.rendered == 1 and tip.cards == 3)
+    assert(tip.rendered == 2 and not tip.lootBoxUp)
 end)
 
 test("NeatUI draws the lines itself, unless another mod draws that tooltip without it", function()

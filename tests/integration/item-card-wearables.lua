@@ -34,7 +34,8 @@ BloodBodyPartType = { Torso_Upper = "Torso_Upper" }
 local function corpseRate(count) return math.max(0, math.min(count, 25) - 5) * (0.0015 * 0.07) end
 BodyDamage = { getSicknessFromCorpsesRate = corpseRate }
 package.loaded["LootBox/Log"] = { guard = function(_, run, ...) return run(...) end }
-package.loaded["LootBox/App"] = { preference = function() return true end }
+-- These cases look at the card beside the tooltip, where unchanged rows fold until Shift.
+package.loaded["LootBox/App"] = { preference = function(key) return key ~= "itemCardOnly" end }
 package.loaded["LootBox/UIKit"] = {
     LINE = 10, FONT = "small", colors = setmetatable({}, { __index = function()
         return { r = 1, g = 1, b = 1, a = 1 }

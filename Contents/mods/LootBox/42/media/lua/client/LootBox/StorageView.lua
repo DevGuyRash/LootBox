@@ -187,19 +187,22 @@ function View.measure(tip, boxes)
     tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = below, above, left, right
 end
 
--- Where the game puts its tooltip (ISToolTipInv.render): beside the pointer, or
--- where its owner placed it. The card stands in for it there, so it has no size.
+-- Where the game puts its tooltip (ISToolTipInv.render), for the card to stand in.
+-- Beside the pointer, the stand-in is the square the game keeps its tooltip off
+-- (24 each way around the pointer), so the card never covers it. Placed by its
+-- owner, it has no size; hanging above its window (a controller's), the card hangs too.
 function View.standIn(tip)
-    local x, y = getMouseX() + 24, getMouseY() + 24
+    local x, y, size = getMouseX() - 24, getMouseY() - 24, 48
     if not tip.followMouse then
-        x, y = tip:getX(), tip:getY()
+        x, y, size = tip:getX(), tip:getY(), 0
         if tip.anchorBottomLeft then x, y = tip.anchorBottomLeft.x, tip.anchorBottomLeft.y end
     end
     tip:setX(x)
     tip:setY(y)
-    tip:setWidth(0)
-    tip:setHeight(0)
-    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = 0, 0, 0, 0
+    tip:setWidth(size)
+    tip:setHeight(size)
+    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = size, 0, 0, size
+    tip.lootBoxUp = not tip.followMouse and tip.anchorBottomLeft ~= nil
 end
 
 -- Tooltip replacements load after LootBox, so this waits until the game starts,
@@ -226,13 +229,15 @@ local function hookTooltip()
         if self.lootBoxRendering then return inner(self, ...) end
         -- In place of the tooltip: the card and LootBox's lines go where it would have
         -- been, and nothing else draws it.
-        local owner = ownerOf(self)
+        -- If the card fails to draw, the tooltip draws after all.
+        local owner, linesDrawn = ownerOf(self), false
         if Log.guard("ItemCard.replaces", ItemCard.replaces, self, owner) == true then
             View.standIn(self)
             Log.guard("StorageView.tooltip", drawBelow, self)
-            Log.guard("ItemCard.tooltip", ItemCard.show, self, owner)
-            return
+            if Log.guard("ItemCard.tooltip", ItemCard.show, self, owner) == true then return end
+            linesDrawn = true
         end
+        self.lootBoxUp = nil
         self.lootBoxRendering, self.lootBoxDrawn = true, nil
         -- Another mod may draw its own box beside the tooltip, which the tooltip's
         -- size does not count. Every box drawn while it renders is noted, then
@@ -251,7 +256,7 @@ local function hookTooltip()
         View.measure(self, boxes)
         self.lootBoxRendering = nil
         if not ok then error(failure, 0) end
-        if not self.lootBoxDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end
+        if not self.lootBoxDrawn and not linesDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end
         Log.guard("ItemCard.tooltip", ItemCard.show, self, ownerOf(self))
     end
     View.wrapper = render

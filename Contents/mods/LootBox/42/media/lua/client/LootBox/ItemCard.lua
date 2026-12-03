@@ -171,12 +171,15 @@ function Card.place(tip, layout)
     local function clampX(x) return math.max(-ax, math.min(screenW - ax - w, x)) end
     local function clampY(y) return math.max(-ay, math.min(screenH - ay - h, y)) end
     local function fits(x, y) return ax + x >= 0 and ay + y >= 0 and ax + x + w <= screenW and ay + y + h <= screenH end
-    for _, spot in ipairs({
+    local spots = {
         { right + Card.GAP, clampY(0) },
         { clampX(0), top - h - Card.GAP },
         { left - w - Card.GAP, clampY(0) },
         { clampX(0), bottom + Card.GAP },
-    }) do
+    }
+    -- Standing in for a tooltip that hangs above its window (a controller's), the card hangs above it too.
+    if tip.lootBoxUp then table.insert(spots, 1, table.remove(spots, 2)) end
+    for _, spot in ipairs(spots) do
         if fits(spot[1], spot[2]) then return spot[1], spot[2] end
     end
     return clampX(right + Card.GAP), clampY(0)
@@ -256,20 +259,21 @@ end
 -- The card for what a tooltip shows, made again at most every CACHE_MS or
 -- when the item, the hands or Shift change.
 local known = {}
-function Card.model(item, playerIndex, stackWeight)
+function Card.model(item, playerIndex, stackWeight, standalone)
     local chr = getSpecificPlayer(playerIndex)
     if not chr then return nil end
     local all, now = shift(), getTimestampMs()
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
-        and known.secondary == secondary and known.stack == stackWeight and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
+        and known.secondary == secondary and known.stack == stackWeight and known.standalone == standalone
+        and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
         return known.model, known.layout
     end
     -- Kept before it is made, so an item the card cannot read fails once a
     -- half second rather than every frame.
     known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stack = stackWeight,
-        stamp = now }
-    local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight })
+        standalone = standalone, stamp = now }
+    local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight, standalone = standalone })
     known.model = model
     known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2, getCore():getScreenWidth() - Card.GAP * 2) or nil
     return known.model, known.layout
@@ -283,12 +287,15 @@ local function cardFor(tip, playerIndex)
     -- The pane hands the game's tooltip the weight of the stack under the pointer.
     local native = tip.tooltip
     local stack = native and native.getWeightOfStack and native:getWeightOfStack() or nil
-    return Card.model(tip.item, playerIndex, stack)
+    return Card.model(tip.item, playerIndex, stack, App.preference("itemCardOnly") ~= false)
 end
 
+-- True once the card is drawn.
 function Card.show(tip, playerIndex)
     local model, layout = cardFor(tip, playerIndex)
-    if model then Card.draw(tip, model, layout) end
+    if not model then return false end
+    Card.draw(tip, model, layout)
+    return true
 end
 
 -- Every line the game's tooltip has for this item is on the card, but for what the

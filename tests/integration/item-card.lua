@@ -576,7 +576,43 @@ test("the card stands in for the tooltip only where it has every line the toolti
     assert(not Card.replaces(tooltip(axe()), 0), "no card at all: the game's tooltip")
 end)
 
+test("standing in for the tooltip, a compared card folds nothing, since the tooltip wrote every line", function()
+    f.primary = bat()
+    -- Beside the tooltip, rows that read the same as the bat's fold until Shift.
+    f.preferences.itemCardOnly = false
+    local beside = Stats.card(axe(), f.chr, { standalone = false })
+    assert(beside.folded and beside.folded > 0, "some rows read the same as the bat's")
+    local standing = Stats.card(axe(), f.chr, { standalone = true })
+    assert(not standing.folded or standing.folded == 0, "nothing folds when the card is the only tooltip")
+    -- Nor is a long list cut: the game's tooltip lists every recipe a magazine teaches.
+    local names = {}
+    for i = 1, 9 do names[i] = "Gun" .. i end
+    local users = Links.users
+    Links.users = function() return names end
+    local round = obj({ "InventoryItem" }, { getFullType = "Base.Round" })
+    assert(#row(Stats.card(round, f.chr, { standalone = true }), "Fits").items == 9)
+    assert(#row(Stats.card(round, f.chr, {}), "Fits").items == 6, "beside the tooltip it shows its first few")
+    Links.users = users
+    -- The card the tooltip shows is built the way the setting says.
+    f.preferences.itemCardOnly = nil
+    f.now = f.now + Card.CACHE_MS
+    local model = Card.model(axe(), 0, nil, true)
+    assert(not model.folded or model.folded == 0)
+end)
+
+test("a card standing in for a controller's tooltip hangs above its window, as the tooltip did", function()
+    local tip = tooltip(axe(), 100, 500, 0, 0)
+    tip.lootBoxUp = true
+    local layout = { width = 200, height = 120 }
+    local x, y = Card.place(tip, layout)
+    assert(y == -120 - Card.GAP and x == 0, "above the anchor, not over the window below it")
+    tip.lootBoxUp = nil
+    x, y = Card.place(tip, layout)
+    assert(x == Card.GAP and y == 0, "otherwise to the right first")
+end)
+
 test("holding Shift draws the folded rows, and the card is made again only when something changes", function()
+    f.preferences.itemCardOnly = false -- beside the tooltip, where unchanged rows fold
     f.primary = axe()
     local hovered = axe()
     local tip = tooltip(hovered)
@@ -848,9 +884,16 @@ test("lists are one entry a line, what is yours first, and a long one shows its 
     assert(#fits.items == 6 and fits.items[1].text == "Gun7 (yours)" and fits.items[1].tone == "good")
     assert(fits.items[6].text == "+4 more" and Stats.card(round, f.chr, {}).folded == 4)
     assert(#row(Stats.card(round, f.chr, { all = true }), "Fits").items == 9)
+    -- Beside the tooltip the drawn card cuts it too; standing in for the tooltip it lists all nine.
+    f.preferences.itemCardOnly = false
     local tip = tooltip(round)
     Card.show(tip, 0)
     assert(shows(tip, "Gun7 (yours)") and shows(tip, "+4 more"))
+    f.preferences.itemCardOnly = nil
+    f.now = f.now + Card.CACHE_MS
+    local alone = tooltip(round)
+    Card.show(alone, 0)
+    assert(shows(alone, "Gun9") and not shows(alone, "+4 more"))
     Links.users = users
 end)
 
