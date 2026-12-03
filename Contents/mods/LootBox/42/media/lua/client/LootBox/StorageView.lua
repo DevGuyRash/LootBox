@@ -164,12 +164,17 @@ local function drawBelow(tip)
     end
 end
 
--- Tooltip replacements load after LootBox, so this waits until the game starts.
+-- Tooltip replacements load after LootBox, so this waits until the game starts,
+-- and looks again on the first tick. A mod that wraps the tooltip at game start
+-- after LootBox and draws some tooltips itself without calling what it wraps
+-- (Second Nature's full food tooltip) would otherwise hide the card, so LootBox
+-- wraps again outside it. Only the outermost LootBox layer draws, after
+-- everything inside it.
 local function hookTooltip()
-    if View.hooked or not ISToolTipInv then return end
-    View.hooked = true
-    local neat = NeatInventory and NeatInventory.enabled and NeatInventory.Tooltip
+    if not ISToolTipInv or ISToolTipInv.render == View.wrapper then return end
+    local neat = not View.neatHooked and NeatInventory and NeatInventory.enabled and NeatInventory.Tooltip
     if neat and type(neat.extraLines) == "function" then
+        View.neatHooked = true
         local extra = neat.extraLines
         function neat.extraLines(tip, ...)
             local result = extra(tip, ...)
@@ -179,13 +184,18 @@ local function hookTooltip()
         end
     end
     -- Another mod may draw some tooltips itself, without NeatUI's lines.
-    local render = ISToolTipInv.render
-    function ISToolTipInv:render(...)
-        self.lootBoxDrawn = nil
-        render(self, ...)
+    local inner = ISToolTipInv.render
+    local function render(self, ...)
+        if self.lootBoxRendering then return inner(self, ...) end
+        self.lootBoxRendering, self.lootBoxDrawn = true, nil
+        local ok, failure = pcall(inner, self, ...)
+        self.lootBoxRendering = nil
+        if not ok then error(failure, 0) end
         if not self.lootBoxDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end
         Log.guard("ItemCard.tooltip", ItemCard.show, self, ownerOf(self))
     end
+    View.wrapper = render
+    ISToolTipInv.render = render
 end
 
 -- Show me ------------------------------------------------------------------
@@ -244,7 +254,14 @@ end
 
 function View.install()
     Events.OnRefreshInventoryWindowContainers.Add(function(page, phase) Log.guard("StorageView.containers", View.refreshContainers, page, phase) end)
-    Events.OnGameStart.Add(hookTooltip)
+    local function settle()
+        Events.OnTick.Remove(settle)
+        hookTooltip()
+    end
+    Events.OnGameStart.Add(function()
+        hookTooltip()
+        if Events.OnTick then Events.OnTick.Add(settle) end
+    end)
     ItemCard.install()
 end
 
