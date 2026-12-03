@@ -108,9 +108,11 @@ function Catalog.days(minutes)
     return d .. "d " .. h .. "h"
 end
 
+-- Whole minutes, rounded down as the user's mods count them (AllInfo, Second
+-- Nature): 7.5 minutes reads "7 min".
 function Catalog.clock(minutes)
     if minutes < 1 then return Catalog.number(minutes) .. " min" end
-    local total = math.floor(minutes + 0.5)
+    local total = math.floor(minutes + 1e-6)
     local h, m = math.floor(total / 60), total % 60
     if h == 0 then return m .. " min" end
     if m == 0 then return h .. "h" end

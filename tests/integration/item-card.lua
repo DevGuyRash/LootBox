@@ -842,6 +842,10 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
     assert(Catalog.format(49, "hours") == "2d 1h")
     assert(Catalog.format(47, "hours") == "47h")
+    -- Rounded down, as AllInfo's "Burn time 7 minutes" counts 7.5 minutes.
+    assert(Catalog.format(7.5, "minutes") == "7 min")
+    assert(Catalog.format(12 * 60 + 50.9, "minutes") == "12h 50m")
+    assert(Catalog.format(30, "minutes") == "30 min")
     -- The pane hands the game's tooltip the stack weight; the card reads it from there.
     local seen
     local model = Card.model
