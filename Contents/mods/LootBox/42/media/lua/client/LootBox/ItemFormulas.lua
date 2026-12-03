@@ -952,10 +952,16 @@ function F.scriptNumber(item, key)
     if cached ~= nil then return cached or nil end
     local found = false
     local bodies = call(script, "getLoadedScriptBodies")
+    local field = "^%s*" .. key:lower() .. "%s*=%s*(%S+)%s*$"
     for i = (bodies and bodies:size() or 0) - 1, 1, -2 do
-        local body = "{" .. tostring(bodies:get(i)):lower():gsub("/%*.-%*/", "")
-        for value in body:gmatch("[{,]%s*" .. key:lower() .. "%s*=%s*([^,}%s]+)") do
-            found = tonumber(value) or found
+        local body = tostring(bodies:get(i)):lower():gsub("/%*.-%*/", ""):match("%b{}")
+        if body then
+            -- Item.Load treats nested blocks separately from item fields.
+            body = body:sub(2, -2):gsub("%b{}", ",")
+            for entry in body:gmatch("([^,]*),") do
+                local value = entry:match(field)
+                if value then found = tonumber((value:gsub("[fd]$", ""))) or found end
+            end
         end
         if found then break end
     end

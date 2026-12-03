@@ -59,8 +59,8 @@ local function fixture()
     }
     Card.forget()
 end
-local function wear(item)
-    f.worn[#f.worn + 1] = { getItem = function() return item end, getLocation = function() return item:getBodyLocation() end }
+local function wear(item, location)
+    f.worn[#f.worn + 1] = { getItem = function() return item end, getLocation = function() return location or item:getBodyLocation() end }
 end
 local function clothing(fields)
     return obj({ "InventoryItem", "Clothing" }, fields)
@@ -170,8 +170,9 @@ test("a bag uses effective capacity and its own fluid-inclusive load, and previe
         content("Rope"), content("Hammer"), content("Inhaler (Empty)", "Inhaler"), content("Inhaler"),
     }), getContentsWeight = 4 })
     local script = obj({}, { getLoadedScriptBodies = list({
-        "base/container.txt", "{ RunSpeedModifier = 0.97, CombatSpeedModifier = 0.95, }",
-        "override/container.txt", "{ /* CombatSpeedModifier = 0.2, */ runspeedmodifier = 0.9, }",
+        "base/container.txt", "item Bag_Schoolbag { RunSpeedModifier = 0.97, CombatSpeedModifier = 0.95f, }",
+        "override/container.txt", "item Bag_Schoolbag { /* CombatSpeedModifier = 0.2, */ runspeedmodifier = 0.9, "
+            .. "component FluidContainer { Capacity = 6, RunSpeedModifier = 0.5, } }",
     }) })
     local pack = obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = "School Bag",
         getCapacity = 18, getEffectiveCapacity = function(_, chr) assert(chr == f.chr); return 20 end,
@@ -190,6 +191,25 @@ test("a bag uses effective capacity and its own fluid-inclusive load, and previe
     drawn = hover(pack)
     assert(drawn["Water Bottle"] and drawn["Saw"] and not drawn["+3 more"])
     assert(#row(pack, "Contents").items == 8)
+end)
+
+test("a replacement bag folds the same contents and shows a changed preview", function()
+    local function bag(name, contents)
+        local item = obj({ "InventoryItem" }, { getName = contents })
+        local inside = obj({}, { getItems = list({ item }) })
+        return obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = name,
+            getCapacity = 15, getEffectiveCapacity = 15, canBeEquipped = "base:back", getItemContainer = inside })
+    end
+    wear(bag("School Bag", "Hammer"), "base:back")
+    local same = bag("Duffel Bag", "Hammer")
+    local drawn = hover(same)
+    assert(drawn["vs School Bag"] and not drawn["Contents"] and not drawn["Hammer"])
+    f.shift = true
+    drawn = hover(same)
+    assert(drawn["Contents"] and drawn["Hammer"])
+    f.shift = false
+    drawn = hover(bag("Duffel Bag", "Saw"))
+    assert(drawn["Contents"] and drawn["Saw"])
 end)
 
 test("fitted filter charge, remaining life and corpse count refresh without draining the filter", function()

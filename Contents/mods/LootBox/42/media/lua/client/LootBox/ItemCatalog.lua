@@ -536,7 +536,12 @@ add { id = "carried", group = CARRY, kind = "bag", label = "Weight on you", shor
     value = F.bagCarried, unit = "weight", better = -1, weight = 2 }
 add { id = "bagBlood", group = DURABILITY, kind = "bag", label = text("Tooltip_clothing_bloody", "Bloody"),
     value = F.bagBlood, unit = "share", neutral = 0, bar = 1, minor = true }
-add { id = "bagContents", group = CARRY, kind = "bag", label = "Contents", value = F.bagContents, list = true }
+add { id = "bagContents", group = CARRY, kind = "bag", label = "Contents", value = F.bagContents, list = true,
+    equal = function(a, b)
+        if #a ~= #b then return false end
+        for i, item in ipairs(a) do if item.text ~= b[i].text then return false end end
+        return true
+    end }
 
 -- Food -------------------------------------------------------------------
 
