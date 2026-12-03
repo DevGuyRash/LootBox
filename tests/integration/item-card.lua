@@ -448,10 +448,10 @@ test("a skill book says what it teaches, its XP boost, the time left to read it,
     local book = obj({ "InventoryItem", "Literature" }, { getSkillTrained = "Carpentry", getLvlSkillTrained = 1, getMaxLevelTrained = 2,
         getNumberOfPages = 220, getFullType = "Base.BookCarpentry1" })
     assert(F.bookMultiplier(book) == 3)
-    -- ISReadABook:getDuration: 200 pages left at 2 minutes, 0.7 of that for a Fast Reader.
-    assert(F.readMinutes(book, ctx()) == 400)
+    -- 200 pages left at 2 minutes per page, with the 0.8 game-clock conversion.
+    assert(near(F.readMinutes(book, ctx()), 320))
     f.traits.FAST_READER = true
-    assert(near(F.readMinutes(book, ctx()), 280))
+    assert(near(F.readMinutes(book, ctx()), 224))
     local advanced = obj({ "InventoryItem", "Literature" }, { getSkillTrained = "Carpentry", getLvlSkillTrained = 3, getMaxLevelTrained = 4,
         getNumberOfPages = 260 })
     assert(F.bookMultiplier(advanced) == 5)

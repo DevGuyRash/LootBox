@@ -503,17 +503,92 @@ add { id = "burn", group = FRESH, kind = "food", label = text("Tooltip_food_Burn
 -- Reading ----------------------------------------------------------------
 
 local READ = "Reading"
+
+-- AllInfo floors the clock and omits minutes once the estimate reaches a day.
+local function readingClock(minutes, item, ctx)
+    local total = math.floor(minutes)
+    local days, hours, mins = math.floor(total / 1440), math.floor(total / 60) % 24, total % 60
+    local parts = {}
+    if days > 0 then parts[#parts + 1] = days .. (days == 1 and " day" or " days") end
+    if hours > 0 then parts[#parts + 1] = hours .. "h" end
+    if mins > 0 and days == 0 then parts[#parts + 1] = mins .. " min" end
+    local clock = #parts == 0 and "< 1 min" or table.concat(parts, " ")
+    return clock .. " (" .. F.readPosture(item, ctx) .. ")"
+end
+
+local function readingListEqual(a, b)
+    if #a ~= #b then return false end
+    for i, entry in ipairs(a) do
+        if entry.text ~= b[i].text then return false end
+    end
+    return true
+end
+
+local function readEffects(method)
+    return function(item, ctx) return F.readMood(item, ctx, method) end
+end
+
+local function readState(value) return value and "Read" or "Unread" end
+local function readStateTone(value) return value and "good" or "dim" end
+
+local function readingSpeedTone(speed)
+    if speed == 1 then return nil end
+    local core = getCore and getCore()
+    local color = call(core, speed > 1 and "getGoodHighlitedColor" or "getBadHighlitedColor")
+    if color then return { r = color:getR(), g = color:getG(), b = color:getB() } end
+    return speed > 1 and "good" or "bad"
+end
+
 add { id = "skillBook", group = READ, kind = "literature", label = "Teaches", value = F.bookSkill }
-add { id = "xpBoost", group = READ, kind = "literature", label = "XP while learning", value = F.bookMultiplier, unit = "times" }
+add { id = "xpBoost", group = READ, kind = "literature", label = "Max book XP boost", value = F.bookMultiplier, unit = "times", minor = true }
+add { id = "currentBookBoost", group = READ, kind = "literature", label = "Your XP boost", value = F.currentBookBoost, unit = "times", minor = true }
+add { id = "savedBookBoost", group = READ, kind = "literature", label = "XP boost on resuming", value = F.savedBookBoost, unit = "times", minor = true }
 add { id = "pages", group = READ, kind = "literature", label = text("Tooltip_literature_Number_of_Pages", "Pages"), value = F.pages, text = F.pagesText }
-add { id = "readTime", group = READ, kind = "literature", label = "Time to finish", value = F.readMinutes, unit = "minutes" }
-add { id = "recipes", group = READ, kind = "literature", label = "Recipes", value = F.recipes, text = F.recipesText }
+add { id = "readSpeed", group = READ, kind = "literature", label = "Reading speed", unit = "share", minor = true,
+    value = function(item, ctx) if F.readingOption("BookSpeed") then return F.readSpeed(item, ctx) end end,
+    tone = readingSpeedTone }
+add { id = "readTime", group = READ, kind = "literature", label = "Reading time left", text = readingClock,
+    value = function(item, ctx) if F.readingOption("BookTime") then return F.readMinutes(item, ctx) end end }
+add { id = "recipes", group = READ, kind = "literature", list = true, value = F.recipeLessons, equal = readingListEqual,
+    label = function(item, ctx)
+        local rows = F.recipeLessons(item, ctx)
+        local status = rows.new and (rows.new > 0 and ", " .. rows.new .. " new" or ", all known") or ""
+        return "Recipes (" .. #rows .. status .. ")"
+    end }
+add { id = "recipeReadNote", group = READ, kind = "literature", label = "Recipes", value = F.recipeReadNote, tone = function() return "bad" end }
+add { id = "recentlyRead", group = READ, kind = "literature", label = "Status", value = F.recentlyRead }
 add { id = "readBoredom", group = READ, kind = "literature", label = text("Tooltip_literature_Boredom_Reduction", "Boredom"),
-    value = getter("getBoredomChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getBoredomChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
 add { id = "readStress", group = READ, kind = "literature", label = text("Tooltip_literature_Stress_Reduction", "Stress"),
-    value = getter("getStressChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getStressChange"), better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
 add { id = "readUnhappy", group = READ, kind = "literature", label = "Unhappiness",
-    value = getter("getUnhappyChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getUnhappyChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+add { id = "mapRead", group = READ, label = "Map", value = F.mapRead, text = readState, tone = readStateTone }
+add { id = "printRead", group = READ, kind = "literature", label = "Print", value = F.printRead, text = readState, tone = readStateTone }
+add { id = "readMarks", group = READ, label = "Reading marks", list = true, value = F.readMarks, equal = readingListEqual }
+
+-- Recorded media ---------------------------------------------------------
+
+local MEDIA = "Recorded media"
+local function mediaValue(field, option)
+    return function(item, ctx)
+        if not option or F.readingOption(option) then return F.mediaInfo(item, ctx)[field] end
+    end
+end
+
+add { id = "mediaTitle", group = MEDIA, label = "Title", value = mediaValue("title") }
+add { id = "mediaSubtitle", group = MEDIA, label = "Subtitle", value = mediaValue("subtitle"), minor = true }
+add { id = "mediaAuthor", group = MEDIA, label = "Author", value = mediaValue("author"), minor = true }
+add { id = "mediaStatus", group = MEDIA, label = "Status", value = mediaValue("status") }
+add { id = "mediaProgress", group = MEDIA, label = "Lines heard", value = mediaValue("lines", "MediaWatched"),
+    tone = function(_, item, ctx) return F.mediaInfo(item, ctx).linesTone end }
+add { id = "mediaSkills", group = MEDIA, label = "Teaches", value = F.mediaTeaches, minor = true }
+add { id = "mediaXP", group = MEDIA, label = "Base XP left", list = true, equal = readingListEqual, value = mediaValue("xp", "MediaXp") }
+add { id = "mediaRecipes", group = MEDIA, label = "Recipes left", list = true, equal = readingListEqual, value = mediaValue("recipes", "MediaRecipes") }
+
+add { id = "shelfOwnership", group = function(item) return call(item, "isRecordedMedia") and MEDIA or READ end,
+    label = "Shelf Aware!", value = F.shelfOwnership, text = function(v) return v.text end, tone = function(v) return v.tone end,
+    equal = function(a, b) return a.text == b.text and a.tone == b.tone end }
 
 -- Light, power, uses ------------------------------------------------------
 
