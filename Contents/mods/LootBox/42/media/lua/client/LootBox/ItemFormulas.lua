@@ -266,7 +266,7 @@ function F.plantWater(item, ctx)
     return prop and number(prop.waterLvl) or nil
 end
 
--- Books (ISReadABook, SkillBook) ---------------------------------------------
+-- Reading (ISReadABook, Literature, SkillBook) --------------------------------
 
 local function trait(chr, name)
     local id = CharacterTrait and CharacterTrait[name]
@@ -277,7 +277,6 @@ F.trait = trait
 local function book(item)
     local skill = call(item, "getSkillTrained")
     local entry = skill and type(SkillBook) == "table" and SkillBook[skill] or nil
-    if not entry or (number(call(item, "getNumberOfPages")) or 0) <= 0 then return nil end
     return entry, skill
 end
 
@@ -289,11 +288,10 @@ end
 -- "Carpentry 3-4"
 function F.bookSkill(item)
     local entry, skill = book(item)
-    if not entry then return nil end
     local low, high = number(call(item, "getLvlSkillTrained")), number(call(item, "getMaxLevelTrained"))
-    local name = perkName(entry.perk, skill)
-    if not low then return name end
-    return name .. " " .. low .. (high and high ~= low and "-" .. high or "")
+    local name = perkName(entry and entry.perk, skill or "Skill")
+    if not low or low == -1 then return entry and name or nil end
+    return name .. " " .. low .. (high and high ~= -1 and high ~= low and "-" .. high or "")
 end
 
 -- The XP multiplier the whole book gives (ISReadABook:new picks it by the
@@ -302,8 +300,9 @@ function F.bookMultiplier(item)
     local entry = book(item)
     if not entry then return nil end
     local level = number(call(item, "getLvlSkillTrained"))
-    local index = level and ({ [1] = 1, [3] = 2, [5] = 3, [7] = 4, [9] = 5 })[level]
-    return index and number(entry["maxMultiplier" .. index]) or nil
+    if not level or level == -1 then return nil end
+    local index = ({ [1] = 1, [3] = 2, [5] = 3, [7] = 4, [9] = 5 })[level]
+    return index and number(entry["maxMultiplier" .. index]) or 1
 end
 
 function F.pages(item, ctx)
@@ -317,52 +316,392 @@ function F.pagesText(value, item)
     return math.floor(value) .. "/" .. math.floor(number(call(item, "getNumberOfPages")) or value) .. " read"
 end
 
--- Game minutes left to read it (ISReadABook:getDuration): pages times the
--- sandbox's minutes per page, faster for a Fast Reader or in reading glasses.
-function F.readMinutes(item, ctx)
-    local total = number(call(item, "getNumberOfPages"))
-    if not total or total <= 0 then return nil end
-    local left = total - (F.pages(item, ctx) or 0)
-    if left <= 0 then return nil end
-    local option = getSandboxOptions and getSandboxOptions():getOptionByName("MinutesPerPage")
-    local perPage = option and number(option:getValue()) or 2
-    if perPage < 0 then perPage = 2 end
-    local time = left * perPage
-    local chr = ctx and ctx.chr
-    if trait(chr, "FAST_READER") then time = time * 0.7 end
-    if trait(chr, "SLOW_READER") then time = time * 1.3 end
-    local worn = chr and call(chr, "getWornItems")
-    local eyes = worn and ItemBodyLocation and ItemBodyLocation.EYES and call(worn, "getItem", ItemBodyLocation.EYES)
-    if eyes and call(eyes, "getType") == "Glasses_Reading" then time = time * 0.9 end
-    return time
+local function readingTag(item, name)
+    local tag = ItemTag and ItemTag[name]
+    return tag and call(item, "hasTag", tag) == true
 end
 
--- Recipes a magazine teaches, and how many of them are new.
-function F.recipes(item, ctx)
-    local list = call(item, "getLearnedRecipes")
-    if not list or list:size() == 0 then return nil end
-    local chr, fresh = ctx and ctx.chr, 0
-    for index = 0, list:size() - 1 do
-        local recipe = list:get(index)
-        if not (chr and (call(chr, "isRecipeKnown", recipe) or call(chr, "isRecipeActuallyKnown", recipe))) then fresh = fresh + 1 end
+local function readingText(key, fallback)
+    return (getTextOrNull and getTextOrNull(key)) or fallback
+end
+
+local function readingData(item)
+    if call(item, "hasModData") ~= false then return modData(item) end
+    return nil
+end
+
+function F.readingOption(id)
+    if not AllInfo then return true end
+    local ok, enabled = pcall(function() return AllInfo.enabled(id) end)
+    return not ok or enabled ~= false
+end
+
+-- The level band matches the Read menu. A bound of -1 is unset.
+local function bookLevelNote(item, chr)
+    local entry = book(item)
+    local level = entry and entry.perk and number(call(chr, "getPerkLevel", entry.perk))
+    if not level then return nil end
+    local low = number(call(item, "getLvlSkillTrained"))
+    local high = number(call(item, "getMaxLevelTrained"))
+    if low and low ~= -1 and low > level + 1 then
+        return { text = "Too hard for you yet: needs level " .. (low - 1), tone = "bad" }
     end
-    return list:size(), fresh
-end
-function F.recipesText(value, item, ctx)
-    local _, fresh = F.recipes(item, ctx)
-    return value .. (fresh and fresh > 0 and " (" .. fresh .. " new)" or ", all known")
+    if high and high ~= -1 and high <= level then
+        return { text = "Nothing left to learn from it", tone = "bad" }
+    end
+    return nil
 end
 
--- What stops this character reading the book now (ISReadABook:isValid).
+-- The note, speed and time share one reading eligibility check.
 function F.bookNote(item, ctx)
+    if not instanceof(item, "Literature") then return nil end
+    local chr = ctx and ctx.chr
+    local illiterate = trait(chr, "ILLITERATE")
+    local pictures = readingTag(item, "PICTURE") or (illiterate and readingTag(item, "PICTUREBOOK"))
+    if call(chr, "tooDarkToRead") then
+        local message = pictures and readingText("ContextMenu_TooDarkToSee", "Too dark to see")
+            or readingText("ContextMenu_TooDark", "Too dark to read")
+        return { text = message, tone = "bad" }
+    end
+    if illiterate and not pictures then
+        return { text = readingText("ContextMenu_Illiterate", "You can't read"), tone = "bad" }
+    end
+    local levelNote = bookLevelNote(item, chr)
+    if levelNote then return levelNote end
+    local read, total = F.pages(item, ctx), number(call(item, "getNumberOfPages"))
+    if read and read == total then return { text = "Finished reading", tone = "good" } end
+    return nil
+end
+
+local function readFactor(chr)
+    local factor = 1
+    if trait(chr, "FAST_READER") then factor = factor * 0.7 end
+    if trait(chr, "SLOW_READER") then factor = factor * 1.3 end
+    local worn = call(chr, "getWornItems")
+    local eyes = ItemBodyLocation and ItemBodyLocation.EYES and call(worn, "getItem", ItemBodyLocation.EYES)
+    if call(eyes, "getType") == "Glasses_Reading" then factor = factor * 0.9 end
+    if call(chr, "isSitting") then factor = factor * 0.9 end
+    return factor
+end
+
+function F.readSpeed(item, ctx)
+    if F.pages(item, ctx) == nil or F.bookNote(item, ctx) then return nil end
+    return 1 / readFactor(ctx and ctx.chr)
+end
+
+-- ISReadABook allocates ticks for the whole book, then starts at the saved page.
+function F.readMinutes(item, ctx)
+    local read = F.pages(item, ctx)
+    if read == nil or F.bookNote(item, ctx) then return nil end
+    local total = call(item, "getNumberOfPages")
+    local chr = ctx and ctx.chr
+    local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
+    local instant = call(chr, "isTimedActionInstant")
+    local fast = readingTag(item, "FAST_READ")
+    local perPage = F.sandbox("MinutesPerPage") or 2
+    if perPage < 0 then perPage = 2 end
+    local factor = readFactor(chr)
+    if not day or day <= 0 then
+        if not fast and not instant and perPage > 0 then return (total - read) * perPage * factor * 0.8 end
+        return nil
+    end
+    local ticks = instant and 1 or math.max((fast and 50 or total * perPage * day * 2) * factor, 1)
+    local remaining = instant and ticks or ticks * ((total - read) / total)
+    return remaining / (day * 2) * 0.8
+end
+
+function F.readPosture(item, ctx)
+    local chr = ctx and ctx.chr
+    if call(chr, "isTimedActionInstant") then return "instant action" end
+    local sitting = call(chr, "isSitting")
+    return sitting and "sitting" or "standing"
+end
+
+function F.currentBookBoost(item, ctx)
     local entry = book(item)
     local chr = ctx and ctx.chr
-    if not entry or not chr then return nil end
-    if trait(chr, "ILLITERATE") then return { text = "You can't read", tone = "bad" } end
-    local level = number(call(chr, "getPerkLevel", entry.perk)) or 0
-    local low, high = number(call(item, "getLvlSkillTrained")) or 0, number(call(item, "getMaxLevelTrained")) or 10
-    if low > level + 1 then return { text = "Too hard for you yet: needs level " .. (low - 1), tone = "warn" } end
-    if high < level + 1 then return { text = "Too easy for you: you are past it", tone = "dim" } end
+    if not entry or not entry.perk or not chr then return nil end
+    local multiplier = number(call(call(chr, "getXp"), "getMultiplier", entry.perk))
+    return multiplier and math.max(multiplier, 1) or nil
+end
+
+-- The action raises the current boost in tenths of the book's maximum.
+function F.savedBookBoost(item, ctx)
+    local limit, read = F.bookMultiplier(item), F.pages(item, ctx)
+    local chr = ctx and ctx.chr
+    if not chr or not limit or not read or trait(chr, "ILLITERATE") or F.bookNote(item, ctx) then return nil end
+    local boost = math.floor((read / call(item, "getNumberOfPages") * 100) / 10) * (limit / 10)
+    if boost > (F.currentBookBoost(item, ctx) or 1) then return boost end
+    return nil
+end
+
+local function recipeName(recipe)
+    return (getRecipeDisplayName and getRecipeDisplayName(recipe)) or recipe
+end
+
+-- Profession and trait grants are also stored in the known-recipe list.
+local function recipeGrants(chr)
+    local grants = {}
+    local profession = call(call(chr, "getDescriptor"), "getCharacterProfession")
+    if profession and CharacterProfessionDefinition then
+        grants[1] = CharacterProfessionDefinition.getCharacterProfessionDefinition(profession)
+    end
+    local traits = call(call(chr, "getCharacterTraits"), "getKnownTraits")
+    if traits and CharacterTraitDefinition then
+        for i = 0, traits:size() - 1 do
+            local definition = CharacterTraitDefinition.getCharacterTraitDefinition(traits:get(i))
+            if definition then grants[#grants + 1] = definition end
+        end
+    end
+    return grants
+end
+
+local function bookRecipes(item)
+    local recipes, added = {}, {}
+    local function add(recipe)
+        if type(recipe) ~= "string" or recipe == "" or added[recipe] then return end
+        recipes[#recipes + 1], added[recipe] = recipe, true
+    end
+    local function addList(list)
+        if has(list, "size") then
+            for i = 0, list:size() - 1 do add(list:get(i)) end
+        elseif type(list) == "table" then
+            for _, recipe in ipairs(list) do add(recipe) end
+        end
+    end
+    addList(call(item, "getLearnedRecipes"))
+    if #recipes == 0 then addList(call(item, "getTeachedRecipes")) end
+    local data = readingData(item)
+    add(data and data.learnedRecipe)
+    return recipes
+end
+
+function F.recipeLessons(item, ctx)
+    if ctx.recipeLessons then return ctx.recipeLessons end
+    local recipes = bookRecipes(item)
+    if #recipes == 0 then return nil end
+    local chr = ctx and ctx.chr
+    if trait(chr, "ILLITERATE") then return nil end
+    local known = call(chr, "getKnownRecipes")
+    local grants, rows = recipeGrants(chr), { new = known and 0 or nil }
+    for _, recipe in ipairs(recipes) do
+        local status, tone
+        if call(known, "contains", recipe) then
+            status, tone = "read", "good"
+            for _, grant in ipairs(grants) do
+                if call(grant, "isGrantedRecipe", recipe) then
+                    status = "known from profession or trait"
+                    break
+                end
+            end
+        elseif call(chr, "isRecipeActuallyKnown", recipe) then
+            status, tone = "already known", "good"
+        elseif known then
+            status, tone = "unread", "dim"
+            rows.new = rows.new + 1
+        end
+        rows[#rows + 1] = { text = recipeName(recipe) .. (status and " (" .. status .. ")" or ""), tone = tone }
+    end
+    ctx.recipeLessons = rows
+    return rows
+end
+
+function F.recipeReadNote(item, ctx)
+    if trait(ctx and ctx.chr, "ILLITERATE") and #bookRecipes(item) > 0 then
+        return readingText("ContextMenu_Illiterate", "You can't read")
+    end
+    return nil
+end
+
+local function readTitle(item, ctx)
+    local data = readingData(item)
+    local title = data and data.literatureTitle
+    return title and call(ctx and ctx.chr, "isLiteratureRead", title)
+end
+
+function F.recentlyRead(item, ctx)
+    if not readTitle(item, ctx) then return nil end
+    if readingTag(item, "PICTURE") then return readingText("ContextMenu_RecentlySeen", "Recently seen") end
+    return readingText("ContextMenu_RecentlyRead", "Recently read")
+end
+
+function F.readMood(item, ctx, method)
+    if readTitle(item, ctx) then return nil end
+    local value = number(call(item, method))
+    if value and value ~= 0 and method == "getStressChange" then
+        -- Literature.DoTooltip multiplies in float precision before truncating.
+        local magnitude = math.abs(value) * 100
+        local power = 2 ^ math.floor(math.log(magnitude) / math.log(2))
+        if power > magnitude then power = power / 2 end
+        local step = power / 2 ^ 23
+        local scaled = magnitude / step
+        local mantissa = math.floor(scaled)
+        local remainder = scaled - mantissa
+        if remainder > 0.5 or remainder == 0.5 and mantissa % 2 == 1 then mantissa = mantissa + 1 end
+        local points = math.floor(mantissa * step)
+        return value < 0 and -points or points
+    end
+    return value
+end
+
+function F.mapRead(item, ctx)
+    if instanceof(item, "MapItem") then return call(ctx and ctx.chr, "hasReadMap", item) end
+    return nil
+end
+
+function F.printRead(item, ctx)
+    local data = readingData(item)
+    local printMedia = data and data.printMedia
+    if type(printMedia) ~= "table" then return nil end
+    local chr = ctx and ctx.chr
+    -- The action saves the ID. The inventory tick also checks the title.
+    if printMedia.id and call(chr, "isPrintMediaRead", printMedia.id) then return true end
+    if printMedia.title then return call(chr, "isPrintMediaRead", printMedia.title) end
+    if printMedia.id and has(chr, "isPrintMediaRead") then return false end
+    return nil
+end
+
+-- Neat Inventory owns the title marks and their settings.
+function F.readMarks(item, ctx)
+    local neat, chr = NeatInventory, ctx and ctx.chr
+    if not neat or not neat.Reading or not chr then return nil end
+    local ok, rows = pcall(function()
+        local reading = neat.Reading
+        if not reading.enabled() then return nil end
+        local state, marked = reading.state(item, chr)
+        local marks = {}
+        if state == "target" then marks[1] = { text = "Useful now", tone = neat.Color.good() }
+        elseif state == "partly" then marks[1] = { text = "Partly read", tone = neat.Color.caution() }
+        elseif state == "unread" then marks[1] = { text = "Unread", tone = neat.Color.cursor() } end
+        if marked then marks[#marks + 1] = { text = "Marked", tone = neat.Color.accentSoft() } end
+        if #marks > 0 then return marks end
+    end)
+    if ok then return rows end
+    return nil
+end
+
+-- Recorded media (InventoryItem, ISRadioInteractions) ------------------------
+
+local MEDIA_PERKS = {
+    SPR = "Sprinting", LFT = "Lightfoot", NIM = "Nimble", SNE = "Sneak",
+    BAA = "Axe", BUA = "Blunt", CRP = "Woodwork", COO = "Cooking", FRM = "Farming",
+    DOC = "Doctor", ELC = "Electricity", MTL = "MetalWelding", FKN = "FlintKnapping",
+    CRV = "Carving", AIM = "Aiming", REL = "Reloading", FIS = "Fishing", TRA = "Trapping",
+    FOR = "PlantScavenging", TAI = "Tailoring", MEC = "Mechanics", CMB = "Combat",
+    SPE = "Spear", SBU = "SmallBlunt", LBA = "LongBlade", SBA = "SmallBlade",
+    MAS = "Masonry", POT = "Pottery", BLA = "Blacksmith", GLA = "Glassmaking",
+    HUS = "Husbandry", BUT = "Butchering", TRK = "Tracking",
+}
+
+local function mediaLessons(data, chr, count)
+    local heard, xp, recipes = 0, {}, {}
+    local hasHistory = has(chr, "isKnownMediaLine")
+    for i = 0, count - 1 do
+        local line = call(data, "getLine", i)
+        local guid = call(line, "getTextGuid")
+        if hasHistory and guid and guid ~= "" and call(chr, "isKnownMediaLine", guid) then
+            heard = heard + 1
+        else
+            local codes = call(line, "getCodes")
+            for code in string.gmatch(codes or "", "[^,]+") do
+                local skill, amount = code:match("^%s*(%a%a%a)%+(%d+)%s*$")
+                local field = skill and MEDIA_PERKS[skill]
+                if field and tonumber(amount) > 0 then xp[field] = (xp[field] or 0) + tonumber(amount) * 50 end
+                local recipe = code:match("^%s*RCP=(.-)%s*$")
+                if recipe and recipe ~= "" and not call(chr, "isRecipeActuallyKnown", recipe) then
+                    recipes[#recipes + 1] = { text = recipeName(recipe), tone = "good" }
+                end
+            end
+        end
+    end
+    local cutoff = number(SandboxVars and SandboxVars.LevelForMediaXPCutoff) or F.sandbox("LevelForMediaXPCutoff")
+    local skills = {}
+    for field, amount in pairs(xp) do
+        local perk = Perks and Perks[field]
+        local level = perk and number(call(chr, "getPerkLevel", perk))
+        if perk then
+            local capped = cutoff and level and level >= cutoff
+            local value = capped and "no more XP" or "+" .. amount .. " XP"
+            skills[#skills + 1] = { text = perkName(perk, field) .. ": " .. value, tone = capped and "bad" or "good" }
+        end
+    end
+    local function byText(a, b) return a.text < b.text end
+    table.sort(skills, byText)
+    table.sort(recipes, byText)
+    return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil
+end
+
+function F.mediaInfo(item, ctx)
+    if ctx.mediaInfo then return ctx.mediaInfo end
+    local info = {}
+    local data = call(item, "getMediaData")
+    if call(item, "isRecordedMedia") then
+        local chr = ctx.chr
+        info.title = call(data, "getTranslatedTitle")
+        if info.title then info.subtitle = call(data, "getTranslatedSubTitle") end
+        info.author = call(data, "getTranslatedAuthor")
+        if chr and call(item, "hasBeenSeen", chr) then
+            info.status = readingText("ContextMenu_Watched", "Already watched")
+        elseif chr and call(item, "hasBeenHeard", chr) then
+            info.status = readingText("ContextMenu_Heard", "Already heard")
+        end
+    end
+    local count = number(call(data, "getLineCount"))
+    if count and count > 0 then
+        local heard
+        heard, info.xp, info.recipes = mediaLessons(data, ctx.chr, count)
+        if heard then
+            info.lines = heard .. " / " .. count
+            info.linesTone = heard == count and "good" or "bad"
+        end
+    end
+    ctx.mediaInfo = info
+    return info
+end
+
+function F.mediaTeaches(item)
+    local media = NeatInventory and NeatInventory.Media
+    if not media then return nil end
+    local ok, names = pcall(function() return media.skillText(item) end)
+    if ok then return names end
+    return nil
+end
+
+-- Shelf Aware ---------------------------------------------------------------
+
+local SHELF_COLORS = {
+    [3] = { r = 0.51, g = 0.69, b = 0.42 },
+    [2] = { r = 0.44, g = 0.66, b = 0.79 },
+    [1] = { r = 0.85, g = 0.64, b = 0.26 },
+    [0] = { r = 0.56, g = 0.55, b = 0.47 },
+}
+
+function F.shelfOwnership(item)
+    local shelf = ShelfAware
+    if not shelf then return nil end
+    local ok, status = pcall(function()
+        local player = getSpecificPlayer(0)
+        local data = player and shelf.getData(player)
+        if not data or not data.settings.lootTooltip then return nil end
+        local key = shelf.keyOfItem(item, shelf.getUniverse())
+        if not key then return nil end
+        local record = data.registry[key]
+        local rank = shelf.Logic.rank(record)
+        local seen = record and record.lastSeen
+        local text
+        if rank == 3 then
+            text = seen and seen.baseName and shelf.L("tip_base_fmt", seen.baseName) or shelf.L("tip_base")
+        elseif rank == 2 then
+            text = shelf.L("tip_hand")
+        elseif rank == 1 and seen then
+            text = shelf.L("tip_out_fmt", seen.x or 0, seen.y or 0)
+        else
+            text, rank = shelf.L("tip_missing"), 0
+        end
+        if record and record.locked then text = text .. shelf.L("tip_locked_suffix") end
+        return { text = text, tone = SHELF_COLORS[rank] }
+    end)
+    if ok then return status end
     return nil
 end
 
