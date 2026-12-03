@@ -195,7 +195,7 @@ function Stats.card(item, chr, opts)
                 if compareRow then
                     local g
                     row.delta, g = difference(stat, value, otherValue)
-                    row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
+                    row.tone = row.delta and (g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad") or nil
                     if row.tone and stat.highlightDelta then row.tone = Stats.level(g > 0 and 1 or 0) end
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }

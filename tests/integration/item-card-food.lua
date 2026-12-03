@@ -421,6 +421,11 @@ test("burnt food keeps its age word in Second Nature's full tooltip and loses it
     -- FoodHover.state counts food as perishable only with a rot limit above 0 and under 1,000,000.
     burnt.getAge, burnt.getOffAgeMax = function() return 3 end, function() return 1000000 end
     assert(not row(model(burnt), "State", "Freshness"), "no age word for food that never rots")
+    -- Where Second Nature gives no age word the game's stands: a day old with a fresh limit of 5 is Fresh.
+    burnt.isBurnt = function() return false end
+    burnt.getAge, burnt.getOffAge = function() return 1 end, function() return 5 end
+    reads(model(burnt), "State", "Fresh", "good", "Freshness")
+    burnt.isBurnt, burnt.getOffAge = function() return true end, function() return 2 end
     burnt.getOffAgeMax = function() return 4 end
     -- Below the full tooltip Second Nature shows no state line, so the stock rule is back.
     mode = "below"

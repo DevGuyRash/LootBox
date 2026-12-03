@@ -486,8 +486,9 @@ test("a rod gets AllInfo's combat rows only while AllInfo shows them; other tagg
     -- AllInfo's MeleeWeapon block (WpnCritDmg, WpnReach, WpnLoss, WpnHits, WpnCategory) leaves out anything
     -- tagged as a rod or net while HideFishingCombat reads on. The card's own melee rows and the target count
     -- never showed for a rod (main), and the game's tooltip shows neither.
-    local allInfoRows = { "Critical damage", "Range", "Wear per hit", "Hits until broken", "Weapon skill" }
-    local ownRows = { "Your hit power", "Knockback", "Stamina per hit", "Heard from", "Targets per swing" }
+    -- AllInfo's skill line for a rod is its own "Weapon type" row, so the card's "Weapon skill" stays off a rod.
+    local allInfoRows = { "Critical damage", "Range", "Wear per hit", "Hits until broken" }
+    local ownRows = { "Your hit power", "Knockback", "Stamina per hit", "Heard from", "Targets per swing", "Weapon skill" }
     local function weapon(tag)
         return obj("HandWeapon", {
             getFullType = "Base.Thing", hasTag = tags(tag), getMinDamage = 0.5, getMaxDamage = 1, getCriticalChance = 20,
@@ -515,6 +516,10 @@ test("a rod gets AllInfo's combat rows only while AllInfo shows them; other tagg
     local shown = card(rod, { all = true })
     has(shown, allInfoRows, true, "rod with HideFishingCombat off")
     has(shown, ownRows, false, "rod with HideFishingCombat off")
+    -- AllInfo gives critical damage only to a weapon that can crit.
+    local blunt = weapon(ItemTag.FISHING_ROD)
+    blunt.getCriticalChance = function() return 0 end
+    assert(not row(card(blunt, { all = true }), "Critical damage"), "no critical damage without a crit chance")
     -- Each row still follows its own AllInfo option.
     f.options.WpnReach = false
     assert(not row(card(rod, { all = true }), "Range"), "WpnReach off hides the rod's range")
@@ -552,7 +557,12 @@ test("AllInfo's firearm condition loss counts Maintenance beside the game's own 
     -- AllInfo.compareTo reads the main hand only: a gun in the off hand gives no change.
     f.primary, f.secondary = nil, gun(100, 15)
     assert(expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%").delta == nil, "off hand is not compared")
-    f.secondary = nil
+    -- A gun held in the off hand is still set against the main-hand gun: -0.43% as above.
+    local offHand = gun(200, 14)
+    f.primary, f.secondary = gun(100, 15), offHand
+    local held = expect(card(offHand), "Condition loss (AllInfo)", "0.48%")
+    assert(held.delta == "-0.43%", "off-hand gun delta " .. tostring(held.delta))
+    f.primary, f.secondary = nil, nil
     expect(card(gun(0, 15)), "Condition loss (AllInfo)", "10%")
     f.perks.Maintenance = 0
     assert(not row(card(gun(0, 15)), "Condition loss (AllInfo)"))

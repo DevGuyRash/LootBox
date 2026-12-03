@@ -222,12 +222,13 @@ local weaponKinds = { "melee", "firearm", "explosive", "rod" }
 local fightingKinds = { "melee", "firearm", "explosive" }
 -- A rod gets a combat row only while AllInfo shows its combat block for
 -- fishing gear (HideFishingCombat off) and that row's own option.
-local function fightingOr(option)
-    return function(item) return Catalog.is(item, fightingKinds) or F.fishingCombatShown(item, option) end
+local function meleeOr(option, also)
+    return function(item)
+        return Catalog.kindOf(item) == "melee" or (F.fishingCombatShown(item, option) and (not also or also(item)))
+    end
 end
-local function meleeOr(option)
-    return function(item) return Catalog.kindOf(item) == "melee" or F.fishingCombatShown(item, option) end
-end
+-- AllInfo gives critical damage only to a weapon that can crit.
+local function canCrit(item) return (number(call(item, "getCriticalChance")) or 0) > 0 end
 local function allInfoMelee(option)
     return function(item) return F.showMeleeCombat(item, option) end
 end
@@ -262,7 +263,7 @@ local function weaponGroup(item)
     return kind == "firearm" and "Shooting" or kind == "explosive" and "Blast" or MELEE
 end
 
-add { id = "skill", group = weaponGroup, kind = fightingOr("WpnCategory"), label = "Weapon skill", value = F.weaponSkill }
+add { id = "skill", group = weaponGroup, kind = fightingKinds, label = "Weapon skill", value = F.weaponSkill }
 add { id = "weaponCategory", group = MELEE, kind = allInfoMelee("WpnCategory"), label = "Weapon type",
     value = F.scriptWeaponType, minor = true }
 add { id = "yourDamage", group = MELEE, kind = "melee", label = "Your hit power", short = "hit power",
@@ -282,7 +283,7 @@ add { id = "meleeBaseCrit", group = MELEE, kind = allInfoMelee("WpnCrit"), label
 add { id = "scriptCrit", group = MELEE, kind = allInfoMelee("WpnCrit"), label = "Critical chance (AllInfo)",
     value = F.scriptCritChance, text = function(v) return tostring(rounded(v, 1)) .. "%" end,
     diff = allInfoDelta(1, true, "%"), highlightDelta = true, minor = true }
-add { id = "critMultiplier", group = MELEE, kind = meleeOr("WpnCritDmg"), label = "Critical damage", short = "crit damage",
+add { id = "critMultiplier", group = MELEE, kind = meleeOr("WpnCritDmg", canCrit), label = "Critical damage", short = "crit damage",
     value = F.critMultiplier, unit = "times", better = 1, weight = 2 }
 add { id = "swing", group = MELEE, kind = allInfoMelee("WpnSwing"), label = "Swing", value = F.weaponSwing, minor = true }
 add { id = "swingAnimation", group = MELEE, kind = "melee", label = "Swing animation (debug)",
@@ -509,15 +510,14 @@ add { id = "shotWear", group = DURABILITY, kind = "firearm", label = "Wear per s
     value = F.shotWear, unit = "share", better = -1 }
 -- AllInfo's figure, which counts Maintenance, beside the game's own roll above.
 add { id = "gunConditionLoss", group = DURABILITY, kind = "firearm", label = "Condition loss (AllInfo)", minor = true,
-    pair = function(item, ctx)
-        if not F.allInfo("GunLoss") then return nil end
-        local value = F.gunConditionLoss(item, ctx)
-        if not value then return nil end
-        -- AllInfo.compareTo: the main hand only, and only with ShowDeltas on.
-        local other = F.allInfo("ShowDeltas") and call(ctx.chr, "isPrimaryHandItem", item) ~= true
-            and call(ctx.chr, "getPrimaryHandItem") or nil
-        local before = Catalog.is(other, "firearm") and F.gunConditionLoss(other, Catalog.context(ctx.chr, other)) or nil
-        return value, before
+    value = function(item, ctx) return F.allInfo("GunLoss") and F.gunConditionLoss(item, ctx) or nil end,
+    -- AllInfo.compareTo: the main hand only, and only with ShowDeltas on, even for a gun held in the other hand.
+    compare = false,
+    versus = function(item, ctx)
+        if not F.allInfo("ShowDeltas") or call(ctx.chr, "isPrimaryHandItem", item) == true then return nil end
+        local other = call(ctx.chr, "getPrimaryHandItem")
+        if other == item or not Catalog.is(other, "firearm") then return nil end
+        return F.gunConditionLoss(other, Catalog.context(ctx.chr, other))
     end,
     text = function(v) return tostring(rounded(v, 2)) .. "%" end,
     diff = allInfoDelta(2, false, "%"), highlightDelta = true }
@@ -690,7 +690,10 @@ add { id = "stomp", group = WORN, kind = "clothing", label = "Stomp power", unit
     pair = function(item, ctx, others)
         local mine = F.stompPower(item)
         if not F.isShoe(item) then return mine end
-        local worn = others[1]
+        -- CombatManager reads the SHOES slot itself, not whatever else would come off.
+        local worn
+        for _, other in ipairs(others) do if F.isShoe(other) then worn = other break end end
+        if worn == nil and #others > 0 and ItemBodyLocation then worn = call(ctx.chr, "getWornItem", ItemBodyLocation.SHOES) end
         local before = F.stompAgainst(worn)
         -- A neutral pair set against worn shoes that differ still says what it gives.
         local raw = number(call(item, "getStompPower"))
@@ -1349,8 +1352,13 @@ local function powerCompare(option)
 end
 -- AllInfo's PowerLeft writes charge in whole percents (AllInfo.pct and
 -- deltaPct to 0 places), and no change at all when it rounds to nothing.
-local function wholePercent(v) return math.floor(v * 100 + 0.5) .. "%" end
+-- Without it the card keeps its own share format.
+local function wholePercent(v)
+    if not F.allInfo("PowerLeft") then return Catalog.format(v, "share") end
+    return math.floor(v * 100 + 0.5) .. "%"
+end
 local function wholePercentChange(change)
+    if not F.allInfo("PowerLeft") then return (change > 0 and "+" or "-") .. Catalog.format(math.abs(change), "share") end
     local d = math.floor(change * 100 + 0.5)
     if d == 0 then return nil end
     return (d > 0 and "+" or "-") .. math.abs(d) .. "%"

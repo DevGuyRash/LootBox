@@ -173,6 +173,9 @@ test("raw drainable charge differs from the use count and follows the AllInfo op
     f.active, AllInfo = {}, nil
     stock = shows(card(battery), "Remaining", "96%")
     assert(near(stock.bar.value, 0.96))
+    -- Without AllInfo the card keeps its own share format: two places under 10%.
+    battery.getCurrentUsesFloat = function() return 0.0625 end
+    shows(card(battery), "Remaining", "6.25%")
 end)
 
 test("tape and pills do not compare to a held flashlight, while lights compare raw fill", function()
@@ -213,6 +216,9 @@ test("tape and pills do not compare to a held flashlight, while lights compare r
     raw = shows(card(tape), "Remaining", "75%")
     assert(raw.delta == nil and raw.bar.other == nil)
     f.options.ShowDeltas = true
+    -- Two lights compared through the replaced slot: 60.3% against 60% rounds to no change and no colour.
+    local close = shows(card(drainable("HandTorch", "Flashlight", 100.5, 0.006000000052154064, 166, 15)), "Remaining", "60%")
+    assert(close.delta == nil and close.tone == nil, "no colour without a change")
     local heavy = drainable("Torch", "Heavy-duty Flashlight", 50, 0.007000000216066837, 142, 25)
     local model = card(heavy)
     assert(model.vs == "vs Flashlight")

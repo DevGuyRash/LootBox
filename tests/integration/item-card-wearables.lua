@@ -55,7 +55,10 @@ local function fixture()
         getWornItems = function() return list(f.worn) end,
         getBodyLocationGroup = function() return {
             isMultiItem = function() return false end,
-            isExclusive = function(_, a, b) return a == "base:jacket" and b == "base:jacket_hat" end,
+            isExclusive = function(_, a, b)
+                return (a == "base:jacket" and b == "base:jacket_hat") or (a == ItemBodyLocation.SHOES and b == "base:socks")
+                    or (a == "base:socks" and b == ItemBodyLocation.SHOES)
+            end,
         } end,
         getBodyDamage = function() return { GetBaseCorpseSickness = function() return corpseRate(f.corpses) end } end,
     }
@@ -173,6 +176,13 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     -- With no shoes worn CombatManager stomps at half power, so the boots add 250 - 50 = 200 points.
     local barefoot = expect(boots, "Stomp power", "250%")
     assert(barefoot.delta == "+200%", "barefoot stomp change " .. tostring(barefoot.delta))
+    -- Socks a mod makes exclusive with shoes come off too, but CombatManager reads the empty SHOES slot.
+    local socks = clothing { getBodyLocation = "base:socks", getStompPower = 1 }
+    wear(socks)
+    f.now = f.now + 500
+    local overSocks = expect(boots, "Stomp power", "250%")
+    assert(overSocks.delta == "+200%", "stomp over socks " .. tostring(overSocks.delta))
+    f.worn, f.now = {}, f.now + 500
     -- Wraps put on over the boots lose the stomp: 100% against 250%, still compared without AllInfo.
     wear(boots)
     local change = expect(wraps, "Stomp power", "100%")

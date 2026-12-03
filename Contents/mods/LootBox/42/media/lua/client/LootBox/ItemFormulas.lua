@@ -1727,9 +1727,8 @@ function F.foodFreshness(item)
     local age, fresh, rotten = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
     if not age or not fresh or not rotten then return nil end
     -- Second Nature's full tooltip (FoodHover.state) gives the age word to any
-    -- food that spoils, burnt or not.
-    if F.secondNatureFull() then
-        if rotten <= 0 or rotten >= 1000000 then return nil end
+    -- food that spoils, burnt or not; where it gives none the game's stands.
+    if F.secondNatureFull() and rotten > 0 and rotten < 1000000 then
         if age >= rotten then return "Rotten" end
         return age >= fresh and "Stale" or "Fresh"
     end
