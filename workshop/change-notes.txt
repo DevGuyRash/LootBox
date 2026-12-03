@@ -1,16 +1,14 @@
-LootBox 0.10.9
+LootBox 0.10.10
 
-A speed pass: LootBox does less work every frame, tick and hover, with no change to what it does.
+Two fixes: the item card in crafting windows, and Escape with a right-click menu open.
 
 ### What's changed
 
-- The item card works out each item's stats once and compares them without building temporary rows, so hovering over items costs less.
-- Spotted finds skip empty queues, read the forage zones once per scan and stop re-sorting finds that have not changed.
-- Room and floor reading, storage labels, menus, the dispenser, Condense, packing and pouring read the world less often and stop scans as soon as they have their answer.
-- Jobs, native actions and background upkeep skip their checks while nothing has changed.
+- Hovering an item in the crafting window's ingredient lists, on a fluid bar or in trading no longer throws an error, and the item card shows there as it does in your inventory. The card also finds the right player on the hotbar, the equipped-item panel and AllInfo's crafting outputs.
+- Escape closes an open right-click menu and its submenus, as a controller's B button does, instead of opening the pause menu over it. A second Escape opens the pause menu as usual. While you place an item or type in a box such as chat, Escape stays the game's. A job keeps running, and holding the key never stops your walk. Turn it off under Settings > Game controls: **Escape closes a right-click menu**. If you bound the pause menu to another key, that key does the same.
 
 ### Verification
 
-78 of 78 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter, with about 20 new cases for the paths that changed. Played in a test world: the save loads with no LootBox errors, 80 item cards build cleanly, and the item card, the item menu and Condense work as before. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
+78 of 78 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world: Escape closed a world menu with its LootBox submenu open without opening the pause menu, and hovering a crafting ingredient drew the item card with no error. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
