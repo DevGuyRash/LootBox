@@ -558,7 +558,72 @@ test("the card is drawn beside the tooltip on the side with room, never for a me
     assert(#off.drawn == 0)
 end)
 
+test("the card stands in for the tooltip only where it has every line the tooltip would", function()
+    local tip = tooltip(axe())
+    assert(Card.replaces(tip, 0), "on by default, with a card drawn")
+    -- A durability component's material and hit points have no Lua reading outside debug,
+    -- so the game's tooltip keeps them (Durability.DoTooltip draws them for every such item).
+    local bottle = axe()
+    bottle.getDurabilityComponent = function() return {} end
+    assert(Card.covers(axe()) and not Card.covers(bottle))
+    assert(not Card.replaces(tooltip(bottle), 0))
+    local menu = tooltip(axe())
+    menu.contextMenu = {}
+    assert(not Card.replaces(menu, 0), "no card on a menu's tooltip, so the game's stays")
+    f.preferences.itemCardOnly = false
+    assert(not Card.replaces(tooltip(axe()), 0), "off: the card goes beside the tooltip")
+    f.preferences.itemCardOnly, f.preferences.itemCard = nil, false
+    assert(not Card.replaces(tooltip(axe()), 0), "no card at all: the game's tooltip")
+end)
+
+test("standing in for the tooltip, a compared card folds nothing, since the tooltip wrote every line", function()
+    f.primary = bat()
+    -- Beside the tooltip, rows that read the same as the bat's fold until Shift.
+    f.preferences.itemCardOnly = false
+    local beside = Stats.card(axe(), f.chr, { standalone = false })
+    assert(beside.folded and beside.folded > 0, "some rows read the same as the bat's")
+    local standing = Stats.card(axe(), f.chr, { standalone = true })
+    assert(not standing.folded or standing.folded == 0, "nothing folds when the card is the only tooltip")
+    -- Nor is a long list cut: the game's tooltip lists every recipe a magazine teaches.
+    local names = {}
+    for i = 1, 9 do names[i] = "Gun" .. i end
+    local users = Links.users
+    Links.users = function() return names end
+    local round = obj({ "InventoryItem" }, { getFullType = "Base.Round" })
+    assert(#row(Stats.card(round, f.chr, { standalone = true }), "Fits").items == 9)
+    assert(#row(Stats.card(round, f.chr, {}), "Fits").items == 6, "beside the tooltip it shows its first few")
+    Links.users = users
+    -- The card the tooltip shows is built the way the setting says.
+    f.preferences.itemCardOnly = nil
+    f.now = f.now + Card.CACHE_MS
+    local model = Card.model(axe(), 0, nil, true)
+    assert(not model.folded or model.folded == 0)
+end)
+
+test("a card standing in for a controller's tooltip hangs above its window, as the tooltip did", function()
+    local tip = tooltip(axe(), 100, 500, 0, 0)
+    tip.lootBoxUp = true
+    local layout = { width = 200, height = 120 }
+    local x, y = Card.place(tip, layout)
+    assert(y == -120 - Card.GAP and x == 0, "above the anchor, not over the window below it")
+    tip.lootBoxUp = nil
+    x, y = Card.place(tip, layout)
+    assert(x == Card.GAP and y == 0, "otherwise to the right first")
+end)
+
+test("a card standing in beside the pointer keeps off it, even in the corner of the screen", function()
+    -- The pointer at (952, 752) on a 1000 x 800 screen: the stand-in sits 24 past it with the 48-pixel square
+    -- around the pointer kept clear. No room to the right, so the card goes above that square.
+    local tip = tooltip(axe(), 976, 776, 0, 0)
+    tip.lootBoxLeft, tip.lootBoxAbove, tip.lootBoxRight, tip.lootBoxBelow = -48, -48, 0, 0
+    local x, y = Card.place(tip, { width = 200, height = 120 })
+    local left, top = 976 + x, 776 + y
+    assert(top + 120 <= 752 - 24, "the card ends above the square around the pointer")
+    assert(left >= 0 and left + 200 <= 1000 and top >= 0)
+end)
+
 test("holding Shift draws the folded rows, and the card is made again only when something changes", function()
+    f.preferences.itemCardOnly = false -- beside the tooltip, where unchanged rows fold
     f.primary = axe()
     local hovered = axe()
     local tip = tooltip(hovered)
@@ -697,14 +762,17 @@ test("a value too wide for its column is written under its name, so labels keep 
     assert(layout.lines[model.groups[1].rows[2]] ~= nil and layout.value == 6 * #"15 tiles")
 end)
 
-test("stock Screws gets no card for category, weight or burn time alone", function()
+test("stock Screws gets a card with its encumbrance, the one line the game's tooltip always has", function()
     local screws = obj({ "InventoryItem" }, {
         getName = "Screws", getFullType = "Base.Screws", getDisplayCategory = "Material", getActualWeight = 0.05,
     })
-    assert(Stats.card(screws, f.chr, {}) == nil)
-    ISCampingMenu = { isValidFuel = function() return true end, getFuelDurationForItem = function() return 1.5 end }
-    assert(Stats.card(screws, f.chr, {}) == nil)
-    ISCampingMenu = nil
+    -- The card can stand in for the tooltip, so even a plain item's card says what it weighs, unfolded.
+    local model = Stats.card(screws, f.chr, {})
+    local weight
+    for _, group in ipairs(model and model.groups or {}) do
+        for _, r in ipairs(group.rows) do if r.text == "0.05" then weight = r end end
+    end
+    assert(weight, "the encumbrance row shows without Shift")
 end)
 
 test("a hammer's handle and head wear apart: each has its condition, its wear per hit and the hits it lasts", function()
@@ -827,9 +895,16 @@ test("lists are one entry a line, what is yours first, and a long one shows its 
     assert(#fits.items == 6 and fits.items[1].text == "Gun7 (yours)" and fits.items[1].tone == "good")
     assert(fits.items[6].text == "+4 more" and Stats.card(round, f.chr, {}).folded == 4)
     assert(#row(Stats.card(round, f.chr, { all = true }), "Fits").items == 9)
+    -- Beside the tooltip the drawn card cuts it too; standing in for the tooltip it lists all nine.
+    f.preferences.itemCardOnly = false
     local tip = tooltip(round)
     Card.show(tip, 0)
     assert(shows(tip, "Gun7 (yours)") and shows(tip, "+4 more"))
+    f.preferences.itemCardOnly = nil
+    f.now = f.now + Card.CACHE_MS
+    local alone = tooltip(round)
+    Card.show(alone, 0)
+    assert(shows(alone, "Gun9") and not shows(alone, "+4 more"))
     Links.users = users
 end)
 

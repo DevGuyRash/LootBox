@@ -175,7 +175,8 @@ function Stats.card(item, chr, opts)
         if shown and value ~= nil then
             local otherValue = other == nil and stat.zero or other
             local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue, item, ctx, against)
-            if compared and not changed and not opts.all and not stat.always then
+            -- Standing in for the game's tooltip, which writes every line, the card folds nothing.
+            if compared and not changed and not opts.all and not opts.standalone and not stat.always then
                 folded = folded + 1
             else
                 local label = type(stat.label) == "function" and stat.label(item, ctx) or stat.label
@@ -183,7 +184,7 @@ function Stats.card(item, chr, opts)
                 if stat.list and type(value) == "table" then
                     -- A long list shows its first few until Shift is held.
                     local items = value
-                    if #items > Stats.LIST and not opts.all then
+                    if #items > Stats.LIST and not opts.all and not opts.standalone then
                         items = {}
                         for index = 1, Stats.LIST - 1 do items[index] = value[index] end
                         folded = folded + #value - #items
@@ -213,7 +214,7 @@ function Stats.card(item, chr, opts)
         end
     end
     local notes = Catalog.notes(item, ctx)
-    -- Weight alone is already in the game's tooltip.
+    -- A card with nothing to say is not drawn.
     if not major and #notes == 0 and folded == 0 then return nil end
     -- The few changes that matter most, the biggest first.
     table.sort(changes, function(a, b)
