@@ -153,25 +153,29 @@ local function bar(tip, row, x, y, width)
     end
 end
 
--- Where the card goes: to the right of the tooltip, away from the cursor and
--- the window it hovers; without room there, above the tooltip; only then to
--- its left. Always kept on screen.
+-- Where the card goes: beside everything already drawn around the tooltip
+-- (the tooltip, a box another mod drew next to it, LootBox's lines), away from
+-- the cursor and the window it hovers: to the right, else above, else to the
+-- left, else below, whichever first fits on screen. Without room anywhere it is
+-- kept on screen to the right.
 function Card.place(tip, layout)
     local screenW, screenH = getCore():getScreenWidth(), getCore():getScreenHeight()
     local ax, ay = tip:getAbsoluteX(), tip:getAbsoluteY()
-    -- Past any box drawn beside the tooltip that reaches further right than it.
-    local x, y = math.max(tip.width, tip.lootBoxRight or 0) + Card.GAP, 0
-    if ax + x + layout.width > screenW then
-        if ay - layout.height - Card.GAP >= 0 then
-            x, y = math.min(0, screenW - ax - layout.width), -layout.height - Card.GAP
-        else
-            x = -layout.width - Card.GAP
-        end
+    local w, h = layout.width, layout.height
+    local left, right = math.min(0, tip.lootBoxLeft or 0), math.max(tip.width, tip.lootBoxRight or 0)
+    local top, bottom = math.min(0, tip.lootBoxAbove or 0), math.max(tip.height, tip.lootBoxBelow or 0)
+    local function clampX(x) return math.max(-ax, math.min(screenW - ax - w, x)) end
+    local function clampY(y) return math.max(-ay, math.min(screenH - ay - h, y)) end
+    local function fits(x, y) return ax + x >= 0 and ay + y >= 0 and ax + x + w <= screenW and ay + y + h <= screenH end
+    for _, spot in ipairs({
+        { right + Card.GAP, clampY(0) },
+        { clampX(0), top - h - Card.GAP },
+        { left - w - Card.GAP, clampY(0) },
+        { clampX(0), bottom + Card.GAP },
+    }) do
+        if fits(spot[1], spot[2]) then return spot[1], spot[2] end
     end
-    x = math.max(-ax, math.min(screenW - ax - layout.width, x))
-    if ay + y + layout.height > screenH then y = screenH - ay - layout.height end
-    if ay + y < 0 then y = -ay end
-    return x, y
+    return clampX(right + Card.GAP), clampY(0)
 end
 
 function Card.draw(tip, model, layout)

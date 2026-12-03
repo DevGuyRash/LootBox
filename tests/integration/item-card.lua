@@ -586,6 +586,26 @@ test("a rebuilt card reads the current kind of the same weapon", function()
     assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
 end)
 
+test("the card never covers the tooltip or a box another mod drew beside it while there is room elsewhere", function()
+    local w0, h0 = f.screenW, f.screenH
+    local function overlaps(ax, ay, aw, ah, bx, by, bw, bh) return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah end
+    -- 1200x900: a 300x200 tooltip at (700, 650), a 450x80 box above it, a 400x160 card. No room on the right.
+    f.screenW, f.screenH = 1200, 900
+    local tip = tooltip(nil, 700, 650, 300, 200)
+    tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = -80, 0, 450
+    local x, y = Card.place(tip, { width = 400, height = 160 })
+    assert(not overlaps(x, y, 400, 160, 0, -80, 450, 80), "Clear of the box above: " .. x .. "," .. y)
+    assert(not overlaps(x, y, 400, 160, 0, 0, 300, 200), "Clear of the tooltip")
+    assert(700 + x >= 0 and 650 + y >= 0 and 700 + x + 400 <= 1200 and 650 + y + 160 <= 900, "On screen")
+    -- 640x480: a tooltip at (25, 100) with a box under it; only below both is free.
+    f.screenW, f.screenH = 640, 480
+    tip = tooltip(nil, 25, 100, 300, 120)
+    tip.lootBoxBelow, tip.lootBoxRight = 164, 300
+    x, y = Card.place(tip, { width = 400, height = 200 })
+    assert(y >= 164 + Card.GAP and not overlaps(x, y, 400, 200, 0, 0, 300, 164), "Below the tooltip and the box: " .. x .. "," .. y)
+    f.screenW, f.screenH = w0, h0
+end)
+
 test("a value written under its name still draws its bar", function()
     local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Macronutrients", rows = {
         { label = "Carbohydrates (Second Nature)", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
