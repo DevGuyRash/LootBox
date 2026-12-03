@@ -82,7 +82,7 @@ Hovering an item shows a card beside its tooltip, whatever tooltip is drawn: wha
 - Food: hunger, thirst and the rest, nutrition, hours until stale and rotten where it is now (a fridge, frozen), minutes until cooked or burnt.
 - Books: the skill and levels, the XP boost, pages read, time left to read for you, new recipes, and whether it is too easy or too hard for you.
 - Fishing rods: how long the line holds for your Fishing, line and its condition, hook, bait; line, hooks and bait say what they do on a rod.
-- Lights and radios: hours left, reach, beam width; seeds: days to grow and when to sow, once the game would tell you; also fire fuel time, fluid held, medical power, uses left, and what an item weighs off you and where it would be carried (worn, held or on a belt).
+- Lights and radios: hours left, reach, beam width; seeds: days to grow and when to sow, once the game would tell you; also fire fuel time, fluid held, medical power, charge remaining, and what an item weighs off you and where it would be carried (worn, held or on a belt).
 
 Settings, Storage, **Show an item's stats beside its tooltip** turns it off.
 

@@ -37,31 +37,28 @@ def run(evidence: Path, name: str, command: list[str], *, env=None, timeout=180,
 
 # The item card reads the game and nothing else: its modules name no other mod, ask which mods are
 # active, or read a mod's globals or text keys. item-card-independence checks what the card shows;
-# this checks the source that could change it. The one exception is the tooltip hook in StorageView,
-# which wraps NeatUI's extra lines so LootBox's own lines are drawn with them; the names are allowed
-# only inside that function.
+# these check the source that could change it. The one exception is the tooltip hook in StorageView,
+# which wraps NeatUI's extra lines so LootBox's own lines are drawn with them: the names marked True
+# are allowed only inside that function (its first and last lines included).
 CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemStats", "ItemCard", "StorageView")
-OTHER_MODS = re.compile(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature"
-                        r"|Second Nature|Shelf Aware|NeatInventory|NeatUI|\bninv")
+MOD_NAMES = [(re.compile(pattern), hook_may) for pattern, hook_may in (
+    (r"getActivatedMods", False), (r"AllInfo", False), (r"AutoMindful", False), (r"ShelfAware", False), (r"\bNH_", False),
+    (r"NutritionHelper", False), (r"LootSense", False), (r"SecondNature", False), (r"Second Nature", False),
+    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"(?i)\bninv", True))]
 TOOLTIP_HOOK = ("StorageView", "local function hookTooltip()")
-
-
-MODS_ONLY = re.compile(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature"
-                       r"|Second Nature|Shelf Aware")
+LUA_CLIENT = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
 
 
 def card_names_no_mod(evidence: Path) -> dict:
     started = time.monotonic()
-    folder = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
     found = []
     for module in CARD_MODULES:
-        path = folder / f"{module}.lua"
+        path = LUA_CLIENT / f"{module}.lua"
         inside = False
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if module == TOOLTIP_HOOK[0] and line.startswith(TOOLTIP_HOOK[1]):
                 inside = True
-            # Inside the hook, only NeatUI's own names are allowed: the first line and the last are the hook's too.
-            if (MODS_ONLY if inside else OTHER_MODS).search(line):
+            if any(pattern.search(line) for pattern, hook_may in MOD_NAMES if not (inside and hook_may)):
                 found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
             if inside and line.startswith("end"):
                 inside = False
@@ -70,6 +67,52 @@ def card_names_no_mod(evidence: Path) -> dict:
                    encoding="utf-8")
     print(f"card-names-no-mod: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "card-names-no-mod", "passed": not found, "exitCode": 1 if found else 0,
+            "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
+
+
+# Every text key the card asks the game for must be one the game has. A key is a literal given to one of
+# the card's text functions, or any literal that starts like the game's own keys; a key built with ".."
+# can only have its prefix checked, which must begin at least one game key. A key from another mod's
+# translation files is in neither place.
+TEXT_CALL = re.compile(r'\b(?:getText|getTextOrNull|text|localized|readingText|message)\(\s*"([^"]+)"(\s*\.\.)?')
+QUOTED = re.compile(r'"([A-Za-z]+_[A-Za-z0-9_]*)"')
+
+
+def card_text_keys(evidence: Path, game: Path) -> dict:
+    started = time.monotonic()
+    translations = game / "media/lua/shared/Translate/EN"
+    keys = set()
+    for path in translations.rglob("*"):
+        if path.is_file():
+            keys.update(re.findall(r'^\s*"([^"]+)"\s*:', path.read_text(encoding="utf-8", errors="replace"), re.M))
+    # The game's own families of keys (Tooltip_, IGUI_, ...), not a lone word that happens to start one.
+    sizes = {}
+    for key in keys:
+        sizes[key.split("_")[0]] = sizes.get(key.split("_")[0], 0) + 1
+    prefixes = {prefix for prefix, size in sizes.items() if size >= 50}
+    missing, unchecked = [], []
+    for module in CARD_MODULES:
+        path = LUA_CLIENT / f"{module}.lua"
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            called = {m.group(1): bool(m.group(2)) for m in TEXT_CALL.finditer(line)}
+            for literal in QUOTED.findall(line):
+                if literal.split("_")[0] in prefixes and literal not in called:
+                    called[literal] = line.count('"' + literal + '" ..') > 0
+            for key, built in called.items():
+                where = f"{path.relative_to(ROOT)}:{number}: {key}"
+                if built or key.endswith("_"):
+                    unchecked.append(where)
+                    if not any(known.startswith(key) for known in keys):
+                        missing.append(where + " (no game key begins with it)")
+                elif key not in keys:
+                    missing.append(where)
+    log = evidence / "card-text-keys.log"
+    lines = [f"{len(keys)} game keys read from {translations}"]
+    lines += ["MISSING " + entry for entry in missing]
+    lines += ["PREFIX (built with .., each begins a game key) " + entry for entry in unchecked]
+    log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"card-text-keys: {'PASS' if not missing else 'FAIL'}", flush=True)
+    return {"name": "card-text-keys", "passed": not missing, "exitCode": 1 if missing else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}
 
 
@@ -87,6 +130,8 @@ def verify(evidence: Path, game: Path | None) -> bool:
         raise RuntimeError("No contract suites found")
     checks = [run(evidence, f"lua-{Path(suite).stem}", [lua, suite]) for suite in suites]
     checks.append(card_names_no_mod(evidence))
+    if game:
+        checks.append(card_text_keys(evidence, game.expanduser().resolve()))
     native = "not requested"
     if game:
         game = game.expanduser().resolve()

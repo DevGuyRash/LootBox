@@ -854,6 +854,8 @@ test("weight says what it weighs where it would be carried, durations read as a 
     assert(Catalog.format(0.004, "signedPercent") == "0%" and Catalog.format(-0.004, "signedPercent") == "0%")
     assert(Catalog.format(3, "signedPercent") == "+3%" and Catalog.format(-3, "signedPercent") == "-3%")
     assert(Catalog.format(0.125, "share") == "13%" and Catalog.format(0.0625, "share") == "6.25%")
+    -- Shelf life and growing time in days go through the same clock.
+    assert(Catalog.format(1.5, "days") == "1d 12h" and Catalog.format(4, "days") == "4 days" and Catalog.format(1, "days") == "1 day")
     -- Days begin in one place for minutes and hours alike.
     assert(Catalog.format(24 * 60, "minutes") == "1 day" and Catalog.format(24, "hours") == "1 day")
     assert(Catalog.format(23 * 60 + 59, "minutes") == "23h 59m" and Catalog.format(23.99, "hours") == "23h 59m")
@@ -923,6 +925,20 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     Card.show(tip, 0)
     Card.model = model
     assert(seen == 6, tostring(seen))
+end)
+
+test("the summary writes a relative change by the card's percent rule and leaves out one that rounds to nothing", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    local power
+    for _, stat in ipairs(Catalog.stats) do if stat.id == "yourDamage" then power = stat end end
+    -- 6.24% more is written to two places under 10%; 0.24% reads 0.24%, and 0.004% reads nothing at all.
+    assert(Catalog.phrase(power, 1.0624, 1, 0.06) == "+6.24% hit power")
+    assert(Catalog.phrase(power, 1, 1.5, -0.33) == "-33% hit power")
+    assert(Catalog.phrase(power, 1.00004, 1, 0.00004) == nil)
+    -- and the card's summary skips such an entry for the next biggest change.
+    f.primary = weapon({ getDisplayName = "Held", getMinDamage = 1, getMaxDamage = 1, getBaseSpeed = 1, getCriticalChance = 20 })
+    local model = Stats.card(weapon({ getDisplayName = "New", getMinDamage = 1, getMaxDamage = 1, getBaseSpeed = 1, getCriticalChance = 20.0001 }), f.chr, {})
+    for _, line in ipairs(model and model.summary or {}) do assert(not line.text:find("+0%", 1, true), line.text) end
 end)
 
 print(passed .. " item card cases passed")

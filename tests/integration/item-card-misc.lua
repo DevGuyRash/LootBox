@@ -124,20 +124,25 @@ test("a working torch draws its optics and charge; an empty lantern only its cha
     shows(card(lantern, true), "Beam width", "All directions")
 end)
 
-test("a light's hours follow the game's drains: by ten minutes in a hand, by ticks always, by neither when neither is set", function()
+test("a light's hours follow the game's drains: by ten minutes in a hand, by the game clock's ticks always, by neither when neither is set", function()
     local function light(fields)
-        fields.canEmitLight, fields.getLightDistance, fields.getCurrentUses, fields.getMaxUses = true, 5, 12, 12
-        fields.getCurrentUsesFloat, fields.getUseDelta = 0.036, 0.003
+        fields.canEmitLight, fields.getLightDistance, fields.getMaxUses = true, 5, 333
+        fields.getCurrentUses, fields.getCurrentUsesFloat, fields.getUseDelta = 333, 0.999, 0.003
         return obj({ "InventoryItem", "DrainableComboItem" }, fields)
     end
-    -- DrainableComboItem.update: UseWhileEquipped spends a use each ten game minutes in a hand: 12 uses, 120 minutes.
-    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = false })), "Light lasts", "2h")
-    -- A lit candle (UseWhileUnequipped, ticksPerEquipUse 30) also spends one use each 30 ticks, a tick being
-    -- 0.8 / 60 of a game minute on a 60 minute day: 2.5 uses a minute, 2.6 with the ten minute drain: 12 / 2.6 = 4.6 minutes.
-    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = true, getTicksPerEquipUse = 30 })), "Light lasts", "4 min")
-    -- On a 120 minute day a game minute holds twice the ticks: 5 + 0.1 uses a minute, 12 / 5.1 = 2.35 minutes.
+    -- DrainableComboItem.update: UseWhileEquipped spends a use each ten game minutes in a hand: 333 uses, 3330 minutes, which reads 2d 7h.
+    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = false })), "Light lasts", "2d 7h")
+    -- A lit candle (UseWhileUnequipped, ticksPerEquipUse 30) adds the game multiplier to its ticks each update, and the
+    -- clock moves a game minute in 2 x 60 of them on a 60 minute day: 120 / 30 = 4 uses a minute, 333 / 4 = 83.25 minutes.
+    local candle = light({ isUseWhileEquiped = true, isUseWhileUnequiped = true, getTicksPerEquipUse = 30 })
+    shows(card(candle), "Light lasts", "1h 23m")
+    -- In a hand the ten minute drain is added: 333 / 4.1 = 81.2 minutes.
+    f.primary = candle
+    shows(card(candle), "Light lasts", "1h 21m")
+    f.primary = nil
+    -- On a 120 minute day a game minute holds 240 ticks: 8 uses a minute, 333 / 8 = 41.6 minutes.
     f.day = 120
-    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = true, getTicksPerEquipUse = 30 })), "Light lasts", "2 min")
+    shows(card(candle), "Light lasts", "41 min")
     f.day = 60
     -- With neither flag the game spends nothing, so there is no time to give.
     assert(not row(card(light({ isUseWhileEquiped = false, isUseWhileUnequiped = false }), true), "Light lasts"))
@@ -223,13 +228,13 @@ test("a rod shows its tension, breakage and fitted tackle", function()
     -- FishingRod:updateLine: (120 + 2 x 10) x 1.25 = 175 ticks.
     shows(model, "Holds high tension", "175 ticks")
     shows(model, "Breaks into", "BrokenRod")
-    -- FishingRod:damageLine takes 0.125 off a condition of 0.625 each tug, and the line goes at 0: 5 tugs.
-    shows(model, "Fitted line frays after", "about 5 tugs")
+    -- FishingRod:damageLine takes 0.125 off a condition of 0.625 each wear, and the line goes at 0: 5 wear events.
+    shows(model, "Fitted line wears out after", "about 5 wear events")
     data.fishing_LineCondition = 0.125
-    shows(card(rod), "Fitted line frays after", "about 1 tug")
+    shows(card(rod), "Fitted line wears out after", "about 1 wear event")
     data.fishing_LineCondition = nil
     -- No condition saved yet means a new line: 1 / 0.125 = 8.
-    shows(card(rod), "Fitted line frays after", "about 8 tugs")
+    shows(card(rod), "Fitted line wears out after", "about 8 wear events")
     data.fishing_LineCondition = 0.625
     assert(near(row(model, "Line condition").bar.value, 0.625))
     shows(model, "Hook", "Unrecognized")
@@ -238,11 +243,11 @@ test("a rod shows its tension, breakage and fitted tackle", function()
     model = card(rod)
     shows(model, "Hook", "None")
     shows(model, "Holds high tension", "175 ticks")
-    -- FishingRod:getLineTypeCoeff falls back to Base.FishingLine: a new one at 0.04 a tug is 25 tugs.
-    shows(model, "Fitted line frays after", "about 25 tugs")
+    -- FishingRod:getLineTypeCoeff falls back to Base.FishingLine: a new one at 0.04 a wear is 25 wear events.
+    shows(model, "Fitted line wears out after", "about 25 wear events")
     assert(not row(model, "Fitted hook bite multiplier"))
     assert(data.fishing_HookType == nil and data.fishing_LineType == nil)
-    shows(card(obj({}, { getFullType = "Base.Tackle" })), "On a rod", "line, frays after about 8 tugs")
+    shows(card(obj({}, { getFullType = "Base.Tackle" })), "On a rod", "line, wears out after about 8 wear events")
 end)
 
 test("a bait says how much of the catch it is used up on and what it attracts in a trap", function()

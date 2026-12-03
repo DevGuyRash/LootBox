@@ -131,7 +131,8 @@ local units = {
         local text = F.percentText(v)
         return (v > 0 and text ~= "0%" and "+" or "") .. text
     end,
-    tugs = function(v) return "about " .. Catalog.number(v) .. (v == 1 and " tug" or " tugs") end,
+    -- What the game counts for a fishing line is the wear it takes, which a tug applies only some of the time.
+    wears = function(v) return "about " .. Catalog.number(v) .. (v == 1 and " wear event" or " wear events") end,
     times = function(v) return "x" .. Catalog.number(v) end,
     -- The day is where days and whole hours begin, for minutes and hours alike.
     minutes = function(v)
@@ -139,7 +140,7 @@ local units = {
         return Catalog.clock(v)
     end,
     hours = function(v) return Catalog.format(v * 60, "minutes") end,
-    days = function(v) return Catalog.number(v) .. (v == 1 and " day" or " days") end,
+    days = function(v) return Catalog.format(v * 24 * 60, "minutes") end,
     seconds = function(v) return Catalog.number(v) .. " s" end,
     weight = function(v) return Catalog.number(v) end,
     whole = function(v) return tostring(math.floor(v + 0.5)) end,
@@ -181,10 +182,14 @@ function Catalog.phrase(stat, mine, other, gain)
     -- A part's numbers are added to the gun's, so their change is an amount too.
     if other ~= 0 and mine ~= 0 and not ABSOLUTE[stat.unit] and not stat.signed then
         local change = (mine - other) / math.abs(other) * 100
-        return (change > 0 and "+" or "-") .. tostring(math.floor(math.abs(change) + 0.5)) .. "% " .. short
+        local size = F.percentText(math.abs(change))
+        if not size:find("[1-9]") then return nil end
+        return (change > 0 and "+" or "-") .. size .. " " .. short
     end
     local change = mine - other
-    return (change > 0 and "+" or "-") .. Catalog.size(change, stat.unit) .. " " .. short
+    local size = Catalog.size(change, stat.unit)
+    if not size:find("[1-9]") then return nil end
+    return (change > 0 and "+" or "-") .. size .. " " .. short
 end
 
 function Catalog.combine(stat, sofar, value)
@@ -220,8 +225,6 @@ local function getter(method, ...)
 end
 Catalog.getter = getter
 
--- The game's weapon tooltip is drawn for a fishing rod too; a rod has no skill
--- to use or targets to hit.
 -- Lists of { text } are the same when every line reads the same.
 local function sameList(a, b)
     if #a ~= #b then return false end
@@ -229,6 +232,8 @@ local function sameList(a, b)
     return true
 end
 
+-- The game's weapon tooltip is drawn for a fishing rod too; a rod has no skill
+-- to use or targets to hit.
 local weaponKinds = { "melee", "firearm", "explosive", "rod" }
 local fightingKinds = { "melee", "firearm", "explosive" }
 
@@ -1174,6 +1179,10 @@ add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = tru
         end
     end }
 
+add { id = "overdoseCost", group = HEAL, label = "Health cost of the next dose", unit = "whole", value = F.overdoseCost,
+    tone = function() return "bad" end }
+add { id = "endsOnSleep", group = HEAL, label = "Sleeping ends the effect", minor = true,
+    value = function(item) if F.endsOnSleep(item) then return "Yes" end end }
 add { id = "betaPanicCut", group = HEAL, label = "Cut to incoming panic", unit = "percent", value = F.betaPanicCut,
     better = 1 }
 add { id = "caffeineFatigue", group = HEAL, label = "Fatigue per dose", value = F.caffeineFatigue,
@@ -1196,7 +1205,7 @@ add { id = "fishLine", group = FISH, label = text("Tooltip_fishing_line", "Line"
     value = F.rodLine, always = true }
 add { id = "fishLineCondition", group = FISH,
     label = text("Tooltip_fishing_line_Condition", "Line condition"), value = F.rodLineCondition, unit = "share", better = 1, bar = 1, health = true }
-add { id = "rodLineTugs", group = FISH, label = "Fitted line frays after", value = F.rodLineTugs, unit = "tugs" }
+add { id = "rodLineTugs", group = FISH, label = "Fitted line wears out after", value = F.rodLineWears, unit = "wears" }
 add { id = "fishHook", group = FISH, label = text("Tooltip_fishing_hook", "Hook"),
     value = F.rodHook, always = true }
 add { id = "rodHookChance", group = FISH, label = "Fitted hook bite multiplier", value = F.rodHookChance, unit = "times" }
@@ -1206,7 +1215,7 @@ add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
 add { id = "tackle", group = FISH, label = "On a rod", value = function(item)
     local kind, number = F.tackleValue(item)
     if not number then return nil end
-    if kind == "line" then return "line, frays after " .. Catalog.format(number, "tugs") end
+    if kind == "line" then return "line, wears out after " .. Catalog.format(number, "wears") end
     return "hook, bites " .. Catalog.format(number, "times")
 end }
 add { id = "fishingLure", group = FISH, label = "Fishing lure", value = function(item)

@@ -398,7 +398,7 @@ end)
 local function recording(fields)
     local lines = {
         obj({}, { getTextGuid = "line-1", getCodes = "CRP+9,RCP=ReadRecipe" }),
-        obj({}, { getTextGuid = "line-2", getCodes = " CRP+1,COO+2,RCP=Zebra,RCP=Known,STS+2" }),
+        obj({}, { getTextGuid = "line-2", getCodes = "CRP+1,COO+2,RCP=Zebra,RCP=Known,STS+2" }),
         obj({}, { getTextGuid = "line-3", getCodes = "CRP+2,CRP-3,CMB+1,RCP=Apple" }),
         obj({}, { getTextGuid = "line-4", getCodes = "" }),
     }
@@ -452,6 +452,35 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     f.lines.odd = true
     value(card(custom), "Teaches", "Carpentry")
     value(card(recording({ hasBeenHeard = true })), "Status", "Already heard")
+end)
+
+local function tape(lines)
+    return obj({ "InventoryItem" }, { isRecordedMedia = true, getMediaData = obj({}, {
+        getTranslatedTitle = "Tape", getLineCount = #lines,
+        getLine = function(_, i) return obj({}, { getTextGuid = lines[i + 1][1], getCodes = lines[i + 1][2] }) end }) })
+end
+
+test("each skill a tape trains is named once: under the experience left, or as taught when none of it is", function()
+    -- Cooking was heard on the first line, Carpentry is still to come on the second.
+    f.lines.a = true
+    local model = card(tape({ { "a", "COO+1" }, { "b", "CRP+2" } }))
+    value(model, "Base XP left", "Carpentry: +100 XP")
+    value(model, "Teaches", "Cooking")
+    f.lines.b = true
+    model = card(tape({ { "a", "COO+1" }, { "b", "CRP+2" } }))
+    assert(not row(model, "Base XP left"))
+    value(model, "Teaches", "Carpentry, Cooking")
+end)
+
+test("a tape's codes are read exactly as ISRadioInteractions reads them", function()
+    -- Nothing is trimmed: " RCP=..." is a code of three characters ' RC' and never learns a recipe. A skill gives
+    -- experience for any operator but "-" (COO=1 is 50), a code of four characters or fewer is nothing, and a
+    -- negative amount is nothing.
+    local model = card(tape({ { "x", " RCP=Make Fishing Rod,RCP=Real Recipe,COO=1,CRP-2,CMB+,SNE+0" } }))
+    local recipes = assert(row(model, "Recipes left")).items
+    assert(#recipes == 1 and recipes[1].text == "Real Recipe", #recipes)
+    value(model, "Base XP left", "Cooking: +50 XP")
+    assert(not row(model, "Teaches"))
 end)
 
 print("Reading item card: " .. passed .. " passed")

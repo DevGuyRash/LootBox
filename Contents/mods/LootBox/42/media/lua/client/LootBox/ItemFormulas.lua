@@ -255,9 +255,10 @@ function F.tackle(item)
     if data.hook and data.hook[kind] then return "hook" end
     return nil
 end
--- How many more tugs a line lasts: FishingRod:damageLine takes the line type's wear off its
--- condition (1 when new) each tug and the line goes at 0 or less, counted as the game does it.
-function F.lineTugs(wear, condition)
+-- How many more wear events a line lasts: FishingRod:damageLine takes the line type's wear off its
+-- condition (1 when new) and the line goes at 0 or less, counted as the game does it. (A high tension
+-- update applies wear only one time in ten, so these are not tugs.)
+function F.lineWears(wear, condition)
     if not wear or wear <= 0 or not condition or condition <= 0 then return nil end
     local tugs = 0
     while condition > 0 and tugs < 100000 do
@@ -269,7 +270,7 @@ end
 -- What a loose line or hook does on a rod: its kind and the number that goes with it.
 function F.tackleValue(item)
     local kind = F.tackle(item)
-    if kind == "line" then return kind, F.lineTugs(fishing().line[fullType(item)], 1) end
+    if kind == "line" then return kind, F.lineWears(fishing().line[fullType(item)], 1) end
     if kind == "hook" then return kind, fishing().hook[fullType(item)] end
 end
 
@@ -456,6 +457,7 @@ function F.readMinutes(item, ctx)
     if read == nil or F.bookNote(item, ctx) then return nil end
     local total = call(item, "getNumberOfPages")
     local chr = ctx and ctx.chr
+    -- ISReadABook counts its ticks from GameTime's own minutes per day, not the sandbox option read by dayMinutes.
     local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
     local instant = call(chr, "isTimedActionInstant")
     if instant then return day and day > 0 and 0.4 / day or nil end
@@ -652,18 +654,21 @@ local MEDIA_PERKS = {
     HUS = "Husbandry", BUT = "Butchering", TRK = "Tracking",
 }
 
--- The codes of one line as ISRadioInteractions reads them: three letters, an operator, then what
--- tonumber makes of the rest (so a fraction counts). A skill code with a plus gives experience.
+-- The codes of one line exactly as ISRadioInteractions.interact reads them, nothing trimmed: a code
+-- of more than four characters is three letters, an operator and, for all but RCP, what tonumber makes
+-- of the rest (so a fraction counts), negated by "-". A skill gives experience for a positive amount,
+-- whatever the other operator; RCP gives the recipe named after the "RCP" and its operator.
 local function radioCodes(line)
     local found = {}
     for code in string.gmatch(call(line, "getCodes") or "", "[^,]+") do
-        code = code:match("^%s*(.-)%s*$")
         if #code > 4 then
             local kind, op, rest = code:sub(1, 3), code:sub(4, 4), code:sub(5)
             if kind == "RCP" then
                 found[#found + 1] = { recipe = rest }
-            elseif op == "+" and MEDIA_PERKS[kind] and tonumber(rest) and tonumber(rest) > 0 then
-                found[#found + 1] = { field = MEDIA_PERKS[kind], amount = tonumber(rest) }
+            else
+                local amount = tonumber(rest)
+                if amount and op == "-" then amount = -amount end
+                if MEDIA_PERKS[kind] and amount and amount > 0 then found[#found + 1] = { field = MEDIA_PERKS[kind], amount = amount } end
             end
         end
     end
@@ -706,12 +711,12 @@ local function mediaLessons(data, chr, count)
     local names = {}
     for field in pairs(teaches) do
         local perk = Perks and Perks[field]
-        if perk then names[#names + 1] = perkName(perk, field) end
+        -- Each skill is named once: under the experience left, or here when none of it is left.
+        if perk and not xp[field] then names[#names + 1] = perkName(perk, field) end
     end
     table.sort(names)
-    -- The skills are named once: under the experience left, or here when none is left to list.
     return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil,
-        #skills == 0 and #names > 0 and table.concat(names, ", ") or nil
+        #names > 0 and table.concat(names, ", ") or nil
 end
 
 function F.mediaInfo(item, ctx)
@@ -1419,9 +1424,8 @@ function F.filterLife(item, ctx)
     local manager = getScriptManager and getScriptManager()
     local script = call(manager, "getItem", filter)
     local use = get(script, "getUseDelta")
-    local options = getSandboxOptions and getSandboxOptions()
-    local day = get(options, "getDayLengthMinutes")
-    if not use or use <= 0 or not day or day <= 0 then return nil end
+    local day = dayMinutes()
+    if not use or use <= 0 or not day then return nil end
 
     -- The game counts from six bodies and caps the rate at its maximum count.
     local corpses, capped
@@ -1819,20 +1823,30 @@ end
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
 
 -- Hours of light left, by the game's two drains for a lit light (DrainableComboItem.update, read with
--- javap), each only if its flag is set: one use every ten game minutes while in a hand or attached
--- (UseWhileEquipped), and one use every ticksPerEquipUse ticks, a hand or not (UseWhileUnequipped).
--- A thirty-FPS tick is 0.8 / the day's minutes of a game minute. A light with neither flag spends nothing.
-function F.lightHours(item)
+-- javap), each only if its flag is set. UseWhileEquipped spends a use every ten game minutes, only
+-- while the item is in a hand or attached; a light with only that flag is lit in a hand, so it is
+-- taken to be held. UseWhileUnequipped adds the game's multiplier (GameTime.getMultiplier) toward
+-- ticksPerEquipUse each update, held or not, and GameTime.update moves the clock a game minute in
+-- 2 x the day's minutes of that multiplier, so it spends 2 x day / ticksPerEquipUse uses a minute.
+-- A light with neither flag spends nothing.
+local function inHand(item, ctx)
+    local chr = ctx and ctx.chr
+    return call(chr, "getPrimaryHandItem") == item or call(chr, "getSecondaryHandItem") == item
+        or call(chr, "isAttachedItem", item) == true
+end
+
+function F.lightHours(item, ctx)
     if not instanceof(item, "DrainableComboItem") or not emittingLight(item) then return nil end
     local uses = F.uses(item)
     if not uses then return nil end
     local perMinute = 0
-    if call(item, "isUseWhileEquiped") ~= false then perMinute = perMinute + 0.1 end
-    if call(item, "isUseWhileUnequiped") == true then
+    local equipped, unequipped = call(item, "isUseWhileEquiped") ~= false, call(item, "isUseWhileUnequiped") == true
+    if unequipped then
         local day, ticks = dayMinutes(), number(call(item, "getTicksPerEquipUse")) or 30
         if not day or ticks <= 0 then return nil end
-        perMinute = perMinute + day / (ticks * 0.8)
+        perMinute = 2 * day / ticks
     end
+    if equipped and (not unequipped or inHand(item, ctx)) then perMinute = perMinute + 0.1 end
     if perMinute <= 0 then return nil end
     return uses / perMinute / 60
 end
@@ -1897,12 +1911,12 @@ function F.rodBreakProduct(item)
     return replacements and nameOf(replacements[fullType(item)]) or nil
 end
 
--- The tugs left in the line on this rod, from its live condition.
-function F.rodLineTugs(item)
+-- The line wear events left in the line on this rod, from its live condition.
+function F.rodLineWears(item)
     if not F.rod(item) then return nil end
     local data, config = modData(item), fishing()
     local line = data and data.fishing_LineType or "Base.FishingLine"
-    return F.lineTugs(config and config.line and number(config.line[line]), F.rodLineCondition(item))
+    return F.lineWears(config and config.line and number(config.line[line]), F.rodLineCondition(item))
 end
 
 function F.trapPrey(item)
@@ -2506,6 +2520,23 @@ function F.caffeineFatigue(item, ctx)
     local fatigue = number(call(item, "getFatigueChange"))
     if not fatigue then return nil end
     return fatigue * (drunkOver10(ctx) and 50 or 100)
+end
+
+-- What the next sleeping tablet costs in health: JustTookPill counts it (IsoPlayer.getSleepingPillsTaken
+-- + 1) and BodyDamage.getDamageFromPills charges 40 for the 10th, 80 for the 11th and 100 from the 12th.
+function F.overdoseCost(item, ctx)
+    if F.medicineType(item) ~= "PillsSleepingTablets" then return nil end
+    local taken = number(call(ctx.chr, "getSleepingPillsTaken"))
+    if not taken then return nil end
+    local next = taken + 1
+    local cost = next >= 12 and 100 or next == 11 and 80 or next == 10 and 40 or 0
+    return cost > 0 and cost or nil
+end
+
+-- IsoGameCharacter.updateInternal clears the sleeping-tablet and beta-blocker effects while asleep.
+function F.endsOnSleep(item)
+    local kind = F.medicineType(item)
+    return kind == "PillsSleepingTablets" or kind == "PillsBeta"
 end
 
 -- What a beta blocker takes off incoming panic (BetaBlockers: 0.30, or 0.15 above 10 intoxication), in percent.

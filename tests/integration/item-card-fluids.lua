@@ -109,6 +109,7 @@ local function fixture()
         getPrimaryHandItem = function() return nil end,
         getSecondaryHandItem = function() return nil end,
         getDepressEffect = function() return f.depress or 0 end,
+        getSleepingPillsTaken = function() return f.taken or 0 end,
         getBodyDamage = obj({}, { getDrunkIncreaseValue = 400, getInfectionGrowthRate = function() return f.growth or 0.001 end }),
         getStats = obj({}, { get = function(_, stat)
             if stat == "Hunger" then return f.hunger end
@@ -417,6 +418,26 @@ test("a beta blocker's cut to incoming panic halves above 10 intoxication, as Ju
     f.drunk = 11
     expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "15%")
     assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Cut to incoming panic"))
+end)
+
+test("a sleeping tablet says what the next dose costs, and sleeping ends it and a beta blocker", function()
+    -- JustTookPill counts the dose, and getDamageFromPills charges 40 at 10 counted, 80 at 11 and 100 from 12.
+    local tablets = pills("PillsSleepingTablets")
+    for _, case in ipairs({ { 8, nil }, { 9, "40" }, { 10, "80" }, { 11, "100" }, { 15, "100" } }) do
+        f.taken = case[1]
+        local model = Stats.card(tablets, f.chr)
+        if case[2] then
+            expect(model, "Medical", "Health cost of the next dose", case[2], "bad")
+        else
+            assert(not row(model, "Medical", "Health cost of the next dose"), "Nothing before the tenth")
+        end
+    end
+    -- IsoGameCharacter.updateInternal zeroes sleepingTabletEffect and betaEffect while asleep, and nothing else here.
+    expect(Stats.card(tablets, f.chr), "Medical", "Sleeping ends the effect", "Yes")
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Sleeping ends the effect", "Yes")
+    assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Sleeping ends the effect"))
+    assert(not row(Stats.card(pills("PillsAntiDep"), f.chr), "Medical", "Sleeping ends the effect"))
+    assert(not row(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Health cost of the next dose"))
 end)
 
 test("caffeine tablets report an instant dose and intoxication halves fatigue relief", function()

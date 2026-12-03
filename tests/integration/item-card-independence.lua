@@ -39,19 +39,10 @@ local function tags(...)
 end
 
 function instanceof(object, class) return type(object) == "table" and object.classes ~= nil and object.classes[class] == true end
--- A mod's own text keys exist only while it is loaded: with it they answer, without it they are missing,
--- so a lookup of one that the card makes either way shows as a difference.
-local MOD_KEYS = { "Tooltip_AllInfo_", "UI_AllInfo_", "IGUI_AllInfo_", "Tooltip_NutritionHelper_", "UI_NutritionHelper_",
-    "LootSense_", "UI_SecondNature_", "Tooltip_SecondNature_", "AutoMindful_", "NInv_", "UI_NeatInventory_", "ShelfAware_" }
-local function modKey(key)
-    if not (f and f.mods) then return false end
-    for _, prefix in ipairs(MOD_KEYS) do
-        if key:sub(1, #prefix) == prefix then return true end
-    end
-    return false
-end
-function getTextOrNull(key) if modKey(key) then return "Another mod's words for " .. key end end
-function getText(key) if modKey(key) then return "Another mod's words for " .. key end return key end
+-- The card's text keys are checked against the game's own translation files by tools/verify.py, so the
+-- suite answers every key as missing and lets the card fall back to its own words.
+function getTextOrNull() return nil end
+function getText(key) return key end
 function getRecipeDisplayName(recipe) return recipe end
 function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 function getTimestampMs() return f.now end
@@ -548,7 +539,7 @@ local expected = {
     part = { "Type", "Fits", "Range" },
     ammo = { "Ammo count", "Ammo type", "Gun type" },
     seed = { "Grows in", "Growth stage", "Sow in", "Needs water" },
-    rod = { "Condition", "Holds high tension", "Line", "Hook", "Rod tension", "Fitted line frays after" },
+    rod = { "Condition", "Holds high tension", "Line", "Hook", "Rod tension", "Fitted line wears out after" },
     medicine = { "Duration per dose", "Effect per dose" },
 }
 local function expects(labels, which)

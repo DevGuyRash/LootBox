@@ -507,28 +507,28 @@ test("the stock literal default hook is read without changing rod data, and the 
     expect(model, "Fitted hook bite multiplier", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
     assert(data.fishing_HookType == nil)
     -- With no line type saved the game uses Base.FishingLine (FishingRod:getLineTypeCoeff). A new line loses
-    -- 0.2 / 15 a tug as FishingRod:damageLine subtracts it: in doubles it is still above 0 after 75 and gone on the 76th.
-    expect(model, "Fitted line frays after", "about 76 tugs")
+    -- 0.2 / 15 a wear as FishingRod:damageLine subtracts it: in doubles it is still above 0 after 75 and gone on the 76th.
+    expect(model, "Fitted line wears out after", "about 76 wear events")
     assert(hookWarning(model) == "bad")
     data.fishing_HookType, data.fishing_LineType = "FishingHook", "FishingLine"
     model = card(rod)
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
     expect(model, "Fitted hook bite multiplier", "x0")
-    assert(not row(model, "Fitted line frays after"))
+    assert(not row(model, "Fitted line wears out after"))
     data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = "Base.FishingHook", "Base.FishingLine", 0.625
     model = card(rod)
     expect(model, "Fitted hook bite multiplier", "x1.2")
     assert(not hookWarning(model))
-    -- At a condition of 0.625 the line has ceil(0.625 / (0.2 / 15)) = ceil(46.875) = 47 tugs left.
-    expect(model, "Fitted line frays after", "about 47 tugs")
+    -- At a condition of 0.625 the line has ceil(0.625 / (0.2 / 15)) = ceil(46.875) = 47 wear events left.
+    expect(model, "Fitted line wears out after", "about 47 wear events")
     assert(row(model, "Line condition").bar.value == 0.625)
     expect(model, "Rod tension", "x1.25")
     expect(model, "Holds high tension", "175 ticks")
     expect(model, "Breaks into", "BrokenFishingRod")
     local tackle = obj("InventoryItem", { getFullType = "Other.Tackle" })
-    -- Loose tackle says it once, in the "On a rod" row: a line wearing 0.125 a tug lasts 8, a hook bites x1.2.
-    expect(card(tackle), "On a rod", "line, frays after about 8 tugs")
+    -- Loose tackle says it once, in the "On a rod" row: a line wearing 0.125 a wear lasts 8, a hook bites x1.2.
+    expect(card(tackle), "On a rod", "line, wears out after about 8 wear events")
     expect(card(obj("InventoryItem", { getFullType = "Base.FishingHook" })), "On a rod", "hook, bites x1.2")
     data.fishing_HookType = "FishingHook"
     model = card(rod)

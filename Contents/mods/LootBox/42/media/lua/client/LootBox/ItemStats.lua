@@ -47,7 +47,6 @@ local function readStats(item, ctx, itemKind, values, combine)
             if combine then values[stat] = Catalog.combine(stat, values[stat], value) else values[stat] = value end
         end
     end
-    return values
 end
 
 local function text(stat, value, item, ctx)
@@ -84,7 +83,6 @@ function Stats.level(share)
     return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end
 
--- The change to show and how much better it is, as a signed share.
 -- Two numbers that a row writes the same way have no change between them. A row whose text
 -- reads the item (a damage range, a sight range) is judged on its numbers.
 function Stats.readsSame(stat, a, b)
@@ -92,6 +90,7 @@ function Stats.readsSame(stat, a, b)
     return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit)
 end
 
+-- The change to show and how much better it is, as a signed share.
 local function difference(stat, mine, other)
     if stat.diff and mine ~= nil and other ~= nil then
         local label, gain = stat.diff(mine, other)
@@ -210,10 +209,11 @@ function Stats.card(item, chr, opts)
         return tostring(a.stat.id) < tostring(b.stat.id)
     end)
     local summary = {}
-    for index = 1, math.min(Stats.SUMMARY, #changes) do
-        local change = changes[index]
-        summary[#summary + 1] = { text = Catalog.phrase(change.stat, change.mine, change.other, change.gain),
-            tone = change.gain > 0 and "good" or "bad" }
+    for _, change in ipairs(changes) do
+        if #summary >= Stats.SUMMARY then break end
+        local phrase = Catalog.phrase(change.stat, change.mine, change.other, change.gain)
+        -- A change that rounds to nothing is not one of the biggest.
+        if phrase then summary[#summary + 1] = { text = phrase, tone = change.gain > 0 and "good" or "bad" } end
     end
     local vs = nil
     if compared then
