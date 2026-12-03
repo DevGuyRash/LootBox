@@ -1,4 +1,4 @@
--- Reading and recorded media through the item card, with game and mod doubles.
+-- Reading and recorded media through the item card, with game doubles.
 if package then package.path = "Contents/mods/LootBox/42/media/lua/client/?.lua;" .. package.path end
 next = nil
 
@@ -33,7 +33,6 @@ function instanceof(o, class) return type(o) == "table" and o.classes and o.clas
 function getTextOrNull() return nil end
 function getRecipeDisplayName(recipe) return f.recipeNames[recipe] or recipe end
 function getSpecificPlayer(index) return f.players[index] end
-function getActivatedMods() return list(f.mods) end
 function getTimestampMs() return f.now end
 function getGameTime() return obj({}, { getMinutesPerDay = f.day }) end
 function getSandboxOptions()
@@ -74,14 +73,14 @@ local Stats = require "LootBox/ItemStats"
 local F = require "LootBox/ItemFormulas"
 
 local function fixture()
-    ShelfAware, NeatInventory, AllInfo, SandboxVars = nil, nil, nil, nil
+    SandboxVars = nil
     CharacterProfessionDefinition, CharacterTraitDefinition = nil, nil
     SkillBook = {
         Reloading = { perk = Perks.Reloading, maxMultiplier3 = 8 },
         Carpentry = { perk = Perks.Woodwork, maxMultiplier1 = 3 },
     }
     f = { now = 100000, day = 60, sandbox = {}, perks = {}, traits = {}, pages = {}, keys = {},
-        titles = {}, prints = {}, lines = {}, known = {}, recipeNames = {}, knownByRule = {}, mods = {} }
+        titles = {}, prints = {}, lines = {}, known = {}, recipeNames = {}, knownByRule = {} }
     local chr = obj({}, {
         getPerkLevel = function(_, perk) return f.perks[perk] or 0 end,
         hasTrait = function(_, trait) return f.traits[trait] == true end,
@@ -160,23 +159,16 @@ local passed = 0
 local function test(name, run) fixture(); run(); passed = passed + 1; print("PASS " .. name) end
 local function near(a, b) assert(a and math.abs(a - b) < 1e-9) end
 
-local function allInfo(enabled)
-    f.mods = { "\\AllInfo" }
-    AllInfo = { enabled = enabled or function() return true end }
-end
-
 test("Reloading III draws 77% in red and floors the timer at two minutes", function()
-    allInfo()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 4, 252
     f.sandbox.MinutesPerPage, f.traits.SlowReader = 0.05, true
-    -- ISReadABook and AllInfo: 48 x 0.05 x 1.3 x 0.8 = 2.496, 100 / 1.3 = 76.923%.
+    -- ISReadABook: 48 x 0.05 x 1.3 x 0.8 = 2.496, 100 / 1.3 = 76.923%, which reads 77% from 10%.
     local drawn = tooltip(reloading())
     assert(drawn["Reading time left"] and drawn["2 min (standing)"] and drawn["252/300 read"])
     color(drawn["77%"], 1, 0, 0)
 end)
 
 test("reading uses the character's seat, worn glasses and trait and leaves 100% neutral", function()
-    allInfo()
     local item = reloading()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 5, 240
     f.sandbox.MinutesPerPage = 0.1
@@ -190,7 +182,7 @@ test("reading uses the character's seat, worn glasses and trait and leaves 100% 
     color(drawn["176%"], 0, 1, 0.2)
     -- 60 x 31 x 0.8 x 0.567 = 843.696 minutes.
     f.sandbox.MinutesPerPage = 31
-    value(card(item), "Reading time left", "14h 3 min (sitting)")
+    value(card(item), "Reading time left", "14h 3m (sitting)")
     local fourth = literature({ getFullType = "Base.BookReloading4", getNumberOfPages = 340,
         getSkillTrained = "Reloading", getLvlSkillTrained = 7, getMaxLevelTrained = 8 })
     f.sitting, f.traits.FastReader, f.glasses = false, false, nil
@@ -201,7 +193,6 @@ test("reading uses the character's seat, worn glasses and trait and leaves 100% 
 end)
 
 test("one reading gate hides both speed and time and handles both level bounds and completion", function()
-    allInfo()
     local item = reloading()
     local function blocked(message, tone)
         local model = card(item)
@@ -221,23 +212,13 @@ test("one reading gate hides both speed and time and handles both level bounds a
     blocked("Too dark to read", "bad")
 end)
 
-test("reading speed needs AllInfo and BookSpeed while the LootBox timer runs independently", function()
+test("reading speed and the time left sit side by side", function()
     local item = reloading()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 4, 252
     f.sandbox.MinutesPerPage = 0.1
-    local function timerWithoutSpeed()
-        local model = card(item)
-        value(model, "Reading time left", "3 min (standing)")
-        assert(not row(model, "Reading speed"))
-    end
-    timerWithoutSpeed()
-    allInfo(function(option) return option == "BookSpeed" end)
-    value(card(item), "Reading speed", "100%")
-    value(card(item), "Reading time left", "3 min (standing)")
-    AllInfo.enabled = function(option) return option == "BookTime" end
-    timerWithoutSpeed()
-    AllInfo.enabled = function() error("settings unavailable") end
-    timerWithoutSpeed()
+    local model = card(item)
+    value(model, "Reading speed", "100%")
+    value(model, "Reading time left", "3 min (standing)")
 end)
 
 test("picture exceptions allow viewing but darkness blocks viewing too", function()
@@ -417,7 +398,7 @@ end)
 local function recording(fields)
     local lines = {
         obj({}, { getTextGuid = "line-1", getCodes = "CRP+9,RCP=ReadRecipe" }),
-        obj({}, { getTextGuid = "line-2", getCodes = " CRP+1,COO+2,RCP=Zebra,RCP=Known,STS+2" }),
+        obj({}, { getTextGuid = "line-2", getCodes = "CRP+1,COO+2,RCP=Zebra,RCP=Known,STS+2" }),
         obj({}, { getTextGuid = "line-3", getCodes = "CRP+2,CRP-3,CMB+1,RCP=Apple" }),
         obj({}, { getTextGuid = "line-4", getCodes = "" }),
     }
@@ -440,10 +421,9 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     value(model, "Title", "Woodcraft")
     value(model, "Subtitle", "Episode 2")
     value(model, "Author", "The Woodcraft Host")
-    assert(not row(model, "Lines heard") and not row(model, "Base XP left") and not row(model, "Recipes left"))
-    allInfo()
-    model = card(item)
-    assert(value(model, "Lines heard", "1 / 4").valueTone == "bad")
+    assert(value(model, "Lines heard", "1/4").valueTone == "bad")
+    -- The skills are named once: with experience left to list the tape does not also say it teaches them.
+    assert(not row(model, "Teaches"))
     assert(not row(model, "Status"))
     local xp = assert(row(model, "Base XP left")).items
     -- Line 1 is heard. Lines 2 and 3 offer 50 + 100 Carpentry XP.
@@ -456,96 +436,81 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     for i = 2, 4 do f.lines["line-" .. i] = true end
     model = card(item)
     value(model, "Status", "Already watched")
-    assert(value(model, "Lines heard", "4 / 4").valueTone == "good")
+    assert(value(model, "Lines heard", "4/4").valueTone == "good")
     assert(not row(model, "Recipes left") and not row(model, "Base XP left"))
+    -- Heard to the end, no experience is left, and every line's codes (CRP, COO, CMB; STS is no skill and -3
+    -- teaches nothing) still say what the tape trains.
+    value(model, "Teaches", "Carpentry, Combat, Cooking")
+    -- ISRadioInteractions reads the amount with tonumber, so a fraction counts: CRP+1.5 is 75 experience.
+    local custom = obj({ "InventoryItem" }, { isRecordedMedia = true, getMediaData = obj({}, {
+        getTranslatedTitle = "Odd", getLineCount = 1,
+        getLine = function() return obj({}, { getTextGuid = "odd", getCodes = "CRP+1.5" }) end }) })
+    f.lines.odd = nil
+    local odd = card(custom)
+    value(odd, "Base XP left", "Carpentry: +75 XP")
+    assert(not row(odd, "Teaches"))
+    f.lines.odd = true
+    value(card(custom), "Teaches", "Carpentry")
     value(card(recording({ hasBeenHeard = true })), "Status", "Already heard")
 end)
 
-test("optional marks, skill names and AllInfo switches use the loaded mods' settings", function()
-    local item = recording()
-    local enabled, state, marked = true, "target", true
-    NeatInventory = {
-        Reading = { enabled = function() return enabled end, state = function(candidate, player)
-            assert(candidate == item and player == f.chr)
-            return state, marked
-        end },
-        Media = { skillText = function(candidate)
-            if enabled and candidate == item then return "Carpentry, Cooking" end
-        end },
-        Color = { good = { r = 0.45, g = 0.80, b = 0.40 }, accentSoft = { r = 0.95, g = 0.70, b = 0.40 },
-            caution = { r = 0.95, g = 0.65, b = 0.20 }, cursor = { r = 0.45, g = 0.75, b = 1 } },
-    }
-    assert(not row(card(item), "Reading marks") and not row(card(item), "Teaches"))
-    f.mods = { "\\NeatUI_Inventory" }
-    local model = card(item)
+local function tape(lines)
+    return obj({ "InventoryItem" }, { isRecordedMedia = true, getMediaData = obj({}, {
+        getTranslatedTitle = "Tape", getLineCount = #lines,
+        getLine = function(_, i) return obj({}, { getTextGuid = lines[i + 1][1], getCodes = lines[i + 1][2] }) end }) })
+end
+
+test("each skill a tape trains is named once: under the experience left, or as taught when none of it is", function()
+    -- Cooking was heard on the first line, Carpentry is still to come on the second.
+    f.lines.a = true
+    local model = card(tape({ { "a", "COO+1" }, { "b", "CRP+2" } }))
+    value(model, "Base XP left", "Carpentry: +100 XP")
+    value(model, "Teaches", "Cooking")
+    f.lines.b = true
+    model = card(tape({ { "a", "COO+1" }, { "b", "CRP+2" } }))
+    assert(not row(model, "Base XP left"))
     value(model, "Teaches", "Carpentry, Cooking")
-    local marks = assert(row(model, "Reading marks")).items
-    assert(marks[1].text == "Useful now" and marks[2].text == "Marked")
-    local drawn = tooltip(item)
-    color(drawn["Useful now"], 0.45, 0.80, 0.40)
-    color(drawn["Marked"], 0.95, 0.70, 0.40)
-    state, marked = "partly", false
-    local mark = row(card(item), "Reading marks").items[1]
-    assert(mark.text == "Partly read" and mark.tone.g == 0.65)
-    state = "unread"
-    mark = row(card(item), "Reading marks").items[1]
-    assert(mark.text == "Unread" and mark.tone.b == 1)
-    enabled = false
-    allInfo(function(id) return id ~= "MediaXp" end)
-    f.mods[2] = "\\NeatUI_Inventory"
-    model = card(item)
-    assert(not row(model, "Reading marks") and not row(model, "Teaches") and not row(model, "Base XP left"))
-    assert(row(model, "Lines heard") and row(model, "Recipes left"))
-    AllInfo.enabled = function() error("settings unavailable") end
-    model = card(item)
-    assert(not row(model, "Lines heard") and not row(model, "Base XP left") and not row(model, "Recipes left"))
-    value(model, "Title", "Woodcraft")
 end)
 
-test("Shelf Aware tracks the registry key with the installed text, priority and palette", function()
-    f.mods = { "\\PinyosShelfAware" }
-    local item = recording()
-    local data = { settings = { lootTooltip = true }, registry = {} }
-    local uni = { byKey = { ["media:woodcraft-2"] = true, ["Base.BookReloading3"] = true } }
-    ShelfAware = {
-        getData = function(player) assert(player == f.chr); return data end,
-        getUniverse = function() return uni end,
-        keyOfItem = function(candidate, universe)
-            local key = candidate.getFullType and candidate:getFullType() or "media:" .. candidate:getMediaData():getId()
-            if universe.byKey[key] then return key end
-        end,
-        Logic = { rank = function(rec)
-            return rec and (rec.atBase and 3 or rec.onHand and 2 or rec.seen and 1) or 0
-        end },
-        L = function(key, a, b)
-            if key == "tip_base_fmt" then return "already at your base - " .. a end
-            if key == "tip_out_fmt" then return "seen elsewhere (" .. a .. "," .. b .. ")" end
-            return ({ tip_base = "already at your base", tip_missing = "not collected yet",
-                tip_hand = "in your inventory", tip_locked_suffix = " (locked)" })[key]
-        end,
-    }
-    local key = "media:woodcraft-2"
-    color(tooltip(item)["not collected yet"], 0.56, 0.55, 0.47)
-    data.registry[key] = { seen = true, lastSeen = { x = 123, y = 456 } }
-    f.now = f.now + 600
-    color(tooltip(item)["seen elsewhere (123,456)"], 0.85, 0.64, 0.26)
-    data.registry[key].onHand = true
-    f.now = f.now + 600
-    color(tooltip(item)["in your inventory"], 0.44, 0.66, 0.79)
-    data.registry[key].atBase, data.registry[key].locked = true, true
-    data.registry[key].lastSeen.baseName = "Garage"
-    f.now = f.now + 600
-    color(tooltip(item)["already at your base - Garage (locked)"], 0.51, 0.69, 0.42)
-    data.registry["Base.BookReloading3"] = { onHand = true }
-    color(tooltip(reloading())["in your inventory"], 0.44, 0.66, 0.79)
-    data.settings.lootTooltip = false
-    assert(not row(card(item), "Shelf Aware!"))
-    data.settings.lootTooltip = true
-    ShelfAware.keyOfItem = function() error("API unavailable") end
-    assert(not row(card(item), "Shelf Aware!"))
-    value(card(item), "Title", "Woodcraft")
-    ShelfAware = nil
-    assert(not row(card(item), "Shelf Aware!"))
+test("a kind of code counts once in a line, as the game's cooldown lets it", function()
+    -- ISRadioInteractions starts a 30 tick cooldown for a kind when it applies one, so a second COO in the
+    -- same line does nothing: COO=1 is 50 experience and COO+1 after it adds none.
+    value(card(tape({ { "x", "COO=1,COO+1" } })), "Base XP left", "Cooking: +50 XP")
+    -- A first code of a kind that gives nothing still starts the cooldown.
+    value(card(tape({ { "x", "COO-1,COO+2,CMB+1" } })), "Base XP left", "Combat: +50 XP")
+    -- Two lines are two applications (the cooldown has run out between them).
+    value(card(tape({ { "x", "COO+1" }, { "y", "COO+1" } })), "Base XP left", "Cooking: +100 XP")
+end)
+
+test("a line the tape repeats counts once, as the game records its GUID the first time it meets it", function()
+    -- ISRadioInteractions adds the GUID to the player's known lines on the first encounter and returns on a later
+    -- line with the same GUID before reading its codes: of COO+1, COO+2 and COO+3 under two GUIDs, 1 and 3 count.
+    value(card(tape({ { "g", "COO+1" }, { "g", "COO+2" }, { "h", "COO+3" } })), "Base XP left", "Cooking: +200 XP")
+    -- The repeat is also skipped for what it teaches and for its recipes.
+    local model = card(tape({ { "g", "COO+1,RCP=First" }, { "g", "CMB+4,RCP=Second" } }))
+    value(model, "Base XP left", "Cooking: +50 XP")
+    value(model, "Recipes left", "First")
+    -- Lines already in the player's history count as heard once each, and give nothing.
+    f.lines.k = true
+    local heard = card(tape({ { "k", "COO+1" }, { "k", "COO+2" }, { "m", "CMB+1" } }))
+    value(heard, "Lines heard", "2/3")
+    value(heard, "Base XP left", "Combat: +50 XP")
+    -- Once the first of two lines sharing a GUID is in the history, the game skips the second before its
+    -- codes: COO+1 is taught, CMB+4 on the same GUID is not.
+    f.lines.r = true
+    local repeated = card(tape({ { "r", "COO+1" }, { "r", "CMB+4" } }))
+    value(repeated, "Teaches", "Cooking")
+end)
+
+test("a tape's codes are read exactly as ISRadioInteractions reads them", function()
+    -- Nothing is trimmed: " RCP=..." is a code of three characters ' RC' and never learns a recipe. A skill gives
+    -- experience for any operator but "-" (COO=1 is 50), a code of four characters or fewer is nothing, and a
+    -- negative amount is nothing.
+    local model = card(tape({ { "x", " RCP=Make Fishing Rod,RCP=Real Recipe,COO=1,CRP-2,CMB+,SNE+0" } }))
+    local recipes = assert(row(model, "Recipes left")).items
+    assert(#recipes == 1 and recipes[1].text == "Real Recipe", #recipes)
+    value(model, "Base XP left", "Cooking: +50 XP")
+    assert(not row(model, "Teaches"))
 end)
 
 print("Reading item card: " .. passed .. " passed")

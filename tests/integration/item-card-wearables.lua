@@ -20,12 +20,10 @@ function getTextOrNull() return nil end
 function getSpecificPlayer() return f.chr end
 function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return f.names[fullType] end
 function getCore() return { getScreenWidth = function() return 1400 end, getScreenHeight = function() return 900 end } end
-function getSandboxOptions() return { getDayLengthMinutes = function() return 60 end } end
+function getGameTime() return { getMinutesPerDay = function() return 60 end } end
 function getScriptManager() return { getItem = function(_, name) return f.scripts[name] end } end
 function getDebug() return f.debug end
 function getDebugOptions() return { getBoolean = function(_, key) return key == "Tooltip.Info" and f.tooltipInfo end } end
-function getActivatedMods() return { contains = function(_, id) return id == "\\AllInfo" and f.allInfo == true end } end
-AllInfo = { enabled = function(option) return f.options[option] == true end }
 function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift end
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 ItemBodyLocation = { SHOES = "base:shoes" }
@@ -48,7 +46,7 @@ package.loaded["LootBox/UIKit"] = {
 local Card = require "LootBox/ItemCard"
 
 local function fixture()
-    f = { now = 100000, worn = {}, corpses = 0, names = {}, scripts = {}, options = {} }
+    f = { now = 100000, worn = {}, corpses = 0, names = {}, scripts = {} }
     f.chr = {
         getPrimaryHandItem = function() return nil end,
         getSecondaryHandItem = function() return nil end,
@@ -138,7 +136,7 @@ test("garment ratings appear beside layered body protection and unchanged rows f
     assert(not drawn["Scratch defense"] and not drawn["Condition"] and not drawn["Wind resistance"])
     f.shift = true
     drawn = hover(coat)
-    assert(drawn["8/10"] and drawn["37.5%"] and drawn["0%"])
+    assert(drawn["8/10"] and drawn["38%"] and drawn["0%"])
     expect(coat, "Scratch defense", "50%")
     assert(not row(coat, "Wind resistance") and not row(coat, "Water resistance"))
 end)
@@ -148,12 +146,10 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
         getRunSpeedModifier = 0.9, getCombatSpeedModifier = 1.04, getStompPower = 2.5,
         getVisionModifier = 0.75, getHearingModifier = 0.6, getBloodLevel = 25.2,
         getDirtiness = 36, getWetness = 70, getHolesNumber = 2, getCondition = 19, getConditionMax = 30 }
-    -- The stomp row existed before AllInfo: boots with StompPower 2.5 show 250% with no provider at all.
     expect(boots, "Stomp power", "250%")
-    f.allInfo, f.options.ClothStomp, f.now = true, true, f.now + 500
     local drawn = hover(boots)
     assert(drawn["-10%"] and drawn["+4%"] and drawn["250%"] and drawn["Holes"])
-    assert(drawn["25 / 100"] and drawn["36 / 100"] and drawn["70 / 100"])
+    assert(drawn["25/100"] and drawn["36/100"] and drawn["70/100"])
     expect(boots, "Vision impairment", "25%")
     expect(boots, "Hearing impairment", "40%")
     expect(boots, "Holes", "2")
@@ -167,15 +163,9 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     drawn = hover(plain)
     assert(drawn["0%"] and not drawn["Run speed"] and not drawn["Combat speed"] and not drawn["Stomp power"])
     assert(not drawn["Holes"] and not drawn["Bloody"] and not drawn["Dirty"] and not drawn["Wet"])
+    -- A plain pair of shoes says what it stomps with too: CombatManager reads the SHOES slot.
     local wraps = clothing { getBodyLocation = ItemBodyLocation.SHOES, getStompPower = 1 }
     expect(wraps, "Stomp power", "100%")
-    -- Only the extra neutral-shoe row follows ClothStomp: the wraps go, the boots stay.
-    f.options.ClothStomp, f.now = false, f.now + 500
-    assert(not row(wraps, "Stomp power"))
-    expect(boots, "Stomp power", "250%")
-    f.allInfo, f.now = false, f.now + 500
-    assert(not row(wraps, "Stomp power"))
-    expect(boots, "Stomp power", "250%")
     -- With no shoes worn CombatManager stomps at half power, so the boots add 250 - 50 = 200 points.
     local barefoot = expect(boots, "Stomp power", "250%")
     assert(barefoot.delta == "+200%", "barefoot stomp change " .. tostring(barefoot.delta))
@@ -195,25 +185,40 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     local againstHat = stompRow(Stats.card(boots, f.chr, { against = clothing { getBodyLocation = "base:hat" } }))
     assert(againstHat and againstHat.delta == "+150%", "against a hat " .. tostring(againstHat and againstHat.delta))
     f.worn, f.now = {}, f.now + 500
-    -- Wraps put on over the boots lose the stomp: 100% against 250%, still compared without AllInfo.
+    -- Wraps put on over the boots lose the stomp: 100% against 250%.
     wear(boots)
     local change = expect(wraps, "Stomp power", "100%")
     assert(change.delta == "-150%", "stomp change " .. tostring(change.delta))
 end)
 
-test("cosmetic garments and zero wind and water follow their individual provider gates", function()
+test("cosmetic garments and zero wind and water follow the game's tooltip", function()
     local glasses = clothing { isCosmetic = true, getCondition = 10, getConditionMax = 10,
         getInsulation = 0.125, getWindresistance = 0, getWaterResistance = 0, getVisionModifier = 0.75 }
     assert(not row(glasses, "Condition") and not row(glasses, "Insulation"))
-    f.allInfo, f.options.ClothCondition, f.options.ClothInsulation, f.options.ClothWind = true, true, true, true
-    f.now = f.now + 500
-    expect(glasses, "Condition", "10/10")
-    expect(glasses, "Insulation", "12.5%")
-    expect(glasses, "Wind resistance", "0%")
-    assert(not row(glasses, "Water resistance"))
-    f.options.ClothWind, f.options.ClothWater, f.now = false, true, f.now + 500
-    assert(not row(glasses, "Wind resistance"))
-    expect(glasses, "Water resistance", "0%")
+    assert(not row(glasses, "Wind resistance") and not row(glasses, "Water resistance"))
+    -- A worn cosmetic shows its condition, and so does one the script marks.
+    local worn = clothing { isCosmetic = true, getCondition = 6, getConditionMax = 10 }
+    expect(worn, "Condition", "6/10")
+    local marked = clothing { isCosmetic = true, getCondition = 10, getConditionMax = 10, hasTag = tags("SHOW_CONDITION") }
+    expect(marked, "Condition", "10/10")
+    -- Ordinary clothing shows its insulation even at nothing, and wind and water only above it.
+    local shirt = clothing { getInsulation = 0.125, getWindresistance = 0, getWaterResistance = 0.5, getVisionModifier = 0.75 }
+    expect(shirt, "Insulation", "13%")
+    expect(shirt, "Water resistance", "50%")
+    assert(not row(shirt, "Wind resistance"))
+    local bare = clothing { getInsulation = 0, getWindresistance = 0.25, getVisionModifier = 0.75 }
+    expect(bare, "Insulation", "0%")
+    expect(bare, "Wind resistance", "25%")
+end)
+
+test("a rating and its change are written by the same rule", function()
+    local function vest(insulation)
+        return clothing { getBodyLocation = "base:jacket", getInsulation = insulation, getCondition = 10, getConditionMax = 10 }
+    end
+    wear(vest(0.25))
+    -- 37.5 and 25 are 38% and 25% (a tie goes up); the change is 12.5, which the same rule writes as 13%.
+    local row = expect(vest(0.375), "Insulation", "38%")
+    assert(row.delta == "+13%", tostring(row.delta))
 end)
 
 test("a bag uses effective capacity and its own fluid-inclusive load, and previews direct contents", function()
@@ -235,8 +240,8 @@ test("a bag uses effective capacity and its own fluid-inclusive load, and previe
         getBloodClothingType = list({ "Bag" }), getBloodLevel = 0.45 })
     local drawn = hover(pack)
     -- The outer weight includes 6 units of fluid. A -10% script penalty
-    -- times (1 + 10 / 20 / 2) is -12.5%. Combat has no fill term.
-    assert(drawn["-12.5%"] and drawn["-5%"] and drawn["45%"])
+    -- times (1 + 10 / 20 / 2) is -12.5%, written -13%. Combat has no fill term.
+    assert(drawn["-13%"] and drawn["-5%"] and drawn["45%"])
     expect(pack, "Your capacity", "20")
     expect(pack, "Base capacity", "18")
     local contents = row(pack, "Contents")
@@ -268,7 +273,6 @@ test("a replacement bag folds the same contents and shows a changed preview", fu
 end)
 
 test("fitted filter charge, remaining life and corpse count refresh without draining the filter", function()
-    f.allInfo, f.options.MaskDefense, f.options.MaskLeft = true, true, true
     f.names["Base.GasmaskFilter"] = "Gas Mask Filter"
     f.scripts["Base.GasmaskFilter"] = obj({}, { getUseDelta = 0.01 })
     local charge = 0.01
@@ -292,11 +296,12 @@ test("fitted filter charge, remaining life and corpse count refresh without drai
     charge = 0.04
     -- The game caps the rate at 25 bodies: 0.04 / 0.000756 = 52.91 min.
     assert(hover(mask)["52 min (25+ corpses)"])
-    f.options.MaskLeft, f.now = false, f.now + 500
-    expect(mask, "Filter charge", "4%")
-    assert(not row(mask, "Filter life if worn"))
+    -- The same duration reads as every other: 0.1701 / 0.0001134 is 1500 minutes, a day and an hour.
+    charge, f.corpses, f.now = 0.1701, 8, f.now + 500
+    assert(hover(mask)["1d 1h (8 corpses)"])
+    charge = 0.04
     function mask:getCorpseSicknessDefense() return 0 end
-    f.options.MaskLeft, f.now = true, f.now + 500
+    f.now = f.now + 500
     expect(mask, "Filter", "Gas Mask Filter")
     expect(mask, "Filter charge", "4%")
     assert(not row(mask, "Filter life if worn") and not row(mask, "Corpse sickness defense"))
@@ -317,10 +322,6 @@ end)
 
 test("a pillow is worth five points of rest quality on a bed", function()
     local cushion = obj({ "InventoryItem" }, { getDisplayName = "Crafted Pillow", hasTag = tags("PILLOW") })
-    assert(not hover(cushion)["Rest quality"])
-    f.allInfo, f.now = true, f.now + 500
-    assert(not hover(cushion)["Rest quality"])
-    f.options.SleepQuality, f.now = true, f.now + 500
     -- Average bed recovery rises from 1.00 to 1.05 in updateStats_Sleeping.
     assert(hover(cushion)["+5% in bed"])
     assert(expect(cushion, "Rest quality", "+5% in bed").valueTone == "good")

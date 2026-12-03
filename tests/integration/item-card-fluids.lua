@@ -17,19 +17,14 @@ function getCore()
 end
 function getSandboxOptions()
     return {
-        getDayLengthMinutes = function() return f.day end,
+        getDayLengthMinutes = function() return 60 end, -- the game counts from GameTime, which the tests move on their own
         getOptionByName = function(_, name)
             if name == "EnableTaintedWaterText" then return { getValue = function() return f.revealTaint end } end
         end,
     }
 end
 function isKeyDown() return false end
-function getActivatedMods()
-    return { contains = function(_, id)
-        for _, active in ipairs(f.mods) do if active == id then return true end end
-        return false
-    end }
-end
+function getGameTime() return { getMinutesPerDay = function() return f.day end } end
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 CharacterTrait = { IRON_GUT = "IronGut", WEAK_STOMACH = "WeakStomach" }
 CharacterStat = { HUNGER = "Hunger", INTOXICATION = "Intoxication" }
@@ -109,14 +104,15 @@ end
 local Card = require "LootBox/ItemCard"
 local Stats = require "LootBox/ItemStats"
 local function fixture()
-    AllInfo = nil
-    f = { now = 100, day = 60, hunger = 0, drunk = 0, samples = 0, released = 0, mods = {} }
+    f = { now = 100, day = 60, hunger = 0, drunk = 0, samples = 0, released = 0 }
     f.chr = obj({}, {
         hasTrait = function(_, trait) return f.trait == trait end,
         getPrimaryHandItem = function() return nil end,
         getSecondaryHandItem = function() return nil end,
         getDepressEffect = function() return f.depress or 0 end,
-        getBodyDamage = obj({}, { getDrunkIncreaseValue = 400, getInfectionGrowthRate = function() return f.growth or 0.001 end }),
+        getSleepingPillsTaken = function() return f.taken or 0 end,
+        isGodMod = function() return f.god == true end,
+        getBodyDamage = obj({}, { getOverallBodyHealth = function() return f.health or 100 end, getDrunkIncreaseValue = 400, getInfectionGrowthRate = function() return f.growth or 0.001 end }),
         getStats = obj({}, { get = function(_, stat)
             if stat == "Hunger" then return f.hunger end
             if stat == "Intoxication" then return f.drunk end
@@ -124,12 +120,6 @@ local function fixture()
         end }),
     })
     Card.forget()
-end
-
--- AllInfo is loaded and its options read as the function says (all on by default).
-local function allInfo(enabled)
-    f.mods = { "AllInfo" }
-    AllInfo = { enabled = enabled or function() return true end }
 end
 
 local function row(model, groupName, label)
@@ -202,13 +192,6 @@ test("the model reports full-fill effects, nutrients and base versus hunger-adju
             getUnhappyChange = -14, getCalories = 325, getCarbohydrates = 23.6, getProteins = 8.4,
             getLipids = 4.4, getAlcohol = 0.02, hasProperties = true })
     f.hunger = 0.85
-    -- Every row below is AllInfo's: stock shows none of them without it.
-    local bare = Stats.card(item, f.chr)
-    for _, label in ipairs({ "Thirst", "Hunger", "Fatigue", "Stress", "Unhappiness", "Calories", "Carbohydrates",
-        "Proteins", "Fat", "Intoxication (base)", "Intoxication (all at once)" }) do
-        assert(not row(bare, "Current fill", label), label .. " needs AllInfo")
-    end
-    allInfo()
     local model = Stats.card(item, f.chr)
     for label, value in pairs({ Thirst = "-24%", Hunger = "-16%", Fatigue = "-2%", Stress = "-4%", Unhappiness = "-14%" }) do
         expect(model, "Current fill", label, value, "good")
@@ -302,7 +285,6 @@ test("under a litre the fill and the poison label read in whole millilitres as F
 end)
 
 test("empty vessels have only their capacity and a pour refreshes the card", function()
-    allInfo()
     local empty = vessel(20, 0, {}, {})
     local model = Stats.card(empty, f.chr)
     expect(model, "Liquid", "Holds", "0 / 20 L")
@@ -321,7 +303,6 @@ test("empty vessels have only their capacity and a pour refreshes the card", fun
 end)
 
 test("tainted water stays hidden under the sandbox rule and poison reflects the drinker's traits", function()
-    allInfo()
     local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
     local tainted = liquid(FluidType.TaintedWater, "Water", color(0.5, 0.8, 1), true)
     local item = vessel(2, 2, { { water, 0.5 }, { tainted, 0.5 } }, { getPoison = 8 },
@@ -351,7 +332,6 @@ test("tainted water stays hidden under the sandbox rule and poison reflects the 
 end)
 
 test("primary bleach stays visible and Iron Gut halves known non-bleach poison only", function()
-    allInfo()
     local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
     local bleach = liquid(FluidType.Bleach, "Bleach", color(0.9, 0.9, 1), true)
     local pure = vessel(2, 1, { { bleach, 1 } }, { getPoison = 20 },
@@ -360,7 +340,7 @@ test("primary bleach stays visible and Iron Gut halves known non-bleach poison o
     local model = Stats.card(pure, f.chr)
     expect(model, "Liquid", "Warning", "Tainted", "bad")
     expect(model, "Current fill", "Poison", "20%", "bad")
-    -- A stock hazard warning is visible even with the option off. The
+    -- The hazard warning is visible whatever the sandbox says. The
     -- numeric poison row follows isTaintedStatusKnown, which differs here.
     local mixed = vessel(2, 2, { { water, 0.8 }, { bleach, 0.2 } }, { getPoison = 8 },
         { primary = FluidType.Water, poisonous = true, known = true, level = 2 })
@@ -374,7 +354,6 @@ test("primary bleach stays visible and Iron Gut halves known non-bleach poison o
 end)
 
 test("unchanged contents and drink effects fold until all rows are requested", function()
-    allInfo()
     local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
     local a = vessel(1, 0.5, { { water, 1 } }, { getThirstChange = -0.25 })
     local b = vessel(1, 0.5, { { water, 1 } }, { getThirstChange = -0.25 })
@@ -393,13 +372,6 @@ test("each pill describes one dose on the thirty-FPS clock", function()
     -- 5400 / 75 = 72 min and drops 0.023333333 x 75 = 1.75 points per minute.
     -- For the other three, 6600 / 75 = 88 min. The active rates are -45 panic,
     -- -2.25 unhappiness and +1.25 fatigue (0.0016667 x 0.1 x 75 x 100).
-    -- The timings and rates are AllInfo's rows: not drawn without it.
-    local plain = Stats.card(pills("PillsAntiDep"), f.chr)
-    expect(plain, "Use", "Uses left", "3/10")
-    for _, label in ipairs({ "Duration per dose", "Effect per dose", "First dose takes effect in", "Details" }) do
-        assert(not row(plain, "Medical", label), label .. " needs AllInfo")
-    end
-    allInfo(function(option) return option ~= "MedicineDetail" end)
     for _, spec in ipairs({
         { "Pills", "1h 12m", "-1.75 Pain / game min" },
         { "PillsBeta", "1h 28m", "-45 Panic / game min" },
@@ -407,13 +379,11 @@ test("each pill describes one dose on the thirty-FPS clock", function()
         { "PillsSleepingTablets", "1h 28m", "+1.25 Fatigue / game min" },
     }) do
         local model = Stats.card(pills(spec[1]), f.chr)
-        expect(model, "Use", "Uses left", "3/10")
         expect(model, "Medical", "Duration per dose", spec[2])
         expect(model, "Medical", "Effect per dose", spec[3])
-        assert(not row(model, "Medical", "Details"))
     end
     local antiDep = pills("PillsAntiDep")
-    -- 10000 / 75 = 133.333... minutes, floored like the mod.
+    -- 10000 / 75 = 133.333... minutes, floored as a countdown goes.
     expect(Stats.card(antiDep, f.chr), "Medical", "First dose takes effect in", "2h 13m")
     f.depress = 100
     assert(not row(Stats.card(antiDep, f.chr), "Medical", "First dose takes effect in"))
@@ -421,14 +391,13 @@ test("each pill describes one dose on the thirty-FPS clock", function()
     local fastClock = Stats.card(pills("Pills"), f.chr)
     expect(fastClock, "Medical", "Duration per dose", "36 min")
     expect(fastClock, "Medical", "Effect per dose", "-3.5 Pain / game min")
+    -- A seven-hour day: -0.023333333 x 1.25 x 420 = -12.25 a game minute, both places kept above 10.
+    f.day = 420
+    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Effect per dose", "-12.25 Pain / game min")
 end)
 
 test("antibiotics hold fever on the infection clock and keep infection power visible", function()
     local item = obj({ "InventoryItem", "Food" }, { getFullType = "Base.Antibiotics", getReduceInfectionPower = 50 })
-    local bare = Stats.card(item, f.chr)
-    assert(not row(bare, "Medical", "Duration per dose") and not row(bare, "Medical", "Effect per dose"))
-    expect(bare, "Medical", "Fights infection", "50")
-    allInfo()
     local model = Stats.card(item, f.chr)
     -- 50 points / (0.001 x 120 x 60) = 6.944... game hours, or 6h 56m.
     expect(model, "Medical", "Duration per dose", "6h 56m")
@@ -439,33 +408,72 @@ test("antibiotics hold fever on the infection clock and keep infection power vis
     expect(Stats.card(item, f.chr), "Medical", "Duration per dose", "3h 28m")
 end)
 
-test("AllInfo options control the optional details and matching rows", function()
-    local sleeping = pills("PillsSleepingTablets")
-    allInfo(function(option) return option ~= "MedDuration" end)
-    local tip = tooltip(sleeping)
+test("the card draws a medicine's dose rows", function()
+    local tip = tooltip(pills("PillsSleepingTablets"))
     Card.show(tip, 0)
-    assert(tip.texts["Sleeping cancels the effect"] and tip.texts["Each pill counts double above 10 intoxication"])
-    assert(tip.texts["Overdose: 10 pills cost 40 health, 11 cost 80, 12 kill"])
-    assert(not tip.texts["Duration per dose"] and tip.texts["+1.25 Fatigue / game min"])
-    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Details",
-        "Wound pain stops being recalculated while it lasts, A third of the strength above 10 intoxication")
-    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Details",
-        "Incoming panic falls by 30% per pill, down to zero, Half the strength above 10 intoxication, Sleeping cancels the effect")
-    expect(Stats.card(pills("PillsAntiDep"), f.chr), "Medical", "Details",
-        "Only the first dose has to wait, Half the strength above 10 intoxication")
+    assert(tip.texts["Duration per dose"] and tip.texts["+1.25 Fatigue / game min"])
+    assert(not tip.texts["Details"], "No prose about the pills")
+end)
+
+test("a beta blocker's cut to incoming panic halves above 10 intoxication, as JustTookPill calls BetaBlockers", function()
+    -- JustTookPill passes 0.30 to BetaBlockers, and 0.15 above 10 intoxication; it is a cut to the panic that comes in.
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "30%")
+    f.drunk = 10
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "30%")
+    f.drunk = 11
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "15%")
+    assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Cut to incoming panic"))
+end)
+
+test("a sleeping tablet says what the next dose costs, and sleeping ends it and a beta blocker", function()
+    -- BodyDamage.getDamageFromPills is a penalty that grows with the count (40 at 10, 80 at 11, 100 from 12), so a
+    -- dose costs the rise in it. JustTookPill's count + 1 gets one more from setSleepingPillsTaken above 10 intoxication.
+    local tablets = pills("PillsSleepingTablets")
+    local function cost(taken, drunk, god)
+        f.taken, f.drunk, f.god = taken, drunk, god
+        local found = row(Stats.card(tablets, f.chr), "Medical", "Health cost of the next dose")
+        return found and found.text
+    end
+    -- Sober: to the 10th is 40 from nothing, to the 11th is 80 - 40, to the 12th is 100 - 80, and after that nothing.
+    for _, case in ipairs({ { 8, 0, nil }, { 9, 0, "40" }, { 10, 0, "40" }, { 11, 0, "20" }, { 12, 0, nil }, { 15, 0, nil } }) do
+        assert(cost(case[1], case[2]) == case[3], "sober after " .. case[1] .. " is " .. tostring(cost(case[1], case[2])))
+    end
+    -- Above 10 intoxication a dose counts two: 7 -> 9 is nothing, 8 -> 10 is 40, 9 -> 11 is 80, 10 -> 12 is 100 - 40.
+    for _, case in ipairs({ { 7, 11, nil }, { 8, 11, "40" }, { 9, 11, "80" }, { 10, 11, "60" }, { 11, 11, "20" } }) do
+        assert(cost(case[1], case[2]) == case[3], "drunk after " .. case[1] .. " is " .. tostring(cost(case[1], case[2])))
+    end
+    assert(cost(9, 10) == "40" and cost(8, 10) == nil, "10 intoxication is not above 10")
+    -- It never costs more than the health left.
+    f.health = 30
+    assert(cost(9, 11) == "30" and cost(10, 0) == "30")
+    -- A lethal remainder is not written as nothing.
+    f.health = 0.4
+    assert(cost(9, 0) == "0.4", tostring(cost(9, 0)))
+    -- Nor is a remainder under a hundredth.
+    f.health = 0.00390625
+    assert(cost(9, 0) == "< 0.01", tostring(cost(9, 0)))
+    f.health = 0.0078125
+    assert(cost(9, 0) == "0.01", tostring(cost(9, 0)))
+    f.health = nil
+    -- In god mode the setter resets the count to 0, so there is no cost to give.
+    assert(cost(9, 0, true) == nil and cost(9, 11, true) == nil)
+    f.taken, f.drunk, f.god = nil, nil, nil
+    -- IsoGameCharacter.updateInternal zeroes sleepingTabletEffect and betaEffect while asleep, and nothing else here.
+    expect(Stats.card(tablets, f.chr), "Medical", "Sleeping ends the effect", "Yes")
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Sleeping ends the effect", "Yes")
+    assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Sleeping ends the effect"))
+    assert(not row(Stats.card(pills("PillsAntiDep"), f.chr), "Medical", "Sleeping ends the effect"))
+    assert(not row(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Health cost of the next dose"))
+end)
+
+test("painkillers and antibiotics say the two things BodyDamage does with them", function()
+    -- BodyDamage.update: while a painkiller's effect (painEffect) lasts, pain is not worked out from the wounds.
+    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Wound pain", "Not worked out while it lasts")
+    assert(not row(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Wound pain"))
+    -- BodyDamage.JustAteFood sets (not adds) the infection-reduction power to the new dose's.
     local antibiotics = obj({ "InventoryItem", "Food" }, { getFullType = "Base.Antibiotics", getReduceInfectionPower = 50 })
-    expect(Stats.card(antibiotics, f.chr), "Medical", "Details", "Holds the fever without curing it, A second dose resets the clock")
-    AllInfo.enabled = function() error("Settings unavailable") end
-    -- A provider that fails to answer shows none of its rows.
-    local model = Stats.card(sleeping, f.chr)
-    for _, label in ipairs({ "Details", "Duration per dose", "Effect per dose" }) do assert(not row(model, "Medical", label)) end
-    expect(model, "Use", "Uses left", "3/10")
-    local water = liquid(FluidType.Water, "Water", color(0.5, 0.8, 1))
-    local bottle = vessel(1, 0.5, { { water, 1 } }, { getThirstChange = -0.25 })
-    AllInfo.enabled = function(option) return option ~= "DrinkThirst" end
-    model = Stats.card(bottle, f.chr)
-    assert(not row(model, "Current fill", "Thirst"))
-    expect(model, "Liquid", "Contents", "Water")
+    expect(Stats.card(antibiotics, f.chr), "Medical", "Another dose", "Replaces the power left")
+    assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Another dose"))
 end)
 
 test("caffeine tablets report an instant dose and intoxication halves fatigue relief", function()
@@ -477,6 +485,14 @@ test("caffeine tablets report an instant dose and intoxication halves fatigue re
     assert(not row(model, "Medical", "Duration per dose"))
     f.drunk = 11
     expect(Stats.card(caffeine, f.chr), "Medical", "Fatigue per dose", "-2%", "good")
+    -- One fatigue number: the generic row for the same getFatigueChange gives way to the dose row.
+    for _, drunk in ipairs({ 0, 11 }) do
+        f.drunk = drunk
+        local model = Stats.card(caffeine, f.chr)
+        for _, group in ipairs(model.groups) do
+            for _, entry in ipairs(group.rows) do assert(entry.label ~= "Fatigue", "a second fatigue row in " .. group.name) end
+        end
+    end
 end)
 
 print("OK " .. passed .. " fluid and medicine item card tests")

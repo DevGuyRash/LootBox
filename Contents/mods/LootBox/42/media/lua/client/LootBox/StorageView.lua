@@ -68,7 +68,7 @@ local function titleBag(page, app)
     if #labels > 0 then page.title = K.fit(View.title(page.title, labels), math.max(80, page.width * 0.5)) end
 end
 
--- Once every icon is there and before the window, or NeatUI, reads their names.
+-- Once every icon is there and before the window, or another mod, reads their names.
 function View.refreshContainers(page, phase)
     if phase == "end" then
         local app = App.peek(page.player)
@@ -137,7 +137,7 @@ local function playerIndex(value)
     if kind == "number" then return value end
     if (kind == "userdata" or kind == "table") and value.getPlayerNum then return value:getPlayerNum() end
 end
--- An owner that names no player (AllInfo's crafting output image) leaves the
+-- An owner that names no player (a crafting output image drawn by another mod) leaves the
 -- character the game's tooltip was given.
 local function ownerOf(tip)
     local owner, native = tip.owner, tip.tooltip
@@ -151,7 +151,7 @@ local function drawBelow(tip)
     if #shown == 0 then return end
     local width, height = tip.width, #shown * K.LINE + 8
     for _, line in ipairs(shown) do width = math.max(width, K.width(line.text) + 16) end
-    -- Past any box another mod drew below or above the tooltip (Second Nature's food lines).
+    -- Past any box another mod drew below or above the tooltip.
     local below, above = tip.lootBoxBelow or tip.height, tip.lootBoxAbove or 0
     local y = below
     -- A controller's tooltip hangs over the window it belongs to.
@@ -190,9 +190,8 @@ end
 -- Tooltip replacements load after LootBox, so this waits until the game starts,
 -- and looks again on the first tick. A mod that wraps the tooltip at game start
 -- after LootBox and draws some tooltips itself without calling what it wraps
--- (Second Nature's full food tooltip) would otherwise hide the card, so LootBox
--- wraps again outside it. Only the outermost LootBox layer draws, after
--- everything inside it.
+-- would otherwise hide the card, so LootBox wraps again outside it. Only the
+-- outermost LootBox layer draws, after everything inside it.
 local function hookTooltip()
     if not ISToolTipInv or ISToolTipInv.render == View.wrapper then return end
     local neat = not View.neatHooked and NeatInventory and NeatInventory.enabled and NeatInventory.Tooltip

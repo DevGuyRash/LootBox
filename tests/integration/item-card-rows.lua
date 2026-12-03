@@ -1,9 +1,8 @@
 -- No item card shows the same label twice. One fully populated card per item
 -- archetype the other item card suites build (food, drink, book, medicine,
--- weapon, clothing, bag, fishing rod, drainable), with every optional mod
--- loaded and every AllInfo option on, drawn with Shift held and set against a
--- like item. The game's items, the character and the mods' public APIs are
--- doubles; the card itself is real.
+-- weapon, clothing, bag, fishing rod, drainable), drawn with Shift held and
+-- set against a like item. The game's items and the character are doubles;
+-- the card itself is real.
 if package then package.path = "Contents/mods/LootBox/42/media/lua/client/?.lua;" .. package.path end
 next = nil -- Kahlua has none
 
@@ -46,12 +45,6 @@ function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and
 function getTimestampMs() return f.now end
 function getSpecificPlayer(index) if index == 0 then return f.chr end end
 function getPlayer() return f.chr end
-function getActivatedMods()
-    return { contains = function(_, id)
-        for _, active in ipairs(f.mods) do if active == id then return true end end
-        return false
-    end }
-end
 function getGameTime() return obj({}, { getWorldAgeHours = 100, getMinutesPerDay = 60, getHour = 6, getMinutes = 29 }) end
 function getSandboxOptions()
     return { getDayLengthMinutes = function() return 60 end, getElecShutModifier = function() return -1 end,
@@ -91,32 +84,8 @@ Events = { OnGameStart = { Add = function() end } }
 
 local Stats = require "LootBox/ItemStats"
 
--- The mods the user runs, as far as the card reads them: every option is on.
-local function mods()
-    f.mods = { "\\AllInfo", "\\SecondNature", "\\NutritionHelper" }
-    AllInfo = { enabled = function() return true end }
-    local hues = { carbs = { r = 0.50, g = 0.66, b = 0.92, a = 1 }, fat = { r = 0.40, g = 0.80, b = 0.80, a = 1 },
-        protein = { r = 0.76, g = 0.60, b = 0.94, a = 1 } }
-    AutoMindful = { FoodHover = { hues = hues, readable = function() return true end,
-        sample = function() return { ageRate = 1 / 24, cookRate = 1.25 } end } }
-    package.loaded["AutoMindful/Options"] = { foodHover = function() return "always" end, foodTooltip = function() return "full" end }
-    package.loaded["AutoMindful/Clock"] = {
-        parts = function(minutes) return math.floor(minutes + 0.5) .. "m", math.floor(minutes * 2.5 + 0.5) .. "s" end,
-        realSeconds = function(minutes) return minutes * 2.5 end,
-        real = function(seconds) return math.floor(seconds + 0.5) .. "s" end,
-    }
-    package.loaded["AutoMindful/Diet"] = { goal = function() return "lowcarb" end, fit = function() return -0.5 end }
-    package.loaded["AutoMindful/Nutrition"] = {
-        food = function() return { calories = 600, carbs = 50, fat = 20, protein = 30, hunger = 0.25,
-            share = { carbs = 0.40, fat = 0.36, protein = 0.24 } } end,
-        read = function() return { calories = 900, gainLine = 1000, lossLine = 0, carbs = 360, fat = 50, protein = 25 } end,
-        rules = { calories = { low = -2200, high = 3700 }, protein = { bonus = 50, bonusTop = 300, penalty = -300 },
-            gain = { rich = 400 } },
-    }
-    local palette = { ok = { r = 0.2, g = 0.5, b = 0.2 }, warn = { r = 0.5, g = 0.4, b = 0.2 }, danger = { r = 0.5, g = 0.2, b = 0.2 } }
-    NH_Calculations = { canSeeNutritionInfo = function() return true end, getWeightState = function() return "normal" end,
-        isUnderweightState = function() return false end, getColorMap = function() return palette end }
-    NH_ModOptions = { config = { foodTooltips = true }, getOptionValue = function() return true end }
+-- The game's own tables the card reads.
+local function game()
     Fishing = { rods = { ["Base.FishingRod"] = 1.25 }, breakRodReplacement = { ["Base.FishingRod"] = "Base.BrokenRod" },
         line = { ["Base.FishingLine"] = 0.04 }, hook = { ["Base.Tackle"] = 1.2 } }
     SkillBook = { Reloading = { perk = "Reloading", maxMultiplier3 = 8 } }
@@ -280,12 +249,10 @@ archetypes.drainable = function()
 end
 
 -- The pairs of groups in which one label may repeat because the rows describe
--- different things: the freshness state against the preparation state, a
--- nutrient's amount against its NutritionHelper rating, and the live drink
--- effects against the same properties in the debug lines.
+-- different things: the freshness state against the preparation state, the
+-- live drink effects against the same properties in the debug lines.
 local allowed = {
-    ["Freshness|Preparation"] = true, ["Nutrition|Nutrition quality"] = true,
-    ["Current fill|Current fill (debug)"] = true,
+    ["Freshness|Preparation"] = true, ["Current fill|Current fill (debug)"] = true,
 }
 
 local function duplicates(model)
@@ -318,23 +285,22 @@ end
 
 -- Rows each archetype's card must have, so that an empty card cannot pass.
 local expected = {
-    food = { "Hunger", "Fatigue", "Tainted", "Tainted (Second Nature)", "Stale in", "Stale in (Second Nature)",
-        "Burnt in (Second Nature)", "Milk type", "Calories", "Carbohydrates (Second Nature)", "Poison" },
+    food = { "Hunger", "Fatigue", "Tainted", "Stale in", "Milk type", "Calories", "Carbohydrates", "Poison" },
     drink = { "Contents", "Holds", "Thirst", "Intoxication (base)", "Alcohol by volume", "Poison effect of 800 mL" },
     book = { "Teaches", "Reading speed", "Reading time left", "Recipes (4)", "Recipe status", "Schematic status" },
-    medicine = { "Uses left", "Duration per dose", "Effect per dose", "Details" },
+    medicine = { "Duration per dose", "Effect per dose" },
     weapon = { "Your hit power", "Damage", "Condition", "Repaired", "Weight" },
     clothing = { "Bite defense", "Condition", "Run speed", "Bloody" },
     bag = { "Your capacity", "Weight reduction", "Contents" },
     rod = { "Condition", "Rod tension", "Line", "Hook" },
-    drainable = { "Remaining", "Uses left", "Light reach", "Light lasts" },
+    drainable = { "Remaining", "Light reach", "Light lasts" },
 }
 
 local count = 0
 local names = { "food", "drink", "book", "medicine", "weapon", "clothing", "bag", "rod", "drainable" }
 for _, name in ipairs(names) do
-    f = { now = 100000, mods = {}, primary = nil }
-    mods()
+    f = { now = 100000, primary = nil }
+    game()
     f.chr = character()
     local Card = require "LootBox/ItemCard"
     Card.forget()

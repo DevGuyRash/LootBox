@@ -39,26 +39,14 @@ local function neutral(stat, value)
     return same(value, stat.neutral)
 end
 
+-- Fills values with what the item has; several items are combined into one.
 local function readStats(item, ctx, itemKind, values, combine)
-    local result = values or {}
     for _, stat in ipairs(Catalog.stats) do
         local value = read(stat, item, ctx, itemKind)
         if value ~= nil then
-            if combine then
-                result[stat] = Catalog.combine(stat, result[stat], value)
-            elseif values then
-                result[stat] = value
-            else
-                result[#result + 1] = { stat = stat, value = value }
-            end
+            if combine then values[stat] = Catalog.combine(stat, values[stat], value) else values[stat] = value end
         end
     end
-    return result
-end
-
--- The stats one item has, in catalog order: { stat, value }.
-function Stats.read(item, ctx, itemKind)
-    return readStats(item, ctx, itemKind or Catalog.kindOf(item))
 end
 
 local function text(stat, value, item, ctx)
@@ -95,8 +83,24 @@ function Stats.level(share)
     return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end
 
+-- Two numbers that a row writes the same way have no change between them. Each is written as the row writes
+-- it for its own item: the hovered one with the hovered item, the compared one with the compared item.
+-- With no compared item (an empty slot, or several items combined) the baseline is written with the hovered
+-- item, but only if the row's text answers to the value: a text that reads the same for any number (a damage
+-- range, "Always") is about the item, not the value, and is judged on the numbers.
+function Stats.readsSame(stat, a, b, item, ctx, other)
+    if stat.diff or type(a) ~= "number" or type(b) ~= "number" then return false end
+    if not stat.text then return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit) end
+    local ok, same = pcall(function()
+        if other then return text(stat, a, item, ctx) == text(stat, b, other.item, other.ctx) end
+        if text(stat, b, item, ctx) == text(stat, b * 2 + 1, item, ctx) then return false end
+        return text(stat, a, item, ctx) == text(stat, b, item, ctx)
+    end)
+    return ok and same
+end
+
 -- The change to show and how much better it is, as a signed share.
-local function difference(stat, mine, other)
+local function difference(stat, mine, other, item, ctx, against)
     if stat.diff and mine ~= nil and other ~= nil then
         local label, gain = stat.diff(mine, other)
         return label, gain or 0
@@ -104,12 +108,17 @@ local function difference(stat, mine, other)
     if type(mine) ~= "number" or type(other) ~= "number" then return nil, 0 end
     local change = mine - other
     local label
+    if Stats.readsSame(stat, mine, other, item, ctx, against) then return nil, 0 end
     if not same(mine, other) then
-        if stat.deltaText then label = stat.deltaText(change, mine, other)
+        if stat.deltaText then
+            label = stat.deltaText(change, mine, other)
         else
-            local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.format(math.abs(change), stat.unit)
+            local size = Catalog.size(change, stat.unit)
+            if not size then return nil, 0 end
             label = (change > 0 and "+" or "-") .. size
         end
+        -- A change that reads as nothing is none.
+        if Catalog.readsZero(label) then return nil, 0 end
     end
     if not stat.better then return label, 0 end
     local base = math.max(math.abs(other), math.abs(mine), stat.scale or 0, Stats.EPSILON)
@@ -132,23 +141,22 @@ function Stats.card(item, chr, opts)
     opts = opts or {}
     local ctx = Catalog.context(chr, item)
     ctx.stackWeight = opts.stackWeight
-    ctx.where = opts.where
     local targets = opts.against ~= nil and { opts.against } or Slots.replaced(item, chr)
     local others = {}
-    local itemKind = Catalog.kindOf(item)
     for _, target in ipairs(targets) do
-        if target ~= item and (itemKind ~= "drainable" or Slots.sameDrainablePurpose(item, target)) then
-            others[#others + 1] = target
-        end
+        if target ~= item then others[#others + 1] = target end
     end
     -- What it would replace is read as one: the sum or the best of each stat.
     local mine, theirs = {}, {}
+    local itemKind = Catalog.kindOf(item)
     readStats(item, ctx, itemKind, mine)
     local compared = #others > 0 or (opts.against == nil and Slots.compares(item, chr))
+    local against
     if compared then
         for _, other in ipairs(others) do
             local otherCtx = Catalog.context(chr, other)
             readStats(other, otherCtx, Catalog.kindOf(other), theirs, true)
+            if #others == 1 then against = { item = other, ctx = otherCtx } end
         end
     end
     -- Stats about the character as a whole (a body part's protection) say
@@ -162,14 +170,12 @@ function Stats.card(item, chr, opts)
     local groups, byName, changes, folded, major = {}, {}, {}, 0, false
     for _, stat in ipairs(Catalog.stats) do
         local value, other = mine[stat], theirs[stat]
-        local compareRow = compared and stat.compare ~= false
-        if compareRow and type(stat.compare) == "function" then compareRow = stat.compare(item) end
-        local shown = not neutral(stat, value) or (compareRow and not neutral(stat, other) and matches(item, stat.kind, itemKind))
+        local shown = not neutral(stat, value) or (compared and not neutral(stat, other) and matches(item, stat.kind, itemKind))
         if shown and value == nil and stat.zero ~= nil then value = stat.zero end
         if shown and value ~= nil then
-            local changed = compareRow and not same(value, other == nil and stat.zero or other, stat)
             local otherValue = other == nil and stat.zero or other
-            if compareRow and not changed and not opts.all and not stat.always then
+            local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue, item, ctx, against)
+            if compared and not changed and not opts.all and not stat.always then
                 folded = folded + 1
             else
                 local label = type(stat.label) == "function" and stat.label(item, ctx) or stat.label
@@ -185,28 +191,15 @@ function Stats.card(item, chr, opts)
                     end
                     row.items = items
                 end
-                -- A row can be set against one number alone, with nothing replaced
-                -- and no item chosen to compare with.
-                local versus = nil
-                if not compareRow and stat.versus and opts.against == nil then
-                    local ok, number = pcall(stat.versus, item, ctx)
-                    if ok and type(number) == "number" then versus = number end
-                end
-                if compareRow then
+                if compared then
                     local g
-                    row.delta, g = difference(stat, value, otherValue)
-                    row.tone = row.delta and (g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad") or nil
-                    if row.tone and stat.highlightDelta then row.tone = Stats.level(g > 0 and 1 or 0) end
+                    row.delta, g = difference(stat, value, otherValue, item, ctx, against)
+                    row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }
                     end
-                elseif versus ~= nil and type(value) == "number" then
-                    local g
-                    row.delta, g = difference(stat, value, versus)
-                    row.tone = row.delta and (g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad") or nil
-                    if row.tone and stat.highlightDelta then row.tone = Stats.level(g > 0 and 1 or 0) end
                 end
-                row.bar = bar(stat, value, compareRow and otherValue or versus, item, ctx)
+                row.bar = bar(stat, value, compared and otherValue or nil, item, ctx)
                 if not stat.minor then major = true end
                 local name = type(stat.group) == "function" and stat.group(item) or stat.group
                 local group = byName[name]
@@ -229,10 +222,11 @@ function Stats.card(item, chr, opts)
         return tostring(a.stat.id) < tostring(b.stat.id)
     end)
     local summary = {}
-    for index = 1, math.min(Stats.SUMMARY, #changes) do
-        local change = changes[index]
-        summary[#summary + 1] = { text = Catalog.phrase(change.stat, change.mine, change.other, change.gain),
-            tone = change.gain > 0 and "good" or "bad" }
+    for _, change in ipairs(changes) do
+        if #summary >= Stats.SUMMARY then break end
+        local phrase = Catalog.phrase(change.stat, change.mine, change.other, change.gain)
+        -- A change that rounds to nothing is not one of the biggest.
+        if phrase then summary[#summary + 1] = { text = phrase, tone = change.gain > 0 and "good" or "bad" } end
     end
     local vs = nil
     if compared then

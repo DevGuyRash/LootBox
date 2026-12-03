@@ -216,7 +216,7 @@ end)
 
 test("other things held are not set against each other: a torch against duct tape", function()
     f.primary = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Flashlight", getCurrentUses = 30, getMaxUses = 30 })
-    local tape = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Duct Tape", getCurrentUses = 10, getMaxUses = 10 })
+    local tape = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Duct Tape", getCurrentUses = 10, getMaxUses = 10, getCurrentUsesFloat = 1 })
     local model = Stats.card(tape, f.chr, {})
     assert(model.vs == nil and #model.summary == 0)
 end)
@@ -412,8 +412,6 @@ test("a hovering clothing card picks up changes in coverage and worn layers on i
     local here = Card.model(coat, 0, 2)
     assert(Card.model(coat, 0, 2) == here, "Unchanged hover: the card is reused")
     assert(Card.model(coat, 0, 3) ~= here, "Another stack weight")
-    local inBag = Card.model(coat, 0, 3, "In: Backpack")
-    assert(Card.model(coat, 0, 3, "In: Crate") ~= inBag, "Another NeatUI source line")
 end)
 
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
@@ -486,7 +484,8 @@ test("a fishing rod says how long its line holds, its line, hook and bait, and b
     assert(F.rodHook(rod) == "FishingHook")
     -- FishingRod:consumeLure: a roll of 20 beats level 3 sixteen times in twenty; a lure goes once in 120.
     assert(F.lureText(obj({}, { getFullType = "Base.Worm" }), ctx()) == "used up on 80% of catches")
-    assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 1% of catches")
+    -- 1 / 120 is 0.8333%, which the card writes to two places under 10%.
+    assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 0.83% of catches")
     local bare = weapon({ getFullType = "Base.FishingRod", getModData = {} })
     local found = false
     for _, note in ipairs(F.notes(bare, ctx())) do if note.text == "No hook: nothing will bite" then found = true end end
@@ -618,8 +617,8 @@ test("a name too long for the card wraps inside it", function()
 end)
 
 test("a value written under its name still draws its bar", function()
-    local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Macronutrients", rows = {
-        { label = "Carbohydrates (Second Nature)", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
+    local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Nutrition", rows = {
+        { label = "Carbohydrates", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
     local layout = Card.layout(model)
     local tip = tooltip(nil, 100, 100)
     Card.draw(tip, model, layout)
@@ -731,7 +730,7 @@ test("a weapon that always knocks down always crits, as the game rolls it, and a
     local sledge = weapon({ getCriticalChance = 20, isAlwaysKnockdown = true, getMinDamage = 2, getMaxDamage = 3, isOfWeaponCategory = categories("BLUNT"),
         getSwingAnim = "Heavy" })
     local crit = row(Stats.card(sledge, f.chr, {}), "Critical chance")
-    assert(row(Stats.card(sledge, f.chr, {}), "Swing") == nil)
+    assert(row(Stats.card(sledge, f.chr, {}), "Swing") == nil and row(Stats.card(sledge, f.chr, {}), "Swing animation (debug)") == nil)
     assert(crit.text == "Always" and crit.valueTone == "good")
     -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
     local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
@@ -810,6 +809,10 @@ test("a part is set against the part in its slot on the gun in your hands", func
     -- An empty slot is set against nothing on that gun.
     pistol.getWeaponPart = function() return nil end
     assert(Stats.card(scope, f.chr, {}).vs == "vs nothing on your M9 Pistol")
+    -- A gain under a hundredth keeps its sign inside the bound: 1/256 of weight reads "< +0.01", never "+< 0.01".
+    scope.getWeightModifier = function() return 0.00390625 end
+    local weight = row(Stats.card(scope, f.chr, { all = true }), "Weight")
+    assert(weight and weight.text == "< +0.01", tostring(weight and weight.text))
 end)
 
 test("lists are one entry a line, what is yours first, and a long one shows its first few until Shift", function()
@@ -832,21 +835,39 @@ end)
 
 test("weight says what it weighs where it would be carried, durations read as a clock, and counts change by amounts", function()
     local torch = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Flashlight", canEmitLight = true, getLightDistance = 25,
-        getCurrentUses = 77, getMaxUses = 142, isUseWhileEquiped = true, getUnequippedWeight = 1, getAttachedSlot = 2, getHotbarEquippedWeight = 0.7 })
+        getCurrentUses = 77, getMaxUses = 142, getCurrentUsesFloat = 77 / 142, isUseWhileEquiped = true, getUnequippedWeight = 1, getAttachedSlot = 2, getHotbarEquippedWeight = 0.7 })
     local model = Stats.card(torch, f.chr, { all = true })
     -- 77 uses at one per ten minutes: 770 minutes.
     assert(row(model, "Light lasts").text == "12h 50m", row(model, "Light lasts").text)
     -- As the game's tooltip words it for an item on a belt: what it weighs there, then off it.
     assert(row(model, "Weight").text == "0.7 (1 unattached)")
     -- 77 of 142 is 0.542: a little more good than bad.
-    assert(blend(row(model, "Uses left").bar.tone, 1 - 77 / 142, 77 / 142, 0.2 * 77 / 142))
+    assert(blend(row(model, "Remaining").bar.tone, 1 - 77 / 142, 77 / 142, 0.2 * 77 / 142))
     local knife = weapon({ getUnequippedWeight = 0.3, getEquippedWeight = 0.09, getAttachedSlot = -1, getMinDamage = 1, getMaxDamage = 1 })
     assert(row(Stats.card(knife, f.chr, {}), "Weight").text == "0.3 (0.09 equipped)")
     -- Food, nails and the like weigh the same anywhere, so the game gives one figure.
     local apple = obj({ "InventoryItem", "Food" }, { getUnequippedWeight = 0.2, getEquippedWeight = 0.06, getAttachedSlot = -1, getHungerChange = -0.1 })
     assert(row(Stats.card(apple, f.chr, { all = true }), "Weight").text == "0.2")
-    -- Under a minute reads in parts of a minute, not "0 min".
-    assert(require("LootBox/ItemCatalog").clock(0.3) == "0.3 min")
+    -- Under a minute is "< 1 min", one rule for every duration; nothing left is "0 min".
+    local Catalog = require "LootBox/ItemCatalog"
+    assert(Catalog.clock(0.3) == "< 1 min" and Catalog.clock(0) == "0 min" and Catalog.format(0.3, "minutes") == "< 1 min")
+    -- One rule for every percentage: whole from 10%, two places under it, and a zero never carries a sign.
+    assert(Catalog.format(37.5, "percent") == "38%" and Catalog.format(142.857, "percent") == "143%")
+    assert(Catalog.format(6.249, "percent") == "6.25%" and Catalog.format(9.5, "percent") == "9.5%")
+    assert(Catalog.format(0.004, "percent") == "0%" and Catalog.format(-0.004, "percent") == "0%")
+    assert(Catalog.format(0.004, "signedPercent") == "0%" and Catalog.format(-0.004, "signedPercent") == "0%")
+    assert(Catalog.format(3, "signedPercent") == "+3%" and Catalog.format(-3, "signedPercent") == "-3%")
+    assert(Catalog.format(0.125, "share") == "13%" and Catalog.format(0.0625, "share") == "6.25%")
+    -- A change in wear events or in a multiplier is a bare number: "+4", not "+about 4 wear events".
+    assert(Catalog.format(4, "wears") == "about 4 wear events" and Catalog.size(4, "wears") == "4")
+    assert(Catalog.size(-1.5, "times") == "1.5" and Catalog.size(0.001, "times") == nil)
+    -- Shelf life and growing time in days go through the same clock.
+    assert(Catalog.format(1.5, "days") == "1d 12h" and Catalog.format(4, "days") == "4 days" and Catalog.format(1, "days") == "1 day")
+    -- Days begin in one place for minutes and hours alike.
+    assert(Catalog.format(24 * 60, "minutes") == "1 day" and Catalog.format(24, "hours") == "1 day")
+    assert(Catalog.format(23 * 60 + 59, "minutes") == "23h 59m" and Catalog.format(23.99, "hours") == "23h 59m")
+    -- A day and an hour, whichever row writes it.
+    assert(Catalog.format(25, "hours") == "1d 1h" and Catalog.format(25 * 60, "minutes") == "1d 1h")
     f.primary = weapon({ isRanged = true, getDisplayName = "Revolver", getProjectileCount = 1 })
     local shotgun = weapon({ isRanged = true, getDisplayName = "Shotgun", getProjectileCount = 9 })
     local summary = Stats.card(shotgun, f.chr, {}).summary
@@ -882,37 +903,128 @@ test("a long list goes on in the next column line by line, and a long name wraps
     assert(layout.column == Card.MAX)
 end)
 
-test("the stack under the pointer and long durations read as the game's tooltip and the user's mods show them", function()
+test("the stack under the pointer and long durations read as the game's tooltip shows them", function()
     local Catalog = require "LootBox/ItemCatalog"
     -- ObjectTooltip.getWeightOfStack: shown above 0, never below 0.01.
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 12 }), "Stack encumbrance").text == "12")
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 0.001 }), "Stack encumbrance").text == "0.01")
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 0 }), "Stack encumbrance") == nil)
     assert(row(Stats.card(axe(), f.chr, {}), "Stack encumbrance") == nil)
-    -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under a day in hours.
+    -- 4 days 23 hours, whole days, and under a day in hours.
     assert(Catalog.format((4 * 24 + 23) * 60, "minutes") == "4d 23h")
     assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
     assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
     assert(Catalog.format(49, "hours") == "2d 1h")
-    assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, as Second Nature's and AllInfo's clocks switch")
+    assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, days and whole hours")
     assert(Catalog.format(23, "hours") == "23h")
-    -- AllInfo floors the hours: 47 hours 59 minutes 40 seconds is still one day and 23 hours.
+    -- The hours are floored: 47 hours 59 minutes 40 seconds is still one day and 23 hours.
     assert(Catalog.format(47 * 60 + 59 + 40 / 60, "minutes") == "1d 23h", "Counted down, not into the next day")
-    -- Rounded down, as AllInfo's "Burn time 7 minutes" counts 7.5 minutes.
+    -- Rounded down, as a countdown goes: 7.5 minutes reads 7.
     assert(Catalog.format(7.5, "minutes") == "7 min")
     assert(Catalog.format(12 * 60 + 50.9, "minutes") == "12h 50m")
     assert(Catalog.format(30, "minutes") == "30 min")
     -- The pane hands the game's tooltip the stack weight; the card reads it from there.
     local seen
     local model = Card.model
-    local seenWhere
-    Card.model = function(item, index, stack, where) seen, seenWhere = stack, where; return nil end
-    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end }, ninvWhere = "In: Backpack, Crate" }
+    Card.model = function(item, index, stack) seen = stack; return nil end
+    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end } }
     function tip:isVisible() return true end
     Card.show(tip, 0)
     Card.model = model
     assert(seen == 6, tostring(seen))
-    assert(seenWhere == "In: Backpack, Crate", "NeatUI's combined-view line reaches the card")
+end)
+
+test("the summary writes a relative change by the card's percent rule and leaves out a change that reads as nothing", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    local power, vision, wait
+    for _, stat in ipairs(Catalog.stats) do
+        if stat.id == "yourDamage" then power = stat elseif stat.id == "vision" then vision = stat
+        elseif stat.id == "medicineWait" then wait = stat end
+    end
+    -- 6.24% more is written to two places under 10%; 0.004% reads nothing at all.
+    assert(Catalog.phrase(power, 1.0624, 1, 0.06) == "+6.24% hit power")
+    assert(Catalog.phrase(power, 1, 1.5, -0.33) == "-33% hit power")
+    assert(Catalog.phrase(power, 1.00004, 1, 0.00004) == nil)
+    -- A custom phrase is held to the same zero: 0.99996 against 1 retained vision is 0.004%.
+    assert(Catalog.phrase(vision, 0.99996, 1, 0.00004) == nil)
+    assert(Catalog.phrase(vision, 0.5, 1, 0.5) == "+50% vision impairment")
+    -- A change under a minute is no size on a clock, and a whole one is.
+    assert(Catalog.phrase(wait, 0.9, 0.2, 1) == nil and Catalog.phrase(wait, 90, 30, 1) == "+1h first dose takes effect in")
+    -- The card's summary: the vision change is nothing, the insulation change is 25 points, and the card keeps
+    -- the one entry (an empty summary would make this loop prove nothing).
+    local function layer(name, insulation, vision)
+        return obj({ "InventoryItem", "Clothing" }, { getDisplayName = name, getBodyLocation = "Jacket",
+            getInsulation = insulation, getVisionModifier = vision })
+    end
+    f.worn = { { item = layer("Old coat", 0.25, 1), location = "Jacket" } }
+    local model = Card.model(layer("New coat", 0.5, 0.99996), 0)
+    assert(#model.summary == 1 and model.summary[1].text == "+25% insulation", #model.summary)
+    -- Both values write 0.004% and 0% as "0%", so the vision row is unchanged and folds away until Shift.
+    assert(row(model, "Vision impairment") == nil, "an unchanged row is folded")
+    assert(model.folded >= 1)
+    f.keys[Keyboard.KEY_LSHIFT] = true
+    f.now = f.now + Card.CACHE_MS
+    local shown = row(Card.model(layer("New coat", 0.5, 0.99996), 0), "Vision impairment")
+    f.keys[Keyboard.KEY_LSHIFT] = nil
+    assert(shown and shown.delta == nil and shown.tone == nil)
+end)
+
+test("a jacket with nothing in its slot folds a vision that reads the same as none, and a small amount is never written as nothing", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    local function jacket(vision)
+        return obj({ "InventoryItem", "Clothing" }, { getDisplayName = "Bare", getBodyLocation = "Jacket",
+            getInsulation = 0.5, getVisionModifier = vision })
+    end
+    -- Retained vision 0.99996 reads 0.004% impairment, "0%", as the baseline of 1 does.
+    f.worn = {}
+    local model = Card.model(jacket(0.99996), 0)
+    assert(model.vs ~= nil and row(model, "Insulation") ~= nil)
+    assert(row(model, "Vision impairment") == nil, "reads the same as no impairment, so it folds")
+    f.keys[Keyboard.KEY_LSHIFT] = true
+    f.now = f.now + Card.CACHE_MS
+    local shown = row(Card.model(jacket(0.99996), 0), "Vision impairment")
+    f.keys[Keyboard.KEY_LSHIFT] = nil
+    assert(shown and shown.valueTone == nil and shown.delta == nil and shown.tone == nil, "no red for a 0%")
+    -- Real impairment still shows, and is red.
+    f.now = f.now + Card.CACHE_MS
+    local real = row(Card.model(jacket(0.9), 0), "Vision impairment")
+    assert(real and real.text == "10%" and real.valueTone == "bad")
+    -- A positive amount under a hundredth says so; zero is zero, and such a change is no change.
+    assert(Catalog.number(0.0039) == "< 0.01" and Catalog.number(-0.0039) == "> -0.01" and Catalog.number(0) == "0")
+    assert(Catalog.number(0.004) ~= "0" and Catalog.number(0.05) == "0.05" and Catalog.size(0.0039) == nil)
+    -- Only what would round to nothing reads as under a hundredth; 1/128 rounds to 0.01 like any other number.
+    assert(Catalog.number(0.0078125) == "0.01" and Catalog.number(-0.0078125) == "-0.01")
+    assert(Catalog.signed(0.5) == "+0.5" and Catalog.signed(0.0039) == "< +0.01" and Catalog.signed(-0.0039) == "> -0.01")
+    assert(Catalog.signed(0.002, "tiles") == "< +0.01 tiles" and Catalog.signed(0) == "0")
+    -- Two places at any size where a row asks for them.
+    assert(Catalog.format(12.25, "hundredths") == "12.25" and Catalog.signed(11.25, "hundredths") == "+11.25")
+    assert(Catalog.format(0.004, "hundredths") == "< 0.01" and Catalog.format(0, "hundredths") == "0")
+end)
+
+test("a summary slot left by a phrase that reads as nothing goes to the next change", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    -- Two stats of our own: the heavier one's phrase reads as nothing, the lighter one's does not. The card must
+    -- skip the first and fill the slot with the second, not stop at the first it leaves out.
+    local added = {}
+    local function stat(id, weight, phrase)
+        added[#added + 1] = Catalog.add { id = id, group = "Test", label = id, unit = "whole", better = 1, weight = weight,
+            phrase = phrase, value = function(item) local method = item[id]; return method and method(item) end }
+    end
+    stat("zzFirst", 10, function() return nil end)
+    stat("zzSecond", 5, function() return "+5 second" end)
+    stat("zzThird", 3, function() return "+3 third" end)
+    stat("zzFourth", 1, function() return "+1 fourth" end)
+    local function thing(a, b, c, d)
+        return obj({ "InventoryItem" }, { getDisplayName = "Thing", zzFirst = a, zzSecond = b, zzThird = c, zzFourth = d })
+    end
+    local model = Stats.card(thing(10, 10, 10, 10), f.chr, { against = thing(5, 5, 5, 5) })
+    for _, entry in ipairs(added) do
+        for index, candidate in ipairs(Catalog.stats) do if candidate == entry then table.remove(Catalog.stats, index) break end end
+    end
+    -- Three entries, the heaviest's empty phrase left out: taking the first three changes and then dropping
+    -- the empty one would leave two.
+    assert(#model.summary == 3 and model.summary[1].text == "+5 second" and model.summary[2].text == "+3 third"
+        and model.summary[3].text == "+1 fourth", #model.summary .. " entries")
 end)
 
 print(passed .. " item card cases passed")

@@ -14,7 +14,18 @@ local function number(value)
     if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return nil end
     return value
 end
-local function Fnum(value) return (string.format("%.1f", value):gsub("%.0$", "")) end
+-- Every percentage the card writes: whole from 10%, up to two places under it, never a signed zero.
+function F.percentText(value)
+    local size = math.abs(value)
+    local text
+    if size >= 10 then
+        text = tostring(math.floor(size + 0.5))
+    else
+        text = (string.format("%.2f", size):gsub("(%.%d-)0+$", "%1"):gsub("%.$", ""))
+    end
+    if value < 0 and text ~= "0" then text = "-" .. text end
+    return text .. "%"
+end
 local function clamp(value, low, high) return math.max(low, math.min(high, value)) end
 F.call, F.number, F.clamp = call, number, clamp
 
@@ -28,25 +39,6 @@ local function nameOf(fullTypeName)
     return name or (full:gsub("^.-%.", ""))
 end
 F.nameOf = nameOf
-
--- Other mods ---------------------------------------------------------------
--- What another mod adds to a tooltip shows only while that mod is active, and
--- only where its own option shows it. The game can list an active mod's ID
--- with a leading backslash.
-function F.modActive(id)
-    local ok, active = pcall(function()
-        local mods = getActivatedMods and getActivatedMods()
-        return mods and (mods:contains(id) or mods:contains("\\" .. id))
-    end)
-    return ok and active == true
-end
-
--- An AllInfo row: AllInfo active and its option reading on.
-function F.allInfo(option)
-    if not F.modActive("AllInfo") or type(AllInfo) ~= "table" then return false end
-    local ok, shown = pcall(function() return AllInfo.enabled(option) end)
-    return ok and shown == true
-end
 
 local function itemTag(item, name)
     local tag = ItemTag and ItemTag[name]
@@ -87,13 +79,6 @@ function F.tooltipWeight(item, off)
     return off > 0 and math.max(off, 0.01) or off
 end
 
-function F.inventoryOrigin(_, ctx)
-    if type(ctx.where) == "string" and ctx.where ~= "" and F.modActive("NeatUI_Inventory")
-        and NeatInventory and NeatInventory.enabled then
-        return ctx.where
-    end
-end
-
 function F.condition(item)
     local max = number(call(item, "getConditionMax"))
     if not max or max <= 0 then return nil end
@@ -119,10 +104,13 @@ function F.uses(item)
     end
     return current
 end
-function F.usesMax(item) return number(call(item, "getMaxUses")) end
-function F.usesText(value, item)
-    local max = F.usesMax(item)
-    return max and (math.floor(value + 0.5) .. "/" .. math.floor(max + 0.5)) or tostring(math.floor(value + 0.5))
+
+-- The day's length in real minutes as the game's clock runs on it: GameTime.update, ISReadABook, the
+-- medicine timers and the gas mask drain all count from GameTime.getMinutesPerDay, which can differ
+-- from the sandbox setting (the tutorial sets it on its own), so the setting is not read.
+local function dayMinutes()
+    local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
+    if day and day > 0 then return day end
 end
 
 function F.lightReach(item)
@@ -136,15 +124,10 @@ local function emittingLight(item)
     return F.lightReach(item)
 end
 
--- Existing light estimates still describe working lights. AllInfo also
--- describes the hardware on a depleted drainable.
-function F.light(item)
-    if instanceof(item, "DrainableComboItem") and F.allInfo("LightDistance") then return F.lightReach(item) end
-    return emittingLight(item)
-end
+-- The light estimates describe working lights.
+function F.light(item) return emittingLight(item) end
 function F.lightStrength(item)
-    local specs = instanceof(item, "DrainableComboItem") and F.allInfo("LightStrength") and F.lightReach(item)
-    if not specs and not emittingLight(item) then return nil end
+    if not emittingLight(item) then return nil end
     return number(call(item, "getLightStrength"))
 end
 
@@ -262,7 +245,7 @@ end
 function F.lureText(item, ctx)
     if not F.lure(item) then return nil end
     if instanceof(item, "Food") and call(item, "isCooked") then return "Cooked, no longer fishing bait" end
-    return string.format("used up on %d%% of catches", math.floor(eaten(fullType(item), ctx) * 100 + 0.5))
+    return "used up on " .. F.percentText(eaten(fullType(item), ctx) * 100) .. " of catches"
 end
 
 -- Line and hooks put on a rod (Fishing.line, Fishing.hook).
@@ -273,16 +256,23 @@ function F.tackle(item)
     if data.hook and data.hook[kind] then return "hook" end
     return nil
 end
-function F.tackleText(item)
-    local kind = F.tackle(item)
-    if kind == "line" then
-        local wear = fishing().line[fullType(item)]
-        if wear <= 0 then return nil end
-        return string.format("line, frays after about %d tugs", math.floor(1 / wear + 0.5))
-    elseif kind == "hook" then
-        return "hook, bites x" .. fishing().hook[fullType(item)]
+-- How many more wear events a line lasts: FishingRod:damageLine takes the line type's wear off its
+-- condition (1 when new) and the line goes at 0 or less, counted as the game does it. (A high tension
+-- update applies wear only one time in ten, so they are events of wear, not pulls on the line.)
+function F.lineWears(wear, condition)
+    if not wear or wear <= 0 or not condition or condition <= 0 then return nil end
+    local wears = 0
+    while condition > 0 and wears < 100000 do
+        condition = condition - wear
+        wears = wears + 1
     end
-    return nil
+    return wears
+end
+-- What a loose line or hook does on a rod: its kind and the number that goes with it.
+function F.tackleValue(item)
+    local kind = F.tackle(item)
+    if kind == "line" then return kind, F.lineWears(fishing().line[fullType(item)], 1) end
+    if kind == "hook" then return kind, fishing().hook[fullType(item)] end
 end
 
 -- Seeds (farming_vegetableconf, ISFarmingMenu.plantInfo) ---------------------
@@ -336,14 +326,9 @@ local function monthText(values)
     return table.concat(months, ", ")
 end
 
-local function allInfoShows(option) return F.allInfo(option) end
-
 function F.sowMonths(item, ctx)
     local prop = seasonPlant(item, ctx)
     if prop then return monthText(prop.sowMonth) end
-    -- AllInfo's inventory row also shows the seed packet's months before you know its season.
-    prop = allInfoShows("SeedMonths") and F.seed(item)
-    if prop and prop.sowMonth and #prop.sowMonth > 0 then return monthText(prop.sowMonth) end
 end
 
 function F.plantWater(item, ctx)
@@ -357,7 +342,6 @@ local function trait(chr, name)
     local id = CharacterTrait and CharacterTrait[name]
     return chr ~= nil and id ~= nil and call(chr, "hasTrait", id) == true
 end
-F.trait = trait
 
 local function book(item)
     local skill = call(item, "getSkillTrained")
@@ -413,10 +397,6 @@ end
 local function readingData(item)
     if call(item, "hasModData") ~= false then return modData(item) end
     return nil
-end
-
-function F.readingOption(id)
-    return id == "BookTime" or F.allInfo(id)
 end
 
 -- The level band matches the Read menu. A bound of -1 is unset.
@@ -478,7 +458,7 @@ function F.readMinutes(item, ctx)
     if read == nil or F.bookNote(item, ctx) then return nil end
     local total = call(item, "getNumberOfPages")
     local chr = ctx and ctx.chr
-    local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
+    local day = dayMinutes()
     local instant = call(chr, "isTimedActionInstant")
     if instant then return day and day > 0 and 0.4 / day or nil end
     local factor = readFactor(chr)
@@ -492,7 +472,7 @@ function F.readMinutes(item, ctx)
     if day and day > 0 and total * perPage * day * 2 * factor < 1 then
         return ((total - read) / total) * 0.4 / day
     end
-    -- Cancel the day length before flooring the clock, as AllInfo does.
+    -- The day length cancels out of the action's tick count and the game clock.
     if perPage > 0 then return (total - read) * perPage * 0.8 * factor end
     return nil
 end
@@ -661,25 +641,6 @@ function F.printRead(item, ctx)
     return nil
 end
 
--- Neat Inventory owns the title marks and their settings.
-function F.readMarks(item, ctx)
-    local neat, chr = NeatInventory, ctx and ctx.chr
-    if not neat or not chr or not F.modActive("NeatUI_Inventory") then return nil end
-    local ok, rows = pcall(function()
-        local reading = neat.Reading
-        if not reading.enabled() then return nil end
-        local state, marked = reading.state(item, chr)
-        local marks = {}
-        if state == "target" then marks[1] = { text = "Useful now", tone = neat.Color.good }
-        elseif state == "partly" then marks[1] = { text = "Partly read", tone = neat.Color.caution }
-        elseif state == "unread" then marks[1] = { text = "Unread", tone = neat.Color.cursor } end
-        if marked then marks[#marks + 1] = { text = "Marked", tone = neat.Color.accentSoft } end
-        if #marks > 0 then return marks end
-    end)
-    if ok then return rows end
-    return nil
-end
-
 -- Recorded media (InventoryItem, ISRadioInteractions) ------------------------
 
 local MEDIA_PERKS = {
@@ -693,23 +654,54 @@ local MEDIA_PERKS = {
     HUS = "Husbandry", BUT = "Butchering", TRK = "Tracking",
 }
 
+-- The codes of one line exactly as ISRadioInteractions.interact reads them, nothing trimmed: a code
+-- of more than four characters is three letters, an operator and, for all but RCP, what tonumber makes
+-- of the rest (so a fraction counts), negated by "-". A skill gives experience for a positive amount,
+-- whatever the other operator; RCP gives the recipe named after the "RCP" and its operator.
+local function radioCodes(line)
+    local found, cooling = {}, {}
+    for code in string.gmatch(call(line, "getCodes") or "", "[^,]+") do
+        if #code > 4 then
+            local kind, op, rest = code:sub(1, 3), code:sub(4, 4), code:sub(5)
+            if kind == "RCP" then
+                found[#found + 1] = { recipe = rest }
+            else
+                local amount = tonumber(rest)
+                if amount and op == "-" then amount = -amount end
+                -- Each kind of code starts a cooldown when it is applied, so only the first of a kind in a
+                -- line counts, whatever its amount.
+                if amount and MEDIA_PERKS[kind] and not cooling[kind] then
+                    cooling[kind] = true
+                    if amount > 0 then found[#found + 1] = { field = MEDIA_PERKS[kind], amount = amount } end
+                end
+            end
+        end
+    end
+    return found
+end
+
 local function mediaLessons(data, chr, count)
-    local heard, xp, recipes = 0, {}, {}
+    local heard, xp, recipes, teaches = 0, {}, {}, {}
     local hasHistory = has(chr, "isKnownMediaLine")
+    -- ISRadioInteractions records a line's GUID the first time it meets it and skips a later line with the
+    -- same GUID before reading its codes, so the lines met earlier in this tape count as met.
+    local met = {}
     for i = 0, count - 1 do
         local line = call(data, "getLine", i)
         local guid = call(line, "getTextGuid")
-        if hasHistory and guid and guid ~= "" and call(chr, "isKnownMediaLine", guid) then
-            heard = heard + 1
-        else
-            local codes = call(line, "getCodes")
-            for code in string.gmatch(codes or "", "[^,]+") do
-                local skill, amount = code:match("^%s*(%a%a%a)%+(%d+)%s*$")
-                local field = skill and MEDIA_PERKS[skill]
-                if field and tonumber(amount) > 0 then xp[field] = (xp[field] or 0) + tonumber(amount) * 50 end
-                local recipe = code:match("^%s*RCP=(.-)%s*$")
-                if recipe and recipe ~= "" and not call(chr, "isRecipeActuallyKnown", recipe) then
-                    recipes[#recipes + 1] = { text = recipeName(recipe), tone = "good" }
+        local keyed = guid ~= nil and guid ~= ""
+        local known = hasHistory and keyed and call(chr, "isKnownMediaLine", guid)
+        if known then heard = heard + 1 end
+        -- A repeat of a line met earlier, heard or not, is skipped whole.
+        if not keyed or not met[guid] then
+            if keyed then met[guid] = true end
+            for _, entry in ipairs(radioCodes(line)) do
+                -- What a tape teaches is in every line, heard or not; what is left is in the unheard ones.
+                if entry.field then
+                    teaches[entry.field] = true
+                    if not known then xp[entry.field] = (xp[entry.field] or 0) + entry.amount * 50 end
+                elseif not known and entry.recipe ~= "" and not call(chr, "isRecipeActuallyKnown", entry.recipe) then
+                    recipes[#recipes + 1] = { text = recipeName(entry.recipe), tone = "good" }
                 end
             end
         end
@@ -728,7 +720,15 @@ local function mediaLessons(data, chr, count)
     local function byText(a, b) return a.text < b.text end
     table.sort(skills, byText)
     table.sort(recipes, byText)
-    return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil
+    local names = {}
+    for field in pairs(teaches) do
+        local perk = Perks and Perks[field]
+        -- Each skill is named once: under the experience left, or here when none of it is left.
+        if perk and not xp[field] then names[#names + 1] = perkName(perk, field) end
+    end
+    table.sort(names)
+    return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil,
+        #names > 0 and table.concat(names, ", ") or nil
 end
 
 function F.mediaInfo(item, ctx)
@@ -747,61 +747,16 @@ function F.mediaInfo(item, ctx)
         end
     end
     local count = number(call(data, "getLineCount"))
-    if count and count > 0 and (F.allInfo("MediaWatched") or F.allInfo("MediaXp") or F.allInfo("MediaRecipes")) then
+    if count and count > 0 then
         local heard
-        heard, info.xp, info.recipes = mediaLessons(data, ctx.chr, count)
+        heard, info.xp, info.recipes, info.teaches = mediaLessons(data, ctx.chr, count)
         if heard then
-            info.lines = heard .. " / " .. count
+            info.lines = heard .. "/" .. count
             info.linesTone = heard == count and "good" or "bad"
         end
     end
     ctx.mediaInfo = info
     return info
-end
-
-function F.mediaTeaches(item)
-    if not NeatInventory or not F.modActive("NeatUI_Inventory") then return nil end
-    local ok, names = pcall(function() return NeatInventory.Media.skillText(item) end)
-    if ok then return names end
-    return nil
-end
-
--- Shelf Aware ---------------------------------------------------------------
-
-local SHELF_COLORS = {
-    [3] = { r = 0.51, g = 0.69, b = 0.42 },
-    [2] = { r = 0.44, g = 0.66, b = 0.79 },
-    [1] = { r = 0.85, g = 0.64, b = 0.26 },
-    [0] = { r = 0.56, g = 0.55, b = 0.47 },
-}
-
-function F.shelfOwnership(item)
-    local shelf = ShelfAware
-    if not shelf or not F.modActive("PinyosShelfAware") then return nil end
-    local ok, status = pcall(function()
-        local player = getSpecificPlayer(0)
-        local data = player and shelf.getData(player)
-        if not data or not data.settings.lootTooltip then return nil end
-        local key = shelf.keyOfItem(item, shelf.getUniverse())
-        if not key then return nil end
-        local record = data.registry[key]
-        local rank = shelf.Logic.rank(record)
-        local seen = record and record.lastSeen
-        local text
-        if rank == 3 then
-            text = seen and seen.baseName and shelf.L("tip_base_fmt", seen.baseName) or shelf.L("tip_base")
-        elseif rank == 2 then
-            text = shelf.L("tip_hand")
-        elseif rank == 1 and seen then
-            text = shelf.L("tip_out_fmt", seen.x or 0, seen.y or 0)
-        else
-            text, rank = shelf.L("tip_missing"), 0
-        end
-        if record and record.locked then text = text .. shelf.L("tip_locked_suffix") end
-        return { text = text, tone = SHELF_COLORS[rank] }
-    end)
-    if ok then return status end
-    return nil
 end
 
 -- Melee (IsoGameCharacter, CombatManager, HandWeapon) -------------------------
@@ -979,7 +934,6 @@ local function hitsToZero(health, damage)
     end
     return hits
 end
-F.hitsToZero = hitsToZero
 -- Only what the game lets chop a tree (ISChopTreeAction: the ChopTree tag).
 function F.treeDamage(item, ctx)
     if not (ItemTag and ItemTag.CHOP_TREE and call(item, "hasTag", ItemTag.CHOP_TREE)) then return nil end
@@ -1067,11 +1021,6 @@ function F.sightRange(item, ctx)
     if ctx.item == item then ctx.sightLow, ctx.sightHigh = low, high end
     return low, high
 end
-function F.sightText(value, item, ctx)
-    local low, high = F.sightRange(item, ctx)
-    return Fnum(low) .. "-" .. Fnum(high) .. " tiles"
-end
-
 -- Hit chance at the middle of its best range, standing, calm and in good
 -- light: the weapon's (at most 95) plus its Aiming bonus per level, 20 for a
 -- Marksman, and the sights' best 15. What changes moment to moment (moving,
@@ -1103,11 +1052,6 @@ end
 function F.gunRange(item, ctx)
     if not isGun(item) then return nil end
     return F.weaponReach(item, ctx)
-end
-
-function F.gunDamage(item)
-    if not isGun(item) then return nil end
-    return F.damage(item)
 end
 
 -- Rounds in the feed. The chamber has its own row.
@@ -1236,48 +1180,6 @@ function F.weaponReach(item, ctx)
     return (ctx.chr and get(item, "getMaxRange", ctx.chr)) or get(item, "getMaxRange")
 end
 
-function F.weaponSwing(item)
-    local swing = call(call(item, "getScriptItem"), "getSwingAnim")
-    if not swing or swing == "" then return nil end
-    return getTextOrNull and getTextOrNull("Tooltip_AllInfo_Swing_" .. swing) or nil
-end
-
-function F.weaponSwingAnimation(item)
-    if not (getDebug and getDebug()) then return nil end
-    local swing = call(item, "getSwingAnim")
-    return swing and swing ~= "" and swing or nil
-end
-
-local SCRIPT_CATEGORIES = { { "AXE", "Axe" }, { "BLUNT", "Blunt" }, { "SPEAR", "Spear" },
-    { "LONG_BLADE", "LongBlade" }, { "SMALL_BLADE", "SmallBlade" }, { "SMALL_BLUNT", "SmallBlunt" } }
-
-local function scriptCategory(item, ctx)
-    if ctx.scriptCategory ~= nil then return ctx.scriptCategory end
-    local script = call(item, "getScriptItem")
-    for _, entry in ipairs(SCRIPT_CATEGORIES) do
-        local category = WeaponCategory and WeaponCategory[entry[1]]
-        if category and call(script, "containsWeaponCategory", category) then
-            ctx.scriptCategory = entry[2]
-            return entry[2]
-        end
-    end
-    ctx.scriptCategory = false
-end
-
-function F.scriptWeaponType(item, ctx)
-    local name = scriptCategory(item, ctx)
-    if not name then return nil end
-    return call(Perks and Perks[name], "getName") or name
-end
-
-function F.scriptCritChance(item, ctx)
-    local chance = get(item, "getCriticalChance")
-    if not chance or chance <= 0 then return nil end
-    local category = ctx.chr and scriptCategory(item, ctx)
-    if category then chance = chance + 3 * ctx.perk(category) end
-    return math.min(100, chance)
-end
-
 function F.weaponGrip(item, ctx)
     local chr = ctx.chr
     if not call(item, "isTwoHandWeapon") then return "one hand" end
@@ -1304,27 +1206,6 @@ function F.swingSpeedRatio(item, ctx)
     return speed / floor
 end
 
--- AllInfo's MeleeWeapon block leaves out anything tagged as a rod or net
--- while its HideFishingCombat option reads on (the default).
-local function fishingGear(item) return itemTag(item, "FISHING_ROD") or itemTag(item, "FISHING_NET") end
-local function allInfoHidesFishingCombat()
-    if not F.modActive("AllInfo") or type(AllInfo) ~= "table" then return true end
-    local ok, hides = pcall(function() return AllInfo.enabled("HideFishingCombat") end)
-    return not ok or hides ~= false
-end
-function F.fishingCombatHidden(item)
-    return fishingGear(item) and allInfoHidesFishingCombat()
-end
-
--- Fishing gear AllInfo shows its combat block for, with that row's option on.
-function F.fishingCombatShown(item, option)
-    return isMelee(item) and fishingGear(item) and not allInfoHidesFishingCombat() and F.allInfo(option)
-end
-
-function F.showMeleeCombat(item, option)
-    return isMelee(item) and F.allInfo(option) and not F.fishingCombatHidden(item)
-end
-
 function F.weaponBlood(item)
     local blood = get(item, "getBloodLevel")
     return blood and blood > 0 and blood or nil
@@ -1341,9 +1222,10 @@ function F.headRepairs(item)
     return get(item, "getTimesHeadRepaired")
 end
 
-function F.baseCrit(item)
-    local chance = get(item, "getCriticalChance")
-    return chance and chance / 100 or nil
+function F.weaponSwingAnimation(item)
+    if not (getDebug and getDebug()) then return nil end
+    local swing = call(item, "getSwingAnim")
+    return swing and swing ~= "" and swing or nil
 end
 
 local function ammoKey(item)
@@ -1365,13 +1247,6 @@ function F.shotWear(item)
     local odds = get(item, "getConditionLowerChance")
     -- Rand.Next returns zero when the bound is zero or less.
     return odds and 1 / math.max(1, odds) or nil
-end
-
--- AllInfo's GunLoss: one in (the gun's chance + Maintenance) shots, as a
--- percentage. The game's own roll for a shot leaves Maintenance out (above).
-function F.gunConditionLoss(item, ctx)
-    local odds = wearOdds(get(item, "getConditionLowerChance"), ctx, item)
-    return odds and 100 / odds or nil
 end
 
 local function reloadType(item, name)
@@ -1412,13 +1287,6 @@ function F.rackTime(item, ctx)
 end
 
 -- Clothing (IsoGameCharacter.getBodyPartClothingDefense, Clothing.getDefForPart) --
-
-function F.covers(item, part)
-    local parts = call(item, "getCoveredParts")
-    if not parts then return false end
-    for i = 0, parts:size() - 1 do if parts:get(i) == part then return true end end
-    return false
-end
 
 local function covers(item, part, coverage)
     local set = coverage[item]
@@ -1491,8 +1359,6 @@ end
 
 -- Wearables -----------------------------------------------------------------
 
--- A stomp that is not the plain 1 was always on the card; AllInfo's ClothStomp
--- also shows a plain pair of shoes.
 function F.isShoe(item)
     return ItemBodyLocation ~= nil and call(item, "getBodyLocation") == ItemBodyLocation.SHOES
 end
@@ -1506,16 +1372,13 @@ end
 function F.stompPower(item)
     local power = get(item, "getStompPower")
     if power == nil then return nil end
-    if power ~= 1 then return power end
-    if F.allInfo("ClothStomp") and ItemBodyLocation and call(item, "getBodyLocation") == ItemBodyLocation.SHOES then
-        return power
-    end
+    -- Only shoes are what CombatManager stomps with, so a plain pair says so too.
+    if power ~= 1 or F.isShoe(item) then return power end
 end
 
-function F.garmentResistance(item, method, option)
+function F.garmentResistance(item, method)
     local value = get(item, method)
     if value == nil then return nil end
-    if F.allInfo(option) then return value end
     if not call(item, "isCosmetic") and (method == "getInsulation" or value > 0) then return value end
 end
 
@@ -1523,19 +1386,13 @@ function F.wearableCondition(item)
     local value = F.condition(item)
     if not value then return nil end
     if instanceof(item, "Clothing") then
-        if not call(item, "isCosmetic") or F.allInfo("ClothCondition") then return value end
+        if not call(item, "isCosmetic") then return value end
         if value < F.conditionMax(item) or itemTag(item, "SHOW_CONDITION") or (get(item, "getMechanicType") or 0) > 0 then
             return value
         end
     else
         return value
     end
-end
-
-function F.maskDefense(item)
-    if not F.allInfo("MaskDefense") then return nil end
-    local value = get(item, "getCorpseSicknessDefense")
-    if value and value > 0 then return value end
 end
 
 local function wearableTag(item, key)
@@ -1560,14 +1417,13 @@ end
 
 function F.breathingCharge(item, part)
     local stock = F.breathingPart(item, part)
-    local extra = part == "Filter" and F.allInfo("MaskCharge")
-        and (get(item, "getCorpseSicknessDefense") or 0) > 0 and call(item, "hasFilter")
+    local extra = part == "Filter" and (get(item, "getCorpseSicknessDefense") or 0) > 0 and call(item, "hasFilter")
     if stock or extra then return get(item, "getUsedDelta") end
 end
 
 -- The charge worn at this exposure (Clothing.drainGasMask, defines.lua).
 function F.filterLife(item, ctx)
-    if not F.allInfo("MaskLeft") or (get(item, "getCorpseSicknessDefense") or 0) <= 0 then return nil end
+    if (get(item, "getCorpseSicknessDefense") or 0) <= 0 then return nil end
     if not call(item, "hasFilter") then return nil end
     local charge = get(item, "getUsedDelta")
     if charge == nil then return nil end
@@ -1580,9 +1436,8 @@ function F.filterLife(item, ctx)
     local manager = getScriptManager and getScriptManager()
     local script = call(manager, "getItem", filter)
     local use = get(script, "getUseDelta")
-    local options = getSandboxOptions and getSandboxOptions()
-    local day = get(options, "getDayLengthMinutes")
-    if not use or use <= 0 or not day or day <= 0 then return nil end
+    local day = dayMinutes()
+    if not use or use <= 0 or not day then return nil end
 
     -- The game counts from six bodies and caps the rate at its maximum count.
     local corpses, capped
@@ -1598,7 +1453,7 @@ function F.filterLife(item, ctx)
 end
 
 function F.pillowRest(item)
-    if F.allInfo("SleepQuality") and wearableTag(item, "PILLOW") then return 5 end
+    if wearableTag(item, "PILLOW") then return 5 end
 end
 
 -- Bags (InventoryContainer) ---------------------------------------------------
@@ -1696,23 +1551,6 @@ local NEVER_SPOILS = 1000000000
 local COOK_HEAT = 1.600000023841858 -- Food.update compares to a Java float.
 local TIP_HEAT = 1.6 -- Food.DoTooltip widens the heat to a double and compares to 1.6d.
 
-function F.secondNatureFull()
-    if not AutoMindful or not F.modActive("SecondNature") then return false end
-    local ok, full = pcall(function()
-        return AutoMindful.FoodHover and require("AutoMindful/Options").foodTooltip() == "full"
-    end)
-    return ok and full == true
-end
-
-function F.foodRealTime(minutes)
-    if not F.secondNatureFull() then return nil end
-    local ok, time = pcall(function()
-        local clock = require "AutoMindful/Clock"
-        return clock.real(clock.realSeconds(minutes))
-    end)
-    return ok and time or nil
-end
-
 local function foodTag(item, name)
     local tag = ItemTag and ItemTag[name]
     return tag ~= nil and call(item, "hasTag", tag) == true
@@ -1726,12 +1564,6 @@ function F.foodFreshness(item)
     if call(item, "isFertilized") then return "Fresh" end
     local age, fresh, rotten = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
     if not age or not fresh or not rotten then return nil end
-    -- Second Nature's full tooltip (FoodHover.state) gives the age word to any
-    -- food that spoils, burnt or not; where it gives none the game's stands.
-    if F.secondNatureFull() and rotten > 0 and rotten < 1000000 then
-        if age >= rotten then return "Rotten" end
-        return age >= fresh and "Stale" or "Fresh"
-    end
     -- Food.getName writes Burnt in place of any age word.
     if call(item, "isBurnt") then return nil end
     if fresh < NEVER_SPOILS and age < fresh then return "Fresh" end
@@ -1787,8 +1619,6 @@ local function foodHoursUntil(item, method)
     local rate = foodAgeRate(item)
     if rate > 0 then return (days - age) * 24 / rate end
 end
--- LootBox forecast these times before AllInfo did, so they do not follow
--- AllInfo's FoodStale and FoodRots switches.
 function F.staleIn(item) return foodHoursUntil(item, "getOffAge") end
 function F.rottenIn(item) return foodHoursUntil(item, "getOffAgeMax") end
 
@@ -1853,7 +1683,6 @@ local function minutesUntilCookLimit(done, goal, heat)
 end
 
 -- Estimate at constant heat; a cold container slows the item as it cools.
--- Only the warm-up allowance exists because of AllInfo (its CookingWarmUp).
 function F.foodCookEstimate(item, burning)
     if not F.foodCookable(item) then return nil end
     local cook, burn, done = get(item, "getMinutesToCook"), get(item, "getMinutesToBurn"), get(item, "getCookingTime")
@@ -1866,7 +1695,6 @@ function F.foodCookEstimate(item, burning)
     if not burning and (cooked or not replaces and (burnsFirst or cook <= 0)) then return nil end
     local container = foodContainer(item)
     local ambient = get(container, "getTemperature") or 1
-    local heat = get(item, "getHeat") or 1
     if burning and not burnsFirst and (not cooked or ambient <= COOK_HEAT) then return nil end
 
     local target = ambient
@@ -1878,74 +1706,7 @@ function F.foodCookEstimate(item, burning)
     target = math.min(3, target)
     local minutes = minutesUntilCookLimit(done, burning and burn or math.min(cook, burn), target)
     if not minutes then return nil end
-    local warmup = heat < target and F.allInfo("CookingWarmUp")
-    return minutes + (warmup and 4 or 0), (target - 1) * 100, warmup
-end
-
--- Read the same sample as Second Nature's full tooltip. Its clocks use
--- observed rates where available and their own fallback on the first hover.
-local function secondNatureTiming(item)
-    local clock = require "AutoMindful/Clock"
-    local seen = AutoMindful.FoodHover.sample(item, getGameTime():getWorldAgeHours())
-    local function duration(minutes)
-        local game, real = clock.parts(minutes)
-        return game .. " (" .. real .. " real)"
-    end
-    local timing = {}
-    local age, fresh, rots = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
-    local frozen = call(item, "isFrozen")
-    if age and fresh and rots and rots > 0 and rots < 1000000 and age < rots then
-        if frozen then
-            timing.aging = "Not ageing while frozen."
-        else
-            local rate = seen.ageRate or 1 / 24
-            if rate > 0 then
-                local basis = seen.ageRate ~= nil and " (measured)" or " (about, before sampling)"
-                if age < fresh then timing.stale = duration((fresh - age) / rate * 60) .. basis end
-                timing.rotten = duration((rots - age) / rate * 60) .. basis
-            else
-                timing.aging = "Not ageing here."
-            end
-        end
-    end
-    -- Its own test: frozen food is not cooking, and it compares the heat
-    -- with the Lua number 1.6 (a Java float of 1.6 is just above it).
-    if not call(item, "isIsCookable") or call(item, "isBurnt") then return timing end
-    local cooking = get(item, "getCookingTime") or 0
-    local cook = get(item, "getMinutesToCook") or 0
-    local burn = get(item, "getMinutesToBurn") or 0
-    local heat = get(item, "getHeat") or 1
-    local cooked = call(item, "isCooked")
-    if heat > 1.6 and not frozen then
-        local measured = seen.cookRate and seen.cookRate > 0
-        local rate = measured and seen.cookRate or heat / 1.5
-        local basis = measured and " (measured)" or " (at current heat)"
-        if not cooked and cook > 0 then
-            timing.cook = duration((cook - cooking) / rate) .. basis
-            timing.cookingProgress = clamp(cooking / cook, 0, 1)
-        end
-        if burn > cooking then
-            timing.burn = duration((burn - cooking) / rate) .. basis
-            if cooked then timing.burn = timing.burn .. ". Take it off the heat." end
-            if cooked or cook <= 0 then
-                timing.burningProgress = clamp((cooking - cook) / math.max(0.001, burn - cook), 0, 1)
-            end
-        end
-    elseif not cooked and cook > cooking then
-        timing.cook = "About " .. duration((cook - cooking) / 2) .. " in a hot oven"
-    end
-    return timing
-end
-
-function F.secondNatureTiming(item, ctx)
-    if ctx.secondNatureTiming == nil then
-        ctx.secondNatureTiming = false
-        if ctx.chr and F.secondNatureFull() then
-            local ok, timing = pcall(secondNatureTiming, item)
-            if ok then ctx.secondNatureTiming = timing end
-        end
-    end
-    return ctx.secondNatureTiming or nil
+    return minutes, (target - 1) * 100
 end
 
 local function truncate(value) return value < 0 and math.ceil(value) or math.floor(value) end
@@ -1961,11 +1722,6 @@ end
 
 function F.foodHunger(item)
     if not foodTag(item, "HIDE_HUNGER_CHANGE") then return get(item, "getHungerChange") end
-end
-
-function F.hunger(item)
-    local value = F.foodHunger(item)
-    return value and F.foodPoints(value) or nil
 end
 
 local function foodDebug()
@@ -2059,91 +1815,6 @@ function F.foodLabel(item, ctx)
     if not data or rawget(data, "NoLabel") == nil then return "values" end
 end
 
-function F.foodAllInfoNutrition(item, option)
-    return not call(item, "isPackaged") and F.allInfo(option)
-end
-
-local QUALITY = { calories = { 400, 150 }, carbs = { 50, 15 }, fat = { 50, 15 }, protein = { 15, 5 } }
-local GRAY = { r = 0.6, g = 0.6, b = 0.6 }
-
-local function nutritionHelper(item)
-    if not F.modActive("NutritionHelper") or not call(item, "IsFood") then return nil end
-    local chr = getPlayer and getPlayer()
-    if not chr then return nil end
-    local option = NH_ModOptions.getOptionValue(NH_ModOptions.config.foodTooltips, true)
-    if option == false or option == 0 then return nil end
-    local api = NH_Calculations
-    if not api.canSeeNutritionInfo(chr) and not call(item, "isPackaged") then return nil end
-    local weight = api.getWeightState(chr)
-    local palette = api.getColorMap()
-    if type(palette) ~= "table" then return nil end
-    return { palette = palette, light = api.isUnderweightState(weight), heavy = weight == "overweight" or weight == "veryOverweight" }
-end
-
-function F.foodQuality(item, ctx, kind, value)
-    if not NH_Calculations or not NH_ModOptions or not value or value == 0 then return nil end
-    if ctx.foodQuality == nil then
-        local ok, data = pcall(nutritionHelper, item)
-        ctx.foodQuality = ok and data or false
-    end
-    local data = ctx.foodQuality
-    if not data then return nil end
-    local cuts, palette = QUALITY[kind], data.palette
-    local level = value >= cuts[1] and "High" or value >= cuts[2] and "Medium" or "Low"
-    if kind == "protein" then
-        return level, level == "High" and palette.ok or level == "Medium" and palette.warn or GRAY
-    end
-    if data.light or data.heavy then
-        if level == "Medium" then return level, palette.warn end
-        return level, ((level == "High") == data.light) and palette.ok or palette.danger
-    end
-    return level, (kind == "calories" and level ~= "High") and palette.ok or palette.warn
-end
-
--- Use Second Nature's food shares, live thresholds and current diet settings.
--- Reading the nutrition data directly avoids changing its recent-hover record.
-local function secondNatureFood(item, ctx)
-    local hover = AutoMindful and AutoMindful.FoodHover
-    if not hover or not ctx.chr or not F.modActive("SecondNature") then return nil end
-    local options = require "AutoMindful/Options"
-    local mode = options.foodHover()
-    if mode == "off" then return nil end
-    local labelled = hover.readable(ctx.chr, item)
-    if mode == "label" and not labelled then return nil end
-
-    local nutrition = require "AutoMindful/Nutrition"
-    local food = nutrition.food(item)
-    if not food or (food.calories == 0 and food.carbs == 0 and food.fat == 0 and food.protein == 0) then return nil end
-    local diet = require "AutoMindful/Diet"
-    local goal, snapshot, rules = diet.goal(ctx.chr), nutrition.read(ctx.chr), nutrition.rules
-    local result = { food = food, goal = goal, fit = diet.fit(goal, item), labelled = labelled, hues = hover.hues }
-    if snapshot then
-        result.before = snapshot.calories
-        result.after = clamp(snapshot.calories + food.calories, rules.calories.low, rules.calories.high)
-        result.gain = snapshot.gainLine
-        result.loss = snapshot.lossLine
-        local p = rules.protein
-        local protein = snapshot.protein + food.protein
-        result.proteinBonus = snapshot.protein <= p.bonus and protein > p.bonus and protein < p.bonusTop
-        result.proteinRecovery = snapshot.proteinEffect == "penalty" and protein >= p.penalty
-        if snapshot.calories + food.calories > snapshot.gainLine and goal ~= "more" then
-            result.richCarbs = snapshot.carbs + food.carbs > rules.gain.rich
-            result.richFat = snapshot.fat + food.fat > rules.gain.rich
-        end
-    end
-    local hunger = F.hunger(item)
-    if hunger and hunger <= -1 then result.density = math.floor(food.calories / (food.hunger * 100) + 0.5) end
-    return result
-end
-
-function F.secondNatureFood(item, ctx)
-    if ctx.secondNatureFood == nil then
-        local ok, value = pcall(secondNatureFood, item, ctx)
-        ctx.secondNatureFood = ok and value or false
-    end
-    return ctx.secondNatureFood or nil
-end
-
 -- Weapon parts ----------------------------------------------------------------
 
 -- The slot a part goes in, in the game's words (Tooltip_weapon_Scope and the like).
@@ -2163,24 +1834,39 @@ end
 
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
 
--- Hours left at one use per ten game minutes while active in a hand or attached.
-function F.lightHours(item)
-    if not instanceof(item, "DrainableComboItem") then return nil end
-    local charge, delta = get(item, "getCurrentUsesFloat"), get(item, "getUseDelta")
-    if F.allInfo("PowerLife") and call(item, "canBeActivated") and charge and delta and delta > 0 then
-        return charge / (delta * 6)
-    end
-    if not emittingLight(item) or call(item, "isUseWhileEquiped") == false then return nil end
-    local uses = F.uses(item)
-    return uses and uses / 6 or nil
+-- Hours of light left, by the game's two drains for a lit light (DrainableComboItem.update, read with
+-- javap), each only if its flag is set. UseWhileEquipped spends a use every ten game minutes, only
+-- while the item is in a hand or attached; a light with only that flag is lit in a hand, so it is
+-- taken to be held. UseWhileUnequipped adds the game's multiplier (GameTime.getMultiplier) toward
+-- ticksPerEquipUse each update, held or not, and GameTime.update moves the clock a game minute in
+-- 2 x the day's minutes of that multiplier, so it spends 2 x day / ticksPerEquipUse uses a minute.
+-- A light with neither flag spends nothing.
+local function inHand(item, ctx)
+    local chr = ctx and ctx.chr
+    return call(chr, "getPrimaryHandItem") == item or call(chr, "getSecondaryHandItem") == item
+        or call(chr, "isAttachedItem", item) == true
 end
--- How wide a torch's beam is, from its cone.
+
+function F.lightHours(item, ctx)
+    if not instanceof(item, "DrainableComboItem") or not emittingLight(item) then return nil end
+    local uses = F.uses(item)
+    if not uses then return nil end
+    local perMinute = 0
+    local equipped, unequipped = call(item, "isUseWhileEquiped") ~= false, call(item, "isUseWhileUnequiped") == true
+    if unequipped then
+        local day, ticks = dayMinutes(), number(call(item, "getTicksPerEquipUse")) or 30
+        if not day or ticks <= 0 then return nil end
+        perMinute = 2 * day / ticks
+    end
+    if equipped and (not unequipped or inHand(item, ctx)) then perMinute = perMinute + 0.1 end
+    if perMinute <= 0 then return nil end
+    return uses / perMinute / 60
+end
+-- How wide a light's beam is, from its cone; all round where it has none.
 function F.beam(item)
-    local specs = instanceof(item, "DrainableComboItem") and F.allInfo("LightBeam") and F.lightReach(item)
-    if not specs and not emittingLight(item) then return nil end
-    if not call(item, "isTorchCone") then return specs and "All directions" or nil end
-    local dot = get(item, "getTorchDot")
-    if not dot or dot <= -1 or dot >= 1 then return specs and "All directions" or nil end
+    if not emittingLight(item) then return nil end
+    local dot = call(item, "isTorchCone") and get(item, "getTorchDot")
+    if not dot or dot <= -1 or dot >= 1 then return "All directions" end
     return math.deg(math.acos(dot)) * 2
 end
 -- Hours a radio's battery lasts while on (power drains by its use delta each minute).
@@ -2223,28 +1909,11 @@ local function localized(key, fallback)
     return getTextOrNull and getTextOrNull(key) or fallback
 end
 
--- The raw charge the stock tooltip draws as a bar (InventoryItem.DoTooltip),
--- unless the item hides it; AllInfo's own row has no such exception.
+-- The charge the stock tooltip draws as a bar (InventoryItem.DoTooltip),
+-- which it leaves off an item that hides it.
 function F.drainableCharge(item)
-    if not instanceof(item, "DrainableComboItem") then return nil end
-    if itemTag(item, "HIDE_REMAINING") and not F.allInfo("PowerLeft") then return nil end
+    if not instanceof(item, "DrainableComboItem") or itemTag(item, "HIDE_REMAINING") then return nil end
     return get(item, "getCurrentUsesFloat")
-end
-
--- InventoryItem.DoTooltip draws no charge bar on a HIDE_REMAINING item;
--- AllInfo's PowerLeft gives it the percentage alone.
-function F.drainableBar(item)
-    if itemTag(item, "HIDE_REMAINING") then return nil end
-    return 1
-end
-
--- What AllInfo sets a drainable's charge against: any other drainable in the
--- main hand (AllInfo.compareTo), whatever the two are for.
-function F.heldCharge(item, ctx)
-    if not F.allInfo("ShowDeltas") or not F.allInfo("PowerLeft") then return nil end
-    local held = call(ctx.chr, "getPrimaryHandItem")
-    if not held or held == item or not instanceof(held, "DrainableComboItem") then return nil end
-    return get(held, "getCurrentUsesFloat")
 end
 
 function F.rodBreakProduct(item)
@@ -2254,67 +1923,22 @@ function F.rodBreakProduct(item)
     return replacements and nameOf(replacements[fullType(item)]) or nil
 end
 
-function F.rodLineWear(item)
+-- The line wear events left in the line on this rod, from its live condition.
+function F.rodLineWears(item)
     if not F.rod(item) then return nil end
     local data, config = modData(item), fishing()
-    local line = data and data.fishing_LineType
-    return line and config and config.line and number(config.line[line]) or nil
-end
-
-function F.looseLineWear(item)
-    if not F.allInfo("GearLine") then return nil end
-    local data = fishing()
-    return data and data.line and number(data.line[fullType(item)]) or nil
-end
-
-function F.looseHookChance(item)
-    if not F.allInfo("GearHook") then return nil end
-    local data = fishing()
-    return data and data.hook and number(data.hook[fullType(item)]) or nil
-end
-
--- Second Nature's same rendered bait lines, including its shared habitat case.
-function F.baitTargets(item, ctx)
-    if not ctx.chr or not F.modActive("SecondNature") then return nil end
-    local hover = AutoMindful and AutoMindful.FoodHover
-    if not hover then return nil end
-    local ok, result = pcall(function()
-        if require("AutoMindful/Options").foodHover() == "off" then return nil end
-        local lines = hover.bait(ctx.chr, item)
-        if not lines then return nil end
-        local rows = {}
-        for _, line in ipairs(lines) do rows[#rows + 1] = { text = line.text, tone = line.color } end
-        return #rows > 0 and rows or nil
-    end)
-    return ok and result or nil
-end
-
-function F.bestBaitFish(item)
-    if not F.allInfo("BaitFor") then return nil end
-    local config = fishing()
-    local bait = fullType(item)
-    if not config or not config.fishes or not config.lure or not config.lure.All or not config.lure.All[bait] then return nil end
-    local ranked = {}
-    for _, fish in ipairs(config.fishes) do
-        local weight = fish.lure and number(fish.lure[bait])
-        if weight and weight > 0 then ranked[#ranked + 1] = { item = fish.itemType, weight = weight } end
-    end
-    table.sort(ranked, function(a, b)
-        if a.weight ~= b.weight then return a.weight > b.weight end
-        return a.item < b.item
-    end)
-    local names = {}
-    for index = 1, math.min(3, #ranked) do names[index] = nameOf(ranked[index].item) end
-    return #names > 0 and table.concat(names, " | ") or nil
+    local line = data and data.fishing_LineType or "Base.FishingLine"
+    return F.lineWears(config and config.line and number(config.line[line]), F.rodLineCondition(item))
 end
 
 function F.trapPrey(item)
-    if not F.allInfo("TrapAttracts") or not TrapAnimals or not instanceof(item, "Food") then return nil end
+    -- ISTrapMenu's bait test: food that is not cooked, has nothing added and is not a drink.
+    if not TrapAnimals or not instanceof(item, "Food") or call(item, "isCooked") or call(item, "haveExtraItems")
+        or call(item, "getCustomMenuOption") == "Drink" then return nil end
     local kind, names = fullType(item), {}
     for _, animal in ipairs(TrapAnimals) do
         if animal.baits and animal.baits[kind] then
-            local key = animal.type == "squirrel" and "IGUI_ItemCat_Squirrel"
-                or animal.type == "bird" and "UI_AllInfo_trap_animal_bird" or "IGUI_Animal_Group_" .. animal.type
+            local key = animal.type == "squirrel" and "IGUI_ItemCat_Squirrel" or "IGUI_Animal_Group_" .. animal.type
             local fallback = animal.type:sub(1, 1):upper() .. animal.type:sub(2)
             names[#names + 1] = localized(key, fallback)
         end
@@ -2323,28 +1947,12 @@ function F.trapPrey(item)
 end
 
 function F.seedStageHours(item, ctx)
-    local prop = cardPlant(item, ctx) or allInfoShows("SeedGrow") and F.seed(item)
+    local prop = cardPlant(item, ctx)
     local hours = prop and number(prop.timeToGrow)
     if not hours or hours <= 0 then return nil end
     local option = getSandboxOptions and call(getSandboxOptions(), "getOptionByName", "FarmingSpeedNew")
     local speed = get(option, "getValue")
     return speed and speed > 0 and hours / speed or hours
-end
-
-function F.fuelPotential(item)
-    if not F.allInfo("FuelBurn") then return nil end
-    local hours
-    if itemTag(item, "IS_FIRE_FUEL") then
-        local ratio = get(item, "getFireFuelRatio") or 0
-        if ratio <= 0 then
-            ratio = (instanceof(item, "Clothing") or instanceof(item, "Literature")) and 0.25 or 2 / 3
-        end
-        local weight = get(item, "getActualWeight")
-        if weight then hours = weight * ratio end
-    end
-    local listed = campingFuelType and number(campingFuelType[call(item, "getType")])
-    if listed and listed > 0 then hours = hours and math.min(hours, listed) or listed end
-    return hours and hours > 0 and hours * 60 or nil
 end
 
 local function timeText(hour, minute)
@@ -2516,7 +2124,7 @@ function F.attributes(item)
             local value = call(attribute, "stringValue")
             local fill = call(attribute, "isDisplayAsBar") and get(attribute, "getDisplayAsBarUnit")
             if name and fill then
-                rows[#rows + 1] = { text = name .. " " .. Fnum(fill * 100) .. "%" }
+                rows[#rows + 1] = { text = name .. " " .. F.percentText(fill * 100) }
             end
             if name and value and (not fill or debug) then rows[#rows + 1] = { text = name .. " " .. value } end
         end
@@ -2587,51 +2195,6 @@ function F.lootCategory(item)
     if not F.tooltipDebug() and not (isAdmin and isAdmin()) then return nil end
     local loot = call(item, "getLootType")
     if loot then return localized("Sandbox_" .. loot .. "LootNew", loot) end
-end
-
-function F.lootSenseTag(item)
-    if not F.modActive("LootSenseStorage") then return nil end
-    local api = LootSense and LootSense.API
-    if not (api and api.getItemTag) then return nil end
-    local ok, value = pcall(function()
-        local tag = api.getItemTag(item)
-        if type(tag) ~= "string" or tag == "" then return nil end
-        local tags = LootSense.Constants and LootSense.Constants.TAGS
-        local entry = tags and tags[tag]
-        local color = entry and entry.color
-        local prefix = entry and entry.prefix or ""
-        local tr = LootSense.Tr
-        local template = tr and tr.t and tr.t("LootSense_TooltipTagFmt", prefix, tag)
-        return { text = template or (prefix ~= "" and prefix .. " Tag: " or "Tag: ") .. tag,
-            tone = color and { r = color.r, g = color.g, b = color.b, a = 1 } or nil }
-    end)
-    return ok and value or nil
-end
-
-local function lootSenseBag(item, ctx)
-    if ctx.lootSenseBag ~= nil then return ctx.lootSenseBag or nil end
-    local api = LootSense and LootSense.API
-    local ok, snapshot = pcall(function()
-        if not F.modActive("LootSenseStorage") or not api or not api.getContainerSnapshot then return nil end
-        local inside = call(item, "getInventory")
-        if inside then return api.getContainerSnapshot(inside) end
-    end)
-    ctx.lootSenseBag = ok and type(snapshot) == "table" and snapshot or false
-    return ctx.lootSenseBag or nil
-end
-
-function F.lootSenseBagLabel(item, ctx)
-    local snapshot = lootSenseBag(item, ctx)
-    local label = snapshot and snapshot.label
-    if type(label) ~= "string" or label == "" then return nil end
-    local api = LootSense.API
-    local ok, color = pcall(function() return api.getLabelColor and api.getLabelColor(label) end)
-    return { text = label, tone = ok and color or nil }
-end
-
-function F.lootSenseBagFavorite(item, ctx)
-    local snapshot = lootSenseBag(item, ctx)
-    if snapshot and snapshot.favorite == true then return "Yes" end
 end
 
 -- Notes ----------------------------------------------------------------------
@@ -2927,11 +2490,8 @@ function F.medicineType(item)
     return call(item, "getType")
 end
 
-local function dayMinutes()
-    local options = getSandboxOptions and getSandboxOptions()
-    local day = number(call(options, "getDayLengthMinutes"))
-    if day and day > 0 then return day end
-end
+-- BodyDamage.update: while a painkiller's effect lasts, pain is not worked out from the wounds.
+function F.painkillerHoldsWounds(item) return F.medicineType(item) == "Pills" end
 
 function F.antibioticPower(item)
     local power = instanceof(item, "Food") and number(call(item, "getReduceInfectionPower"))
@@ -2963,13 +2523,47 @@ function F.medicineRate(item)
     if day then return pill.rate * 1.25 * day, pill.stat end
 end
 
+-- JustTookPill halves what a pill does above 10 intoxication.
+local function drunkOver10(ctx)
+    local stats = call(ctx.chr, "getStats")
+    local drunk = CharacterStat and number(call(stats, "get", CharacterStat.INTOXICATION))
+    return drunk ~= nil and drunk > 10
+end
+
 function F.caffeineFatigue(item, ctx)
     if F.medicineType(item) ~= "PillsVitamins" then return nil end
     local fatigue = number(call(item, "getFatigueChange"))
     if not fatigue then return nil end
-    local stats = call(ctx.chr, "getStats")
-    local drunk = CharacterStat and number(call(stats, "get", CharacterStat.INTOXICATION))
-    return fatigue * (drunk and drunk > 10 and 50 or 100)
+    return fatigue * (drunkOver10(ctx) and 50 or 100)
+end
+
+-- What the next sleeping tablet costs in health. JustTookPill passes the count + 1 to
+-- IsoPlayer.setSleepingPillsTaken, which adds one more above 10 intoxication and, in god mode, resets it
+-- to 0 instead. BodyDamage.getDamageFromPills is a penalty on the overall health that grows with the
+-- count (40 at 10, 80 at 11, 100 from 12) and calculateOverallHealth caps the total at 100, so a dose
+-- costs the rise in that penalty, and never more than the health left.
+local function overdosePenalty(count) return count >= 12 and 100 or count == 11 and 80 or count == 10 and 40 or 0 end
+
+function F.overdoseCost(item, ctx)
+    if F.medicineType(item) ~= "PillsSleepingTablets" or call(ctx.chr, "isGodMod") == true then return nil end
+    local taken = number(call(ctx.chr, "getSleepingPillsTaken"))
+    if not taken then return nil end
+    local cost = overdosePenalty(taken + 1 + (drunkOver10(ctx) and 1 or 0)) - overdosePenalty(taken)
+    local left = number(call(call(ctx.chr, "getBodyDamage"), "getOverallBodyHealth"))
+    if left then cost = math.min(cost, math.max(left, 0)) end
+    return cost > 0 and cost or nil
+end
+
+-- IsoGameCharacter.updateInternal clears the sleeping-tablet and beta-blocker effects while asleep.
+function F.endsOnSleep(item)
+    local kind = F.medicineType(item)
+    return kind == "PillsSleepingTablets" or kind == "PillsBeta"
+end
+
+-- What a beta blocker takes off incoming panic (BetaBlockers: 0.30, or 0.15 above 10 intoxication), in percent.
+function F.betaPanicCut(item, ctx)
+    if F.medicineType(item) ~= "PillsBeta" then return nil end
+    return drunkOver10(ctx) and 15 or 30
 end
 
 return F
