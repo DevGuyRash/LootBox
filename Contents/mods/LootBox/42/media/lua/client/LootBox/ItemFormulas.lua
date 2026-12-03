@@ -196,11 +196,16 @@ function F.rodHook(item)
     if F.isRod(item) then return rodPartName(rodHookType(item), "FishingHook") or "None" end
 end
 
+local function hookCoefficient(hook)
+    local config = fishing()
+    if config and config.hook then return config.hook[hook] or 0 end
+end
+
 function F.rodHookChance(item)
     if not F.rod(item) then return nil end
     local hook = rodHookType(item)
     if not hook then return nil end
-    return fishing().hook and fishing().hook[hook] or 0
+    return hookCoefficient(hook)
 end
 
 function F.rodBait(item)
@@ -2395,7 +2400,12 @@ function F.notes(item, ctx)
         if fits(item, gun) then add("Fits your " .. tostring(call(gun, "getDisplayName") or "gun"), "good"); break end
     end
     if F.isRod(item) then
-        if not rodHookType(item) then add("No hook: nothing will bite", "bad") end
+        local hook = rodHookType(item)
+        if not hook then
+            add("No hook: nothing will bite", "bad")
+        elseif hookCoefficient(hook) == 0 then
+            add("This hook will not attract fish", "bad")
+        end
     end
     local bookNote = F.bookNote(item, ctx)
     if bookNote then notes[#notes + 1] = bookNote end

@@ -264,20 +264,22 @@ end)
 test("clip capacity uses the AllInfo denominator and leaves stock ammo and zero aim alone", function()
     allInfo()
     local aiming = 0
-    local clip = 17
-    local pistol = obj("HandWeapon", { isRanged = true, getMaxAmmo = 15, getClipSize = function() return clip end,
+    -- Installed Base.Pistol2 declares ClipSize = 15 and MaxAmmo = 7.
+    local clip = 15
+    local pistol = obj("HandWeapon", { getFullType = "Base.Pistol2", isRanged = true, getMaxAmmo = 7,
+        getClipSize = function() return clip end, getMagazineType = "Base.45Clip", getAmmoType = ammo("Base.Bullets45"),
         getCurrentAmmoCount = 4, isRoundChambered = true, getAimingTime = function() return aiming end })
     local model = card(pistol)
-    expect(model, "Ammo", "4/15")
+    expect(model, "Ammo", "4/7")
     expect(model, "Chamber", "1 live round")
-    assert(expect(model, "Clip capacity (AllInfo)", "4 / 17").delta == nil)
+    assert(expect(model, "Clip capacity (AllInfo)", "4 / 15").delta == nil)
     assert(not row(model, "Aiming time"))
     aiming = 15
     expect(card(pistol), "Aiming time", "0.5 s")
     f.options.GunClip = false
-    expect(card(pistol), "Ammo", "4/15")
+    expect(card(pistol), "Ammo", "4/7")
     assert(not row(card(pistol), "Clip capacity (AllInfo)"))
-    f.options.GunClip, clip = true, 15
+    f.options.GunClip, clip = true, 7
     assert(not row(card(pistol), "Clip capacity (AllInfo)"))
 end)
 
@@ -334,14 +336,20 @@ test("one reload event loads both barrels or all available rounds on any bulk-lo
         assert(gun == double)
         return gun:getCurrentAmmoCount() > 0 or gun:getSpentRoundCount() > 0
     end }
-    local model = card(double)
+    local function refresh()
+        f.now = f.now + Card.CACHE_MS
+        return Card.model(double, 0)
+    end
+    local model = refresh()
     expect(model, "Load up to two shells", "2.5 s (server animation est., main hand)")
     assert(not row(model, "Load one round"))
     assert(not row(model, "Rack"))
     spent = 1
-    expect(card(double), "Rack", "1.36 s (server animation est., main hand)") -- 1.2 / (.8 + 2 x .04)
+    expect(refresh(), "Rack", "1.36 s (server animation est., main hand)") -- 1.2 / (.8 + 2 x .04)
     loaded, spent = 1, 0
-    expect(card(double), "Rack", "1.36 s (server animation est., main hand)")
+    expect(refresh(), "Rack", "1.36 s (server animation est., main hand)")
+    loaded = 0
+    assert(not row(refresh(), "Rack"))
     ISReloadWeaponAction = nil
     local cylinder = obj("HandWeapon", { isRanged = true, getAmmoType = ammo("Base.Bullets38"), getMaxAmmo = 6,
         getWeaponReloadType = WeaponReloadType.REVOLVER, isInsertAllBulletsReload = true })
@@ -505,12 +513,17 @@ test("the stock literal default hook is read without changing rod data and tackl
     function getScriptManager() return { FindItem = function(_, id) return scripts[id] end } end
     local data = {}
     local rod = obj("HandWeapon", { getFullType = "Base.FishingRod", getModData = data, hasTag = tags(ItemTag.FISHING_ROD) })
+    local function hookWarning(model)
+        for _, note in ipairs(model.notes) do
+            if note.text == "This hook will not attract fish" then return note.tone end
+        end
+    end
     local model = card(rod)
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
     expect(model, "Fitted hook bite chance", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
     assert(data.fishing_HookType == nil and not row(model, "Fitted line wear per tug"))
-    for _, note in ipairs(model.notes) do assert(note.text ~= "No hook: nothing will bite") end
+    assert(hookWarning(model) == "bad")
     data.fishing_HookType, data.fishing_LineType = "FishingHook", "FishingLine"
     model = card(rod)
     expect(model, "Hook", "Fishing Hook")
@@ -520,6 +533,7 @@ test("the stock literal default hook is read without changing rod data and tackl
     data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = "Base.FishingHook", "Base.FishingLine", 0.625
     model = card(rod)
     expect(model, "Fitted hook bite chance", "x1.2")
+    assert(not hookWarning(model))
     expect(model, "Fitted line wear per tug", "1.3%")
     assert(row(model, "Line condition").bar.value == 0.625)
     expect(model, "Rod tension", "x1.25")
@@ -537,8 +551,10 @@ test("the stock literal default hook is read without changing rod data and tackl
         f.options[case[1]] = true
     end
     f.activeMod = nil
+    data.fishing_HookType = "FishingHook"
     model = card(rod)
     assert(not row(model, "Rod tension") and not row(model, "Fitted hook bite chance"))
+    assert(hookWarning(model) == "bad")
     expect(model, "Holds high tension", "175 ticks")
     expect(model, "Hook", "Fishing Hook")
 end)
