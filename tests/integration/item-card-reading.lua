@@ -177,6 +177,13 @@ test("reading uses the character's seat, worn glasses and trait and leaves 100% 
     -- 60 x 31 x 0.8 x 0.567 = 843.696 minutes.
     f.sandbox.MinutesPerPage = 31
     value(card(item), "Reading time left", "14h 3 min (sitting)")
+    local fourth = literature({ getFullType = "Base.BookReloading4", getNumberOfPages = 340,
+        getSkillTrained = "Reloading", getLvlSkillTrained = 7, getMaxLevelTrained = 8 })
+    f.sitting, f.traits.FastReader, f.glasses = false, false, nil
+    f.day, f.sandbox.MinutesPerPage = 15, 0.125
+    f.perks[Perks.Reloading], f.pages["Base.BookReloading4"] = 6, 70
+    -- 270 remaining pages at 1/8 minute per page x 0.8 is exactly 27 minutes.
+    value(card(fourth), "Reading time left", "27 min (standing)")
 end)
 
 test("one reading gate hides both speed and time and handles both level bounds and completion", function()
@@ -269,6 +276,9 @@ test("literature mood effects use title history and the game's stress points", f
     value(card(other), "Boredom", "-7")
     f.titles["A Winter Walk"] = true
     value(card(other), "Status", "Recently read")
+    local faint = literature({ getStressChange = -0.5 / 100 })
+    -- Stock tests the raw stress change before converting to whole points.
+    value(card(faint), "Stress", "0")
 end)
 
 test("recipe names distinguish learned, granted, known and unread and fold when unchanged", function()

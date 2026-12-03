@@ -397,17 +397,21 @@ function F.readMinutes(item, ctx)
     local chr = ctx and ctx.chr
     local day = number(call(getGameTime and getGameTime(), "getMinutesPerDay"))
     local instant = call(chr, "isTimedActionInstant")
-    local fast = readingTag(item, "FAST_READ")
+    if instant then return day and day > 0 and 0.4 / day or nil end
+    local factor = readFactor(chr)
+    if readingTag(item, "FAST_READ") then
+        if not day or day <= 0 then return nil end
+        local ticks = math.max(50 * factor, 1)
+        return ticks * ((total - read) / total) * 0.4 / day
+    end
     local perPage = F.sandbox("MinutesPerPage") or 2
     if perPage < 0 then perPage = 2 end
-    local factor = readFactor(chr)
-    if not day or day <= 0 then
-        if not fast and not instant and perPage > 0 then return (total - read) * perPage * factor * 0.8 end
-        return nil
+    if day and day > 0 and total * perPage * day * 2 * factor < 1 then
+        return ((total - read) / total) * 0.4 / day
     end
-    local ticks = instant and 1 or math.max((fast and 50 or total * perPage * day * 2) * factor, 1)
-    local remaining = instant and ticks or ticks * ((total - read) / total)
-    return remaining / (day * 2) * 0.8
+    -- Cancel the day length before flooring the clock, as AllInfo does.
+    if perPage > 0 then return (total - read) * perPage * 0.8 * factor end
+    return nil
 end
 
 function F.readPosture(item, ctx)
@@ -528,7 +532,8 @@ end
 function F.readMood(item, ctx, method)
     if readTitle(item, ctx) then return nil end
     local value = number(call(item, method))
-    if value and value ~= 0 and method == "getStressChange" then
+    if not value or value == 0 then return nil end
+    if method == "getStressChange" then
         -- Literature.DoTooltip multiplies in float precision before truncating.
         local magnitude = math.abs(value) * 100
         local power = 2 ^ math.floor(math.log(magnitude) / math.log(2))

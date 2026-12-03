@@ -560,7 +560,7 @@ add { id = "recentlyRead", group = READ, kind = "literature", label = "Status", 
 add { id = "readBoredom", group = READ, kind = "literature", label = text("Tooltip_literature_Boredom_Reduction", "Boredom"),
     value = readEffects("getBoredomChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
 add { id = "readStress", group = READ, kind = "literature", label = text("Tooltip_literature_Stress_Reduction", "Stress"),
-    value = readEffects("getStressChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getStressChange"), better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
 add { id = "readUnhappy", group = READ, kind = "literature", label = "Unhappiness",
     value = readEffects("getUnhappyChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
 add { id = "mapRead", group = READ, label = "Map", value = F.mapRead, text = readState, tone = readStateTone }
