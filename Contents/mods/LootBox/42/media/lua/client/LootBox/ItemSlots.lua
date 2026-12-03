@@ -7,9 +7,8 @@ local F = require "LootBox/ItemFormulas"
 
 local Slots = {}
 
--- What one swaps in the hands: other things held (a torch, tape, food) are
--- not set against each other.
-Slots.HELD = { melee = true, firearm = true, explosive = true, rod = true }
+-- What one swaps in the hands.
+Slots.HELD = { melee = true, firearm = true, explosive = true, rod = true, drainable = true, radio = true }
 
 local function has(object, method) return object ~= nil and type(object) ~= "string" and object[method] ~= nil end
 
@@ -93,6 +92,12 @@ function Slots.where(item, chr)
     return gun and "on your " .. Catalog.name(gun) or nil
 end
 
+local function hasPower(item, kind)
+    if kind == "radio" then return F.battery(item) ~= nil end
+    if kind == "drainable" then return F.drainableCharge(item) ~= nil or F.lightHours(item) ~= nil end
+    return true
+end
+
 -- What the item would replace, best guess first; empty when nothing.
 function Slots.replaced(item, chr)
     if not chr then return {} end
@@ -108,14 +113,13 @@ function Slots.replaced(item, chr)
         return Slots.displaced(item, chr, location)
     end
     local result = {}
-    if not Slots.HELD[kind] then return result end
+    if not Slots.HELD[kind] or not hasPower(item, kind) then return result end
     -- Either hand may be empty, so both are looked at by name.
-    local primary = chr:getPrimaryHandItem()
-    if primary and primary ~= item and Catalog.kindOf(primary) == kind then
-        result[1] = primary
-    else
-        local secondary = chr:getSecondaryHandItem()
-        if secondary and secondary ~= item and Catalog.kindOf(secondary) == kind then result[1] = secondary end
+    for _, held in ipairs({ chr:getPrimaryHandItem() or false, chr:getSecondaryHandItem() or false }) do
+        if held and held ~= item and Catalog.kindOf(held) == kind and hasPower(held, kind) then
+            result[1] = held
+            break
+        end
     end
     return result
 end
