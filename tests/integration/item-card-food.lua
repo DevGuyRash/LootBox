@@ -192,12 +192,20 @@ test("the one-billion-day cutoff preserves long-lived food and marks actual rot"
     foodItem.getOffAgeMax = function() return 8 end
     foodItem.isBurnt = function() return true end
     c = model(foodItem)
-    reads(c, "State", "Rotten", "bad", "Freshness")
+    -- Food.getName writes Burnt in place of any age word, Rotten too.
+    assert(not row(c, "State", "Freshness"), "no age word beside Burnt")
     reads(c, "State", "Burnt", "bad", "Preparation")
     foodItem.getAge = function() return 1 end
     c = model(foodItem)
     reads(c, "State", "Burnt", "bad", "Preparation")
     assert(not row(c, "State", "Freshness"))
+    -- Food.getName writes Stale only from the fresh limit on: with no fresh limit (1,000,000,000) and a rot
+    -- limit of 8, a day-old food has no age word, and at 8 days it is Rotten.
+    foodItem.isBurnt = function() return false end
+    foodItem.getOffAge = function() return 1000000000 end
+    assert(not row(model(foodItem), "State", "Freshness"), "not Stale before the fresh limit")
+    foodItem.getAge = function() return 8 end
+    reads(model(foodItem), "State", "Rotten", "bad", "Freshness")
 end)
 
 test("cooking uses live heat, the current appliance, strict thresholds and separate progress", function()
@@ -410,6 +418,10 @@ test("burnt food keeps its age word in Second Nature's full tooltip and loses it
     reads(model(burnt), "State", "Fresh", "good", "Freshness")
     burnt.getAge = function() return 4 end
     reads(model(burnt), "State", "Rotten", "bad", "Freshness")
+    -- FoodHover.state counts food as perishable only with a rot limit above 0 and under 1,000,000.
+    burnt.getAge, burnt.getOffAgeMax = function() return 3 end, function() return 1000000 end
+    assert(not row(model(burnt), "State", "Freshness"), "no age word for food that never rots")
+    burnt.getOffAgeMax = function() return 4 end
     -- Below the full tooltip Second Nature shows no state line, so the stock rule is back.
     mode = "below"
     burnt.getAge = function() return 3 end

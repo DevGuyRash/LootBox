@@ -1304,14 +1304,21 @@ function F.swingSpeedRatio(item, ctx)
     return speed / floor
 end
 
--- A rod or net is a weapon in the item scripts, but nobody clubs with it: its
--- combat rows stay off the card unless AllInfo is active with its
--- HideFishingCombat option explicitly off.
-function F.fishingCombatHidden(item)
-    if not itemTag(item, "FISHING_ROD") and not itemTag(item, "FISHING_NET") then return false end
+-- AllInfo's MeleeWeapon block leaves out anything tagged as a rod or net
+-- while its HideFishingCombat option reads on (the default).
+local function fishingGear(item) return itemTag(item, "FISHING_ROD") or itemTag(item, "FISHING_NET") end
+local function allInfoHidesFishingCombat()
     if not F.modActive("AllInfo") or type(AllInfo) ~= "table" then return true end
     local ok, hides = pcall(function() return AllInfo.enabled("HideFishingCombat") end)
     return not ok or hides ~= false
+end
+function F.fishingCombatHidden(item)
+    return fishingGear(item) and allInfoHidesFishingCombat()
+end
+
+-- Fishing gear AllInfo shows its combat block for, with that row's option on.
+function F.fishingCombatShown(item, option)
+    return isMelee(item) and fishingGear(item) and not allInfoHidesFishingCombat() and F.allInfo(option)
 end
 
 function F.showMeleeCombat(item, option)
@@ -1486,6 +1493,16 @@ end
 
 -- A stomp that is not the plain 1 was always on the card; AllInfo's ClothStomp
 -- also shows a plain pair of shoes.
+function F.isShoe(item)
+    return ItemBodyLocation ~= nil and call(item, "getBodyLocation") == ItemBodyLocation.SHOES
+end
+
+-- The stomp the replaced shoes give, or CombatManager's 0.5 with none worn.
+function F.stompAgainst(worn)
+    if worn == nil then return 0.5 end
+    return number(call(worn, "getStompPower"))
+end
+
 function F.stompPower(item)
     local power = get(item, "getStompPower")
     if power == nil then return nil end
@@ -1709,12 +1726,18 @@ function F.foodFreshness(item)
     if call(item, "isFertilized") then return "Fresh" end
     local age, fresh, rotten = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
     if not age or not fresh or not rotten then return nil end
-    -- Stock leaves Fresh and Stale off burnt food; Second Nature's full tooltip
-    -- keeps the age word beside "Burnt" (FoodHover.state).
-    local burnt = call(item, "isBurnt") and not F.secondNatureFull()
-    if not burnt and fresh < NEVER_SPOILS and age < fresh then return "Fresh" end
+    -- Second Nature's full tooltip (FoodHover.state) gives the age word to any
+    -- food that spoils, burnt or not.
+    if F.secondNatureFull() then
+        if rotten <= 0 or rotten >= 1000000 then return nil end
+        if age >= rotten then return "Rotten" end
+        return age >= fresh and "Stale" or "Fresh"
+    end
+    -- Food.getName writes Burnt in place of any age word.
+    if call(item, "isBurnt") then return nil end
+    if fresh < NEVER_SPOILS and age < fresh then return "Fresh" end
     if rotten < NEVER_SPOILS and age >= rotten then return "Rotten" end
-    if not burnt and rotten < NEVER_SPOILS then return "Stale" end
+    if rotten < NEVER_SPOILS and age >= fresh then return "Stale" end
 end
 
 function F.foodFreshnessBar(item)
@@ -2207,6 +2230,13 @@ function F.drainableCharge(item)
     if not instanceof(item, "DrainableComboItem") then return nil end
     if itemTag(item, "HIDE_REMAINING") and not F.allInfo("PowerLeft") then return nil end
     return get(item, "getCurrentUsesFloat")
+end
+
+-- InventoryItem.DoTooltip draws no charge bar on a HIDE_REMAINING item;
+-- AllInfo's PowerLeft gives it the percentage alone.
+function F.drainableBar(item)
+    if itemTag(item, "HIDE_REMAINING") then return nil end
+    return 1
 end
 
 -- What AllInfo sets a drainable's charge against: any other drainable in the
@@ -2817,18 +2847,20 @@ function F.fluidAlcoholByVolume(item, ctx)
     return truncate(foodFloat(foodFloat(alcohol / amount) * 100))
 end
 
--- DecimalFormat("#.##"): hundredths, a tie going to the even one, the exact
--- value of the float read (a float times 100 is exact in a double).
-local function hundredths(value)
-    local scaled = math.abs(value) * 100
+-- DecimalFormat("#", "#.#" or "#.##"): up to that many places, a tie going
+-- to the even one, trailing zeros dropped.
+local function decimal(value, places)
+    local scale = 10 ^ places
+    local scaled = math.abs(value) * scale
     local whole = math.floor(scaled)
     local rest = scaled - whole
     if rest > 0.5 or (rest == 0.5 and whole % 2 == 1) then whole = whole + 1 end
-    local text = tostring(math.floor(whole / 100))
-    local cents = whole % 100
-    if cents > 0 then text = text .. "." .. string.format("%02d", cents):gsub("0$", "") end
+    local text = tostring(math.floor(whole / scale))
+    local part = whole % scale
+    if part > 0 then text = text .. "." .. (string.format("%0" .. places .. "d", part):gsub("0+$", "")) end
     return (value < 0 and "-" or "") .. text
 end
+local function hundredths(value) return decimal(value, 2) end
 
 -- FluidContainer.DoTooltip hands doToolTipProp (property / 1000f) * (amount *
 -- 1000f), which divides by the amount again: each step rounds to a float,
@@ -2846,6 +2878,14 @@ end
 -- in whole millilitres (Math.round of the float times 1000f).
 function F.fluidMillilitres(litres)
     return math.floor(foodFloat(foodFloat(litres) * 1000) + 0.5)
+end
+
+-- From a litre, FluidUtil picks its DecimalFormat by the larger number shown:
+-- "#" from 1000 L, "#.#" from 10 L, "#.##" from 1 L.
+function F.fluidLitres(litres, largest)
+    largest = foodFloat(largest or litres)
+    local places = largest >= 1000 and 0 or largest >= 10 and 1 or 2
+    return decimal(foodFloat(litres), places)
 end
 
 function F.fluidDebug(item, ctx)

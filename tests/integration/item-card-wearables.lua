@@ -170,6 +170,9 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     f.allInfo, f.now = false, f.now + 500
     assert(not row(wraps, "Stomp power"))
     expect(boots, "Stomp power", "250%")
+    -- With no shoes worn CombatManager stomps at half power, so the boots add 250 - 50 = 200 points.
+    local barefoot = expect(boots, "Stomp power", "250%")
+    assert(barefoot.delta == "+200%", "barefoot stomp change " .. tostring(barefoot.delta))
     -- Wraps put on over the boots lose the stomp: 100% against 250%, still compared without AllInfo.
     wear(boots)
     local change = expect(wraps, "Stomp power", "100%")

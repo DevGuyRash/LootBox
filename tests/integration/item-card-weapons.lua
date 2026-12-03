@@ -482,40 +482,50 @@ test("AllInfo hides combat on tagged rods and nets and leaves table-only gear an
     end
 end)
 
-test("a tagged net or rod keeps its combat rows off the card unless AllInfo's HideFishingCombat is off", function()
-    local combat = { "Your hit power", "Critical chance", "Swing speed", "Range", "Knockback", "Stamina per hit",
-        "Wear per hit", "Hits until broken", "Heard from", "Weapon skill" }
+test("a rod gets AllInfo's combat rows only while AllInfo shows them; other tagged weapons keep the card's rows", function()
+    -- AllInfo's MeleeWeapon block (WpnCritDmg, WpnReach, WpnLoss, WpnHits, WpnCategory) leaves out anything
+    -- tagged as a rod or net while HideFishingCombat reads on. The card's own melee rows and the target count
+    -- never showed for a rod (main), and the game's tooltip shows neither.
+    local allInfoRows = { "Critical damage", "Range", "Wear per hit", "Hits until broken", "Weapon skill" }
+    local ownRows = { "Your hit power", "Knockback", "Stamina per hit", "Heard from", "Targets per swing" }
     local function weapon(tag)
         return obj("HandWeapon", {
             getFullType = "Base.Thing", hasTag = tags(tag), getMinDamage = 0.5, getMaxDamage = 1, getCriticalChance = 20,
-            getCritDmgMultiplier = 2, getMaxRange = 1.2, getPushBackMod = 2, getSoundRadius = 5, getBaseSpeed = 1,
+            getCriticalDamageMultiplier = 2, getMaxRange = 1.2, getPushBackMod = 2, getSoundRadius = 5, getBaseSpeed = 1,
             getConditionLowerChance = 20, getCondition = 6, getConditionMax = 10, getTreeDamage = 2, getEnduranceMod = 1,
-            getPerk = obj("Perk", { getName = "Blunt" }), isTwoHandWeapon = false,
+            getMaxHitCount = 2, getPerk = obj("Perk", { getName = "Blunt" }), isTwoHandWeapon = false,
         })
     end
-    -- A plain club shows them, so the double really would draw each one.
-    local club = card(weapon("none"), { all = true })
-    for _, label in ipairs(combat) do assert(row(club, label), "the club lacks " .. label) end
-    for _, tag in ipairs({ ItemTag.FISHING_NET, ItemTag.FISHING_ROD }) do
-        local gear = weapon(tag)
-        -- Without AllInfo, and with it while its HideFishingCombat reads on, none of them are drawn.
-        for _, label in ipairs(combat) do assert(not row(card(gear, { all = true }), label), tag .. " drew " .. label) end
-        allInfo()
-        for _, label in ipairs(combat) do assert(not row(card(gear, { all = true }), label), tag .. " drew " .. label) end
-        -- Condition and damage are still drawn by the stock tooltip.
-        expect(card(gear, { all = true }), "Damage", "0.5-1")
-        expect(card(gear, { all = true }), "Condition", "6/10")
-        -- With the option explicitly off the weapon skill returns, and a net, which is a melee weapon in the
-        -- card's kinds, gets its combat rows back too; a rod was never a melee kind there.
-        f.options.HideFishingCombat = false
-        local shown = card(gear, { all = true })
-        assert(row(shown, "Weapon skill"), tag)
-        assert((row(shown, "Your hit power") ~= nil) == (tag == ItemTag.FISHING_NET), tag)
-        f.options.HideFishingCombat = nil
-        f.activeMod, AllInfo = nil, nil
+    local function has(model, labels, want, what)
+        for _, label in ipairs(labels) do
+            assert((row(model, label) ~= nil) == want, what .. (want and " lacks " or " drew ") .. label)
+        end
     end
+    -- A plain club shows them all, so the double really would draw each one.
+    local club = card(weapon("none"), { all = true })
+    has(club, allInfoRows, true, "club"); has(club, ownRows, true, "club")
+    local rod = weapon(ItemTag.FISHING_ROD)
+    has(card(rod, { all = true }), allInfoRows, false, "rod without AllInfo")
+    allInfo()
+    has(card(rod, { all = true }), allInfoRows, false, "rod with HideFishingCombat on")
+    -- Condition and damage are the game's own tooltip rows.
+    expect(card(rod, { all = true }), "Damage", "0.5-1")
+    expect(card(rod, { all = true }), "Condition", "6/10")
+    f.options.HideFishingCombat = false
+    local shown = card(rod, { all = true })
+    has(shown, allInfoRows, true, "rod with HideFishingCombat off")
+    has(shown, ownRows, false, "rod with HideFishingCombat off")
+    -- Each row still follows its own AllInfo option.
+    f.options.WpnReach = false
+    assert(not row(card(rod, { all = true }), "Range"), "WpnReach off hides the rod's range")
+    f.options.WpnReach, f.options.HideFishingCombat = nil, nil
+    -- A melee weapon tagged as a net keeps every row whatever AllInfo says, as before.
+    local net = weapon(ItemTag.FISHING_NET)
+    has(card(net, { all = true }), allInfoRows, true, "tagged melee net"); has(card(net, { all = true }), ownRows, true, "tagged melee net")
+    f.activeMod, AllInfo = nil, nil
+    has(card(net, { all = true }), allInfoRows, true, "tagged melee net"); has(card(net, { all = true }), ownRows, true, "tagged melee net")
     -- A spear is a weapon first and keeps them.
-    for _, label in ipairs(combat) do assert(row(card(weapon(ItemTag.FISHING_SPEAR), { all = true }), label), label) end
+    has(card(weapon(ItemTag.FISHING_SPEAR), { all = true }), ownRows, true, "spear")
 end)
 
 test("AllInfo's firearm condition loss counts Maintenance beside the game's own shot roll", function()
@@ -539,7 +549,10 @@ test("AllInfo's firearm condition loss counts Maintenance beside the game's own 
     assert(expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%").delta == nil)
     f.options.ShowDeltas = true
     -- A chance of 0 with Maintenance 10 is 1 in 10, a chance and Maintenance of 0 is no roll at all.
-    f.primary = nil
+    -- AllInfo.compareTo reads the main hand only: a gun in the off hand gives no change.
+    f.primary, f.secondary = nil, gun(100, 15)
+    assert(expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%").delta == nil, "off hand is not compared")
+    f.secondary = nil
     expect(card(gun(0, 15)), "Condition loss (AllInfo)", "10%")
     f.perks.Maintenance = 0
     assert(not row(card(gun(0, 15)), "Condition loss (AllInfo)"))

@@ -155,7 +155,8 @@ test("raw drainable charge differs from the use count and follows the AllInfo op
     shows(model, "Lasts while in use", "30 min")
     function battery:hasTag(tag) return tag == ItemTag.HIDE_REMAINING end
     model = card(battery)
-    shows(model, "Remaining", "96%")
+    -- InventoryItem.DoTooltip draws no bar for it; AllInfo's PowerLeft gives the number alone.
+    assert(shows(model, "Remaining", "96%").bar == nil, "no bar on a HIDE_REMAINING item")
     assert(not row(model, "Uses left"))
     shows(model, "Lasts while in use", "30 min")
     -- Without AllInfo's PowerLeft the stock rule stands: a tagged item draws no charge bar.
@@ -195,6 +196,13 @@ test("tape and pills do not compare to a held flashlight, while lights compare r
         local charge = shows(model, "Remaining", case[2])
         assert(charge.delta == case[3] and charge.tone == "good" and near(charge.bar.other, case[4]))
     end
+    -- AllInfo.pct and deltaPct write whole percents: 6.25% against 5% reads 6% and +1%, and a change that
+    -- rounds to nothing (5.3% against 5%) is not written at all.
+    f.primary = drainable("Battery", "Battery", 1, 0.05, 20, 0)
+    local quarter = shows(card(drainable("Glue", "Glue", 1, 0.0625, 16, 0)), "Remaining", "6%")
+    assert(quarter.delta == "+1%", "delta " .. tostring(quarter.delta))
+    local tiny = shows(card(drainable("Glue", "Glue", 1, 0.053, 19, 0)), "Remaining", "5%")
+    assert(tiny.delta == nil and tiny.tone == nil, "no change at whole-percent precision")
     f.primary = obj({ "InventoryItem" }, { getDisplayName = "Axe" })
     assert(shows(card(tape), "Remaining", "75%").delta == nil)
     f.primary = drainable("HandTorch", "Flashlight", 100, 0.006000000052154064, 166, 15)

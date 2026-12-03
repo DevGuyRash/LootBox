@@ -283,16 +283,22 @@ test("under a litre the fill and the poison label read in whole millilitres as F
     expect(Stats.card(vessel(0.5, 0.125, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "125 / 500 mL")
     -- 0.0625 L is exactly 62.5 mL, which Math.round takes up to 63.
     expect(Stats.card(vessel(0.5, 0.0625, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "63 / 500 mL")
-    -- From one litre up it is litres.
+    -- From one litre up it is litres, to the places FluidUtil's DecimalFormat allows for the larger number
+    -- ("#.##" from 1 L, "#.#" from 10 L, "#" from 1000 L), a tie going to the even digit.
     expect(Stats.card(vessel(1, 0.5, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "0.5 / 1 L")
+    expect(Stats.card(vessel(20, 12.345, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "12.3 / 20 L")
+    expect(Stats.card(vessel(1.5, 1.125, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "1.12 / 1.5 L")
+    expect(Stats.card(vessel(1500, 1234.5, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "1234 / 1500 L")
     -- The poison effect names its amount through FluidUtil.getAmountFormatted: millilitres under one litre too.
     f.debug = true
     local poisoned = vessel(1, 0.0625, { { water, 1 } }, { getPoison = 8, hasProperties = true },
         { poisonous = true, level = 2 })
     expect(Stats.card(poisoned, f.chr), "Current fill (debug)", "Poison effect of 63 mL", "Medium")
-    -- A translation without the leading space still reads apart from the number.
-    f.words = { IGUI_Milliliter = "mL" }
-    expect(Stats.card(vessel(0.5, 0.125, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "125 / 500 mL")
+    -- The unit is written as the translation has it: the Spanish one has no space, and
+    -- FluidUtil appends it as it is ("63 / 500mL").
+    f.words = { IGUI_Milliliter = "mL", IGUI_Liter = "L" }
+    expect(Stats.card(vessel(0.5, 0.125, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "125 / 500mL")
+    expect(Stats.card(vessel(1.5, 1.234, { { water, 1 } }, {}), f.chr), "Liquid", "Holds", "1.23 / 1.5L")
 end)
 
 test("empty vessels have only their capacity and a pour refreshes the card", function()

@@ -889,13 +889,15 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 0.001 }), "Stack encumbrance").text == "0.01")
     assert(row(Stats.card(axe(), f.chr, { stackWeight = 0 }), "Stack encumbrance") == nil)
     assert(row(Stats.card(axe(), f.chr, {}), "Stack encumbrance") == nil)
-    -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under two days in hours.
+    -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under a day in hours.
     assert(Catalog.format((4 * 24 + 23) * 60, "minutes") == "4d 23h")
     assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
     assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
     assert(Catalog.format(49, "hours") == "2d 1h")
     assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, as Second Nature's and AllInfo's clocks switch")
     assert(Catalog.format(23, "hours") == "23h")
+    -- AllInfo floors the hours: 47 hours 59 minutes 40 seconds is still one day and 23 hours.
+    assert(Catalog.format(47 * 60 + 59 + 40 / 60, "minutes") == "1d 23h", "Counted down, not into the next day")
     -- Rounded down, as AllInfo's "Burn time 7 minutes" counts 7.5 minutes.
     assert(Catalog.format(7.5, "minutes") == "7 min")
     assert(Catalog.format(12 * 60 + 50.9, "minutes") == "12h 50m")
