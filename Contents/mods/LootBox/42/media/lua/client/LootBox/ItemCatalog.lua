@@ -12,6 +12,7 @@
 --   better                  1 when more is better, -1 when less is, nil when neither
 --   neutral                 a value that is not worth a row when both items have it
 --   zero                    what an item without the stat counts as when compared
+--   compare                 false or fn(item) to omit comparison for this row
 --   bar                     true, a number, or fn(item, ctx): the top of its bar
 --   gauge(value, other)     a bar when the value includes its own capacity
 --   weight, short           how much a change matters for the summary, and its name there
@@ -693,7 +694,7 @@ do
         { "hunger", "Tooltip_food_Hunger", "Hunger", F.foodHunger, F.foodPoints, -1 },
         { "thirst", "Tooltip_food_Thirst", "Thirst", getter("getThirstChange"), F.foodPoints, -1 },
         { "foodEndurance", "Tooltip_food_Endurance", "Endurance", getter("getEnduranceChange"), F.foodPoints, 1 },
-        { "foodFatigue", "Tooltip_food_Fatigue", "Fatigue", getter("getFatigueChange"), F.foodPoints, -1 },
+        { "foodFatigue", "Tooltip_item_Fatigue", "Fatigue", getter("getFatigueChange"), F.foodPoints, -1 },
         { "stress", "Tooltip_food_Stress", "Stress", getter("getStressChange"), F.foodPoints, -1 },
         { "boredom", "Tooltip_food_Boredom", "Boredom", getter("getBoredomChange"), wholePoints, -1 },
         { "unhappiness", "Tooltip_food_Unhappiness", "Unhappiness", getter("getUnhappyChange"), wholePoints, -1 },
@@ -1327,21 +1328,25 @@ add { id = "plantWater", group = GROW, label = "Needs water", value = F.plantWat
 -- Everything -------------------------------------------------------------
 
 local ITEM = "Item"
+local function stockWeightText(value)
+    return trim(string.format("%.2f", truncate((value + 0.005) * 100) / 100))
+end
+
 -- The stack under the pointer, as the game's tooltip shows it when the pane
 -- hands it over (ObjectTooltip.getWeightOfStack, shown above 0, at least 0.01).
 add { id = "stackWeight", group = ITEM, label = text("Tooltip_item_StackWeight", "Stack encumbrance"), minor = true,
     value = function(_, ctx)
         local v = ctx.stackWeight
         if type(v) == "number" and v > 0 then return math.max(v, 0.01) end
-    end, unit = "weight" }
+    end, unit = "weight", text = stockWeightText }
 add { id = "inventoryOrigin", group = ITEM, label = "Inventory source", value = F.inventoryOrigin, wrap = true, minor = true, compare = false }
 add { id = "weight", group = ITEM, label = text("Tooltip_item_Weight", "Weight"), short = "weight",
     value = F.weight, unit = "weight", better = -1, weight = 1, minor = true,
     text = function(v, item)
         local shown, other, state = F.tooltipWeight(item, v)
-        if not other then return Catalog.number(shown) end
-        local first = call(item, "getCleanString", shown) or Catalog.number(shown)
-        local second = call(item, "getCleanString", other) or Catalog.number(other)
+        if not other then return stockWeightText(shown) end
+        local first = call(item, "getCleanString", shown) or stockWeightText(shown)
+        local second = call(item, "getCleanString", other) or stockWeightText(other)
         return first .. " (" .. second .. " " .. text("Tooltip_item_" .. state, state:lower()) .. ")"
     end }
 add { id = "burnTime", group = ITEM, label = "Burns for", unit = "minutes", minor = true,
@@ -1385,7 +1390,7 @@ add { id = "forageFocus", group = "Foraging", label = "Search focus", value = F.
 add { id = "remoteID", group = USE, label = "Remote controller ID", value = F.remoteID, unit = "whole" }
 add { id = "wetCooldown", group = ITEM, label = "Wetness", value = F.itemWetness, unit = "share", bar = 1 }
 add { id = "fatigueEffect", group = USE, kind = function(item) return not instanceof(item, "Food") end,
-    label = "Fatigue", value = getter("getFatigueChange"), unit = "share", neutral = 0, signed = true, better = -1,
+    label = text("Tooltip_item_Fatigue", "Fatigue"), value = getter("getFatigueChange"), unit = "share", neutral = 0, signed = true, better = -1,
     text = function(v) return (v > 0 and "+" or "") .. preciseShare(v) end }
 add { id = "genericCondition", group = DURABILITY, kind = function(item) return not instanceof(item, "InventoryContainer") end,
     label = function(item)
@@ -1424,7 +1429,7 @@ add { id = "animalAcceptance", group = "Animal", label = "Acceptance", value = F
 add { id = "itemReport", group = "Debug", label = "Item report", value = F.itemReport, minor = true }
 add { id = "lootCategory", group = "Debug", label = "Loot category", value = F.lootCategory, minor = true }
 for _, method in ipairs({ "getActualWeight", "getWeight", "getEquippedWeight", "getUnequippedWeight", "getContentsWeight" }) do
-    add { id = method, group = "Debug", label = method .. "()", unit = "weight", minor = true,
+    add { id = method, group = "Debug", label = method .. "()", unit = "weight", text = stockWeightText, minor = true,
         value = function(item) if F.tooltipDebug() then return number(call(item, method)) end end }
 end
 for _, field in ipairs({ { "Key ID", "getKeyId" }, { "Item ID", "getID" }, { "Dictionary ID", "getRegistry_id" } }) do

@@ -67,13 +67,12 @@ end
 function F.tooltipWeight(item, off)
     local slot = number(call(item, "getAttachedSlot"))
     local attached = slot and slot > -1 and number(call(item, "getHotbarEquippedWeight")) or nil
-    local equipped = call(item, "isEquipped") == true
-    local equips = equipped or instanceof(item, "HandWeapon") or instanceof(item, "Clothing")
+    local equips = instanceof(item, "HandWeapon") or instanceof(item, "Clothing")
         or instanceof(item, "DrainableComboItem") or tostring(fullType(item) or ""):find("Walkie", 1, true) ~= nil
         or call(item, "isKeyRing") == true
     if equips then
         local on = number(call(item, "getEquippedWeight"))
-        if on and (equipped or call(item, "isFakeEquipped")) then return on, off, "Unequipped" end
+        if on and (call(item, "isEquipped") or call(item, "isFakeEquipped")) then return on, off, "Unequipped" end
         if attached then return attached, off, "Unattached" end
         if on then return off, on, "Equipped" end
     elseif instanceof(item, "AnimalInventoryItem") then

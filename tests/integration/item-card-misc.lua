@@ -17,7 +17,11 @@ local function obj(classes, fields)
     return o
 end
 
-function getTextOrNull(key) return f and f.words[key] or nil end
+function getTextOrNull(key)
+    if key == "Tooltip_item_Fatigue" then return "Tiredness" end
+    if key == "Tooltip_food_Fatigue" then return "Food fatigue" end
+    return f and f.words[key] or nil
+end
 function getText(key) return f.words[key] or key end
 function getItemNameFromFullType(key) return (key:gsub("^Base%.", "")) end
 function getCore()
@@ -412,7 +416,7 @@ test("general metadata uses player flags, translations and the stock capacity an
     shows(model, "Details", "Keeps tools dry")
     shows(model, "Search focus", "Crops")
     shows(model, "Remote controller ID", "421")
-    assert(shows(model, "Fatigue", "-12.5%").valueTone == "good")
+    assert(shows(model, "Tiredness", "-12.5%").valueTone == "good")
     assert(near(shows(model, "Wetness", "24%").bar.value, 0.24))
     assert(shows(model, "Cannot sprint while equipped", "Yes").valueTone == "bad")
     shows(model, "Researchable", "2 recipes")
@@ -529,6 +533,14 @@ test("stock title and weight account for equipped, fake equipped, attached and a
     shows(card(rabbit), "Weight", "3.2")
     local light = obj({ "InventoryItem" }, { getItemCapacity = 1, getMaxCapacity = 1, getUnequippedWeight = 0.001 })
     shows(card(light), "Weight", "0.01")
+    local ordinary = obj({ "InventoryItem" }, {
+        getFullType = "Base.Screws", getTooltip = "Held item", getUnequippedWeight = 0.05,
+        isEquipped = true, getEquippedWeight = 0.015000000596046448,
+    })
+    shows(card(ordinary), "Weight", "0.05")
+    function ordinary:getAttachedSlot() return 0 end
+    function ordinary:getHotbarEquippedWeight() return 0.035 end
+    shows(card(ordinary), "Weight", "0.04 (0.05 unattached)")
 end)
 
 test("the card model reads the current localized NeatUI source and native stack weight", function()
@@ -540,6 +552,9 @@ test("the card model reads the current localized NeatUI source and native stack 
     local model = Stats.card(light, f.chr, hover)
     shows(model, "Inventory source", "Dans : Caisse, Réfrigérateur")
     shows(model, "Stack encumbrance", "0.01")
+    hover.stackWeight = 20.125
+    -- The stock layout rounds to hundredths, even above ten units.
+    shows(Stats.card(light, f.chr, hover), "Stack encumbrance", "20.13")
     NeatInventory.enabled = false
     assert(not row(Stats.card(light, f.chr, hover), "Inventory source"))
 end)
@@ -601,11 +616,11 @@ end)
 test("food, rod and generic item cards print fatigue and repairs once", function()
     Fishing = { rods = { ["Base.FishingRod"] = 1 } }
     local cases = {
-        { obj({ "InventoryItem", "Food" }, { getFatigueChange = -0.125 }), { Fatigue = "-12" } },
+        { obj({ "InventoryItem", "Food" }, { getFatigueChange = -0.125 }), { Tiredness = "-12" } },
         { obj({ "InventoryItem", "HandWeapon" }, { getFullType = "Base.FishingRod", getHaveBeenRepaired = 2,
             hasTimesHeadRepaired = true, getTimesHeadRepaired = 3 }), { ["Handle repaired"] = "2 times", ["Head repaired"] = "3 times" } },
         { obj({ "InventoryItem" }, { getTooltip = "Tool", getFatigueChange = -0.125, getHaveBeenRepaired = 2 }),
-            { Fatigue = "-12.5%", Repaired = "2" } },
+            { Tiredness = "-12.5%", Repaired = "2" } },
     }
     for _, case in ipairs(cases) do
         local model = card(case[1], true)
