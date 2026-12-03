@@ -187,21 +187,22 @@ function View.measure(tip, boxes)
     tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = below, above, left, right
 end
 
--- Where the game puts its tooltip (ISToolTipInv.render), for the card to stand in.
--- Beside the pointer, the stand-in is the square the game keeps its tooltip off
--- (24 each way around the pointer), so the card never covers it. Placed by its
--- owner, it has no size; hanging above its window (a controller's), the card hangs too.
+-- Where the game puts its tooltip (ISToolTipInv.render), for the card to stand in,
+-- with no size: a panel under the pointer would take the hover from the window.
+-- Beside the pointer, the card keeps off the square the game keeps its tooltip off
+-- (24 each way around the pointer), so it never covers it. Hanging above its
+-- window (a controller's), the card hangs too.
 function View.standIn(tip)
-    local x, y, size = getMouseX() - 24, getMouseY() - 24, 48
+    local x, y, clear = getMouseX() + 24, getMouseY() + 24, 48
     if not tip.followMouse then
-        x, y, size = tip:getX(), tip:getY(), 0
+        x, y, clear = tip:getX(), tip:getY(), 0
         if tip.anchorBottomLeft then x, y = tip.anchorBottomLeft.x, tip.anchorBottomLeft.y end
     end
     tip:setX(x)
     tip:setY(y)
-    tip:setWidth(size)
-    tip:setHeight(size)
-    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = size, 0, 0, size
+    tip:setWidth(0)
+    tip:setHeight(0)
+    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = 0, -clear, -clear, 0
     tip.lootBoxUp = not tip.followMouse and tip.anchorBottomLeft ~= nil
 end
 

@@ -236,10 +236,12 @@ test("where the card stands in for the tooltip, the tooltip is not drawn and the
     function tip:drawText(text) self.text = text end
     ISContextMenu = {instance = {visibleCheck = false}}
     ISToolTipInv.render(tip)
-    -- ISToolTipInv.render keeps its tooltip off the 48-pixel square around the pointer (adjustPositionToAvoidOverlap
-    -- with x - 48, y - 48 from 24 past it); the stand-in is that square, so the card goes beside it, not over the pointer.
+    -- ISToolTipInv.render puts its tooltip 24 past the pointer and keeps it off the 48-pixel square around the pointer
+    -- (adjustPositionToAvoidOverlap with x - 48, y - 48). The stand-in takes that spot with no size, so nothing sits
+    -- under the pointer to take the hover, and tells the card to keep off the square.
     assert(not tip.rendered, "the game's tooltip is not drawn")
-    assert(tip.cards == 1 and tip.x == 176 and tip.y == 126 and tip.width == 48 and tip.height == 48 and not tip.lootBoxUp)
+    assert(tip.cards == 1 and tip.x == 224 and tip.y == 174 and tip.width == 0 and tip.height == 0 and not tip.lootBoxUp)
+    assert(tip.lootBoxLeft == -48 and tip.lootBoxAbove == -48)
     assert(tip.text == "Goes to Pantry", "LootBox's own lines still show")
     -- A tooltip its owner placed stays where it was put.
     tip.followMouse, tip.x, tip.y = false, 40, 60

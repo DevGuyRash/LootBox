@@ -611,6 +611,17 @@ test("a card standing in for a controller's tooltip hangs above its window, as t
     assert(x == Card.GAP and y == 0, "otherwise to the right first")
 end)
 
+test("a card standing in beside the pointer keeps off it, even in the corner of the screen", function()
+    -- The pointer at (952, 752) on a 1000 x 800 screen: the stand-in sits 24 past it with the 48-pixel square
+    -- around the pointer kept clear. No room to the right, so the card goes above that square.
+    local tip = tooltip(axe(), 976, 776, 0, 0)
+    tip.lootBoxLeft, tip.lootBoxAbove, tip.lootBoxRight, tip.lootBoxBelow = -48, -48, 0, 0
+    local x, y = Card.place(tip, { width = 200, height = 120 })
+    local left, top = 976 + x, 776 + y
+    assert(top + 120 <= 752 - 24, "the card ends above the square around the pointer")
+    assert(left >= 0 and left + 200 <= 1000 and top >= 0)
+end)
+
 test("holding Shift draws the folded rows, and the card is made again only when something changes", function()
     f.preferences.itemCardOnly = false -- beside the tooltip, where unchanged rows fold
     f.primary = axe()
