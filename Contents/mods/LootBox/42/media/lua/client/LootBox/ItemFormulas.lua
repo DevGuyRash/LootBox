@@ -1315,6 +1315,67 @@ function F.partDefense(item, ctx, others, part)
     return after, before
 end
 
+-- Wearables -----------------------------------------------------------------
+
+function F.stompPower(item)
+    if ItemBodyLocation and call(item, "getBodyLocation") == ItemBodyLocation.SHOES then
+        return get(item, "getStompPower")
+    end
+end
+
+local function wearableTag(item, key)
+    local tag = ItemTag and ItemTag[key]
+    return tag ~= nil and call(item, "hasTag", tag) == true
+end
+
+-- Clothing.DoTooltip distinguishes an empty fitting from ordinary clothing.
+function F.breathingPart(item, part)
+    if part == "Filter" then
+        if wearableTag(item, "GAS_MASK") or wearableTag(item, "RESPIRATOR") or wearableTag(item, "IMPROVISED_GAS_MASK") then
+            return call(item, "hasFilter") and call(item, "getFilterType") or false
+        end
+        if wearableTag(item, "GAS_MASK_NO_FILTER") or wearableTag(item, "RESPIRATOR_NO_FILTER") then return false end
+    else
+        if wearableTag(item, "SCBA") then
+            return call(item, "hasTank") and call(item, "getTankType") or false
+        end
+        if wearableTag(item, "SCBANO_TANK") then return false end
+    end
+end
+
+-- The charge worn at this exposure (Clothing.drainGasMask, defines.lua).
+function F.filterLife(item, ctx)
+    local filter = F.breathingPart(item, "Filter")
+    local charge = filter and get(item, "getUsedDelta")
+    if charge == nil or not filter then return nil end
+    local body = call(ctx.chr, "getBodyDamage")
+    local base = get(body, "GetBaseCorpseSickness")
+    if not base then return nil end
+    if base <= 0 then return nil, 0 end
+    local manager = getScriptManager and getScriptManager()
+    local script = call(manager, "getItem", filter)
+    local use = get(script, "getUseDelta")
+    local options = getSandboxOptions and getSandboxOptions()
+    local day = get(options, "getDayLengthMinutes")
+    if not use or use <= 0 or not day or day <= 0 then return nil end
+
+    -- The game counts from six bodies and caps the rate at its maximum count.
+    local corpses, capped
+    if BodyDamage and BodyDamage.getSicknessFromCorpsesRate then
+        local ok, rate = pcall(BodyDamage.getSicknessFromCorpsesRate, 6)
+        if ok and number(rate) and rate > 0 then
+            corpses = 5 + math.floor(base / rate + 0.5)
+            local more, nextRate = pcall(BodyDamage.getSicknessFromCorpsesRate, corpses + 1)
+            capped = more and number(nextRate) and nextRate <= base
+        end
+    end
+    return charge / (base * 0.3 * use * 2 * day), corpses, capped
+end
+
+function F.pillowRest(item)
+    if wearableTag(item, "PILLOW") then return 5 end
+end
+
 -- Bags (InventoryContainer) ---------------------------------------------------
 
 -- What it holds for this character: Organized and Disorganized change it.
@@ -1328,38 +1389,78 @@ function F.bagCarried(item)
     if not instanceof(item, "InventoryContainer") then return nil end
     return get(item, "getEquippedWeight")
 end
--- A number an item's script sets that no method returns, read from the
--- script's own text as the game loaded it.
-local scripted = {}
+-- The bag speed fields have no Lua getter. Loaded script bodies come in
+-- source/body pairs, oldest first. The last assignment to a field wins.
+local scripted = setmetatable({}, { __mode = "k" })
 function F.scriptNumber(item, key)
     local script = call(item, "getScriptItem")
-    local name = script and call(script, "getFullName")
-    if not script or not name then return nil end
-    scripted[name] = scripted[name] or {}
-    local cached = scripted[name][key]
+    if not script then return nil end
+    scripted[script] = scripted[script] or {}
+    local cached = scripted[script][key]
     if cached ~= nil then return cached or nil end
     local found = false
     local bodies = call(script, "getLoadedScriptBodies")
-    for i = 0, (bodies and bodies:size() or 0) - 1 do
-        local body = tostring(bodies:get(i))
-        local value = body:match("[%s{,]" .. key .. "%s*=%s*([%-%d%.]+)")
-        if value and tonumber(value) then found = tonumber(value) end
+    local field = "^%s*" .. key:lower() .. "%s*=%s*(%S+)%s*$"
+    for i = (bodies and bodies:size() or 0) - 1, 1, -2 do
+        local body = tostring(bodies:get(i)):lower():gsub("/%*.-%*/", ""):match("%b{}")
+        if body then
+            -- Item.Load treats nested blocks separately from item fields.
+            body = body:sub(2, -2):gsub("%b{}", ",")
+            for entry in body:gmatch("([^,]*),") do
+                local value = entry:match(field)
+                if value then found = tonumber((value:gsub("[fd]$", ""))) or found end
+            end
+        end
+        if found then break end
     end
-    scripted[name][key] = found
+    scripted[script][key] = found
     return found or nil
 end
 
 -- A bag slows a run more the fuller it is: its modifier counts half again
 -- when full (IsoGameCharacter.calcRunSpeedModByBag).
 function F.bagRunSpeed(item, ctx)
-    if not instanceof(item, "InventoryContainer") then return nil end
     local mod = F.scriptNumber(item, "RunSpeedModifier")
     if not mod or mod == 1 then return nil end
-    local inside = call(item, "getInventory")
-    local contents = inside and get(inside, "getContentsWeight") or 0
+    local contents = get(item, "getContentsWeight")
+    if not contents then return nil end
     local capacity = F.capacity(item, ctx) or 0
     local fill = capacity > 0 and contents / capacity or 0
     return 1 + (mod - 1) * (1 + fill / 2)
+end
+
+function F.wearableRun(item, ctx)
+    local mod
+    if instanceof(item, "InventoryContainer") then mod = F.bagRunSpeed(item, ctx)
+    else mod = get(item, "getRunSpeedModifier") end
+    return mod and (mod - 1) * 100 or nil
+end
+
+function F.wearableCombat(item)
+    local mod
+    if instanceof(item, "InventoryContainer") then mod = F.scriptNumber(item, "CombatSpeedModifier")
+    else mod = get(item, "getCombatSpeedModifier") end
+    return mod and (mod - 1) * 100 or nil
+end
+
+function F.bagBlood(item)
+    if call(item, "getBloodClothingType") then return get(item, "getBloodLevel") end
+end
+
+-- InventoryContainer.DoTooltip previews the direct contents, newest first,
+-- showing each name once. The card has room for the rest with Shift.
+function F.bagContents(item)
+    local items = call(call(item, "getItemContainer"), "getItems")
+    local names, seen = {}, {}
+    for i = (items and items:size() or 0) - 1, 0, -1 do
+        local entry = items:get(i)
+        local name = call(entry, "getName") or call(entry, "getDisplayName")
+        if name and not seen[name] then
+            seen[name] = true
+            names[#names + 1] = { text = name }
+        end
+    end
+    if #names > 0 then return names end
 end
 
 -- Food -------------------------------------------------------------------

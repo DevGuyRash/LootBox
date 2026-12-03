@@ -390,7 +390,9 @@ test("a coat compares its insulation and vision with both layers it displaces", 
     local model = Card.model(layer("New coat", "Jacket", 0.7, 0.9), 0)
     assert(model.vs == "vs Old coat, Hood")
     assert(row(model, "Insulation").delta == "+40%")
-    assert(row(model, "Vision impairment").delta == "+0.5")
+    -- The two displaced layers retain 0.5 x 0.8 = 40% vision. The new
+    -- coat retains 90%, so impairment drops from 60% to 10%.
+    assert(row(model, "Vision impairment").delta == "-50%" and row(model, "Vision impairment").tone == "good")
 end)
 
 test("a hovering clothing card picks up changes in coverage and worn layers on its next refresh", function()
@@ -422,16 +424,15 @@ test("a worn place that holds several takes nothing off, and a bag is set agains
     f.worn = { { item = old, location = "Back" } }
     -- A bag fills more slowly than it runs: 0.9 counts half again when full; half full is 1 - 0.1 x 1.25.
     -- A bag's run speed is only in its script, as the game loaded it.
-    local inside = obj({}, { getContentsWeight = 10 })
     local script = obj({}, { getFullName = "Base.Pack", getLoadedScriptBodies = function()
-        return list({ "{ DisplayCategory = Bag, RunSpeedModifier = 0.9, CombatSpeedModifier = 0.95, Capacity = 20, }" }) end })
+        return list({ "container.txt", "{ DisplayCategory = Bag, RunSpeedModifier = 0.9, CombatSpeedModifier = 0.95, Capacity = 20, }" }) end })
     local pack = obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = "Pack", canBeEquipped = "Back", getCapacity = 20,
-        getEffectiveCapacity = 20, getInventory = inside, getScriptItem = script })
+        getEffectiveCapacity = 20, getContentsWeight = 10, getScriptItem = script })
     local model = Stats.card(pack, f.chr, {})
     assert(model.vs == "vs Schoolbag")
-    assert(row(model, "Capacity").text == "20" and row(model, "Capacity").delta == "+5")
+    assert(row(model, "Your capacity").text == "20" and row(model, "Your capacity").delta == "+5")
     assert(near(F.bagRunSpeed(pack, ctx()), 0.875))
-    assert(row(model, "Combat speed").text == "x0.95")
+    assert(row(model, "Combat speed").text == "-5%")
 end)
 
 test("food says when it goes stale and rotten at its current location, after thawing if frozen", function()
