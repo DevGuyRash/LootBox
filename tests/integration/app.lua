@@ -586,6 +586,12 @@ test("an Escape pressed in a text box is the box's, and leaving the box with it 
     assert(pressed == 0, "Left the box with Escape still held")
     held = false; App.tick(); held = true; App.tick()
     assert(pressed == 1, "A real press afterwards is a press")
+    -- Escape in a box takes its focus away before the tick: typing on one tick, the press on the next.
+    held, typing = false, true; App.tick()
+    held, typing = true, false; App.tick()
+    assert(pressed == 1, "The Escape that left the box is the box's")
+    held = false; App.tick(); held = true; App.tick()
+    assert(pressed == 2, "The next one is a press")
     App.onKeyStartPressed = start
     Keyboard, getCore, GameKeyboard = nil, nil, nil
 end)

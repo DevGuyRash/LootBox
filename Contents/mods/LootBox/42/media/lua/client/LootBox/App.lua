@@ -1099,10 +1099,13 @@ local Act
 function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
     -- A press made in a text box is the box's, not a press to stop work; holding
-    -- the key while leaving the box makes no new press either.
+    -- the key while leaving the box makes no new press either. Escape in a box
+    -- also takes the box's focus away before this tick runs, so a press on the
+    -- tick after typing counts as the box's too.
     local escapeDown = Keyboard ~= nil and down(Keyboard.KEY_ESCAPE)
-    local typing = getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry()
-    if escapeDown and not App.escapeDown and not typing then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
+    local typing = getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry() == true or false
+    if escapeDown and not App.escapeDown and not typing and not App.typing then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
+    App.typing = typing
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()
     Act = Act or require("LootBox/Act")
@@ -1139,7 +1142,7 @@ function App.reset()
     end
     sessions, definitions, graph, loadError, merged, nativeCatalog = {}, nil, nil, nil, nil, nil
     preferences, preferencesError = nil, nil
-    App.escapeDown, lastNeedsUpdate, heldBy, heldKey = false, {}, nil, nil
+    App.escapeDown, App.typing, lastNeedsUpdate, heldBy, heldKey = false, false, {}, nil, nil
 end
 
 if Events then
