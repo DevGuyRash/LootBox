@@ -117,6 +117,7 @@ local function difference(stat, mine, other)
 end
 
 local function bar(stat, mine, other, item, ctx)
+    if stat.gauge then return stat.gauge(mine, other) end
     if not stat.bar or type(mine) ~= "number" then return nil end
     local top = type(stat.bar) == "function" and stat.bar(item, ctx) or stat.bar
     if top == true then top = math.max(mine, type(other) == "number" and other or 0) end
