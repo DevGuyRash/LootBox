@@ -558,6 +558,24 @@ test("the card is drawn beside the tooltip on the side with room, never for a me
     assert(#off.drawn == 0)
 end)
 
+test("the card stands in for the tooltip only where it has every line the tooltip would", function()
+    local tip = tooltip(axe())
+    assert(Card.replaces(tip, 0), "on by default, with a card drawn")
+    -- A durability component's material and hit points have no Lua reading outside debug,
+    -- so the game's tooltip keeps them (Durability.DoTooltip draws them for every such item).
+    local bottle = axe()
+    bottle.getDurabilityComponent = function() return {} end
+    assert(Card.covers(axe()) and not Card.covers(bottle))
+    assert(not Card.replaces(tooltip(bottle), 0))
+    local menu = tooltip(axe())
+    menu.contextMenu = {}
+    assert(not Card.replaces(menu, 0), "no card on a menu's tooltip, so the game's stays")
+    f.preferences.itemCardOnly = false
+    assert(not Card.replaces(tooltip(axe()), 0), "off: the card goes beside the tooltip")
+    f.preferences.itemCardOnly, f.preferences.itemCard = nil, false
+    assert(not Card.replaces(tooltip(axe()), 0), "no card at all: the game's tooltip")
+end)
+
 test("holding Shift draws the folded rows, and the card is made again only when something changes", function()
     f.primary = axe()
     local hovered = axe()
@@ -697,14 +715,17 @@ test("a value too wide for its column is written under its name, so labels keep 
     assert(layout.lines[model.groups[1].rows[2]] ~= nil and layout.value == 6 * #"15 tiles")
 end)
 
-test("stock Screws gets no card for category, weight or burn time alone", function()
+test("stock Screws gets a card with its encumbrance, the one line the game's tooltip always has", function()
     local screws = obj({ "InventoryItem" }, {
         getName = "Screws", getFullType = "Base.Screws", getDisplayCategory = "Material", getActualWeight = 0.05,
     })
-    assert(Stats.card(screws, f.chr, {}) == nil)
-    ISCampingMenu = { isValidFuel = function() return true end, getFuelDurationForItem = function() return 1.5 end }
-    assert(Stats.card(screws, f.chr, {}) == nil)
-    ISCampingMenu = nil
+    -- The card can stand in for the tooltip, so even a plain item's card says what it weighs, unfolded.
+    local model = Stats.card(screws, f.chr, {})
+    local weight
+    for _, group in ipairs(model and model.groups or {}) do
+        for _, r in ipairs(group.rows) do if r.text == "0.05" then weight = r end end
+    end
+    assert(weight, "the encumbrance row shows without Shift")
 end)
 
 test("a hammer's handle and head wear apart: each has its condition, its wear per hit and the hits it lasts", function()

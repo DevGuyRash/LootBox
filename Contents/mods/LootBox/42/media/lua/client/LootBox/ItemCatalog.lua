@@ -1284,13 +1284,13 @@ end
 
 -- The stack under the pointer, as the game's tooltip shows it when the pane
 -- hands it over (ObjectTooltip.getWeightOfStack, shown above 0, at least 0.01).
-add { id = "stackWeight", group = ITEM, label = text("Tooltip_item_StackWeight", "Stack encumbrance"), minor = true,
+add { id = "stackWeight", group = ITEM, label = text("Tooltip_item_StackWeight", "Stack encumbrance"),
     value = function(_, ctx)
         local v = ctx.stackWeight
         if type(v) == "number" and v > 0 then return math.max(v, 0.01) end
     end, unit = "weight", text = stockWeightText }
 add { id = "weight", group = ITEM, label = text("Tooltip_item_Weight", "Weight"), short = "weight",
-    value = F.weight, unit = "weight", better = -1, weight = 1, minor = true,
+    value = F.weight, unit = "weight", better = -1, weight = 1,
     text = function(v, item)
         local shown, other, state = F.tooltipWeight(item, v)
         if not other then return stockWeightText(shown) end

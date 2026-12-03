@@ -6,6 +6,8 @@ local App = require "LootBox/App"
 local K = require "LootBox/UIKit"
 local Log = require "LootBox/Log"
 local Stats = require "LootBox/ItemStats"
+local Catalog = require "LootBox/ItemCatalog"
+local F = require "LootBox/ItemFormulas"
 
 local Card = { MIN = 220, MAX = 420, VALUE = 170, GAP = 4, BAR = 3, CACHE_MS = 500 }
 
@@ -273,15 +275,33 @@ function Card.model(item, playerIndex, stackWeight)
     return known.model, known.layout
 end
 
-function Card.show(tip, playerIndex)
-    if tip.contextMenu or not tip.item or not tip:isVisible() or App.preference("itemCard") == false then return end
-    if ISContextMenu and ISContextMenu.instance and ISContextMenu.instance.visibleCheck then return end
-    if not instanceof(tip.item, "InventoryItem") then return end
+-- A tooltip the card is drawn on: an item's, with no right-click menu in front of it.
+local function cardFor(tip, playerIndex)
+    if tip.contextMenu or not tip.item or not tip:isVisible() or App.preference("itemCard") == false then return nil end
+    if ISContextMenu and ISContextMenu.instance and ISContextMenu.instance.visibleCheck then return nil end
+    if not instanceof(tip.item, "InventoryItem") then return nil end
     -- The pane hands the game's tooltip the weight of the stack under the pointer.
     local native = tip.tooltip
     local stack = native and native.getWeightOfStack and native:getWeightOfStack() or nil
-    local model, layout = Card.model(tip.item, playerIndex, stack)
+    return Card.model(tip.item, playerIndex, stack)
+end
+
+function Card.show(tip, playerIndex)
+    local model, layout = cardFor(tip, playerIndex)
     if model then Card.draw(tip, model, layout) end
+end
+
+-- Every line the game's tooltip has for this item is on the card, but for what the
+-- Lua API cannot read: a durability component's material and hit points, outside debug.
+function Card.covers(item)
+    return Catalog.call(item, "getDurabilityComponent") == nil or F.durabilityHitPoints(item) ~= nil
+end
+
+-- Whether the card stands in for the game's tooltip on this one: the player wants
+-- only the card, it is drawn here, and it has every line the tooltip would.
+function Card.replaces(tip, playerIndex)
+    if App.preference("itemCardOnly") == false then return false end
+    return cardFor(tip, playerIndex) ~= nil and Card.covers(tip.item)
 end
 
 function Card.forget() known = {} end

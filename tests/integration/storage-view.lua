@@ -35,7 +35,10 @@ local function marker() return {
 function getWorldMarkers() return f.markers end
 ISToolTipInv = {render = function(tip) tip.rendered = (tip.rendered or 0) + 1 end}
 -- The item card beside the tooltip has its own suite; here it only records being asked.
-package.loaded["LootBox/ItemCard"] = {show = function(tip, owner) tip.cards = (tip.cards or 0) + 1; tip.cardOwner = owner end, forget = function() end, install = function() end}
+package.loaded["LootBox/ItemCard"] = {show = function(tip, owner) tip.cards = (tip.cards or 0) + 1; tip.cardOwner = owner end,
+    replaces = function(tip) return tip.cardReplaces == true end, forget = function() end, install = function() end}
+function getMouseX() return 200 end
+function getMouseY() return 150 end
 local View = require "LootBox/StorageView"
 View.install()
 Events.OnGameStart.fn()
@@ -209,6 +212,38 @@ test("lines are drawn under the tooltip, above it at the bottom of the screen, a
         assert(owned({player = java}) == 2, "A player object that is userdata")
     end
     tip.owner = nil
+end)
+
+test("where the card stands in for the tooltip, the tooltip is not drawn and the card goes where it would have been", function()
+    f.home = {name = "Pantry", tiles = 1, container = {}}
+    local tip = {item = item(), width = 100, height = 50, x = 0, y = 0, boxes = {}, backgroundColor = {}, borderColor = {},
+        followMouse = true, cardReplaces = true}
+    function tip:isVisible() return true end
+    function tip:getX() return self.x end
+    function tip:getY() return self.y end
+    function tip:setX(v) self.x = v end
+    function tip:setY(v) self.y = v end
+    function tip:setWidth(v) self.width = v end
+    function tip:setHeight(v) self.height = v end
+    function tip:getAbsoluteX() return self.x end
+    function tip:getAbsoluteY() return self.y end
+    function tip:drawRect(x, y) self.boxes[#self.boxes + 1] = y end
+    function tip:drawRectBorder() end
+    function tip:drawText(text) self.text = text end
+    ISContextMenu = {instance = {visibleCheck = false}}
+    ISToolTipInv.render(tip)
+    -- ISToolTipInv.render puts the tooltip 24 past the pointer; the card takes that spot, with no tooltip under it.
+    assert(not tip.rendered, "the game's tooltip is not drawn")
+    assert(tip.cards == 1 and tip.x == 224 and tip.y == 174 and tip.width == 0 and tip.height == 0)
+    assert(tip.text == "Goes to Pantry", "LootBox's own lines still show")
+    -- A tooltip its owner placed stays where it was put.
+    tip.followMouse, tip.x, tip.y = false, 40, 60
+    ISToolTipInv.render(tip)
+    assert(tip.x == 40 and tip.y == 60 and not tip.rendered)
+    -- Where the card cannot stand in, the game's tooltip draws as before, with the card beside it.
+    tip.cardReplaces, tip.width, tip.height = false, 100, 50
+    ISToolTipInv.render(tip)
+    assert(tip.rendered == 1 and tip.cards == 3)
 end)
 
 test("NeatUI draws the lines itself, unless another mod draws that tooltip without it", function()

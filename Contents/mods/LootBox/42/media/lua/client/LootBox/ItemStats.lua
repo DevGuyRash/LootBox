@@ -213,7 +213,7 @@ function Stats.card(item, chr, opts)
         end
     end
     local notes = Catalog.notes(item, ctx)
-    -- Weight alone is already in the game's tooltip.
+    -- A card with nothing to say is not drawn.
     if not major and #notes == 0 and folded == 0 then return nil end
     -- The few changes that matter most, the biggest first.
     table.sort(changes, function(a, b)

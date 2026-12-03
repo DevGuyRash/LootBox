@@ -452,6 +452,8 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     f.lines.odd = true
     value(card(custom), "Teaches", "Carpentry")
     value(card(recording({ hasBeenHeard = true })), "Status", "Already heard")
+    -- InventoryItem.DoTooltipEmbedded writes each that is true, so a tape both seen and heard says both.
+    value(card(recording({ hasBeenSeen = true, hasBeenHeard = true })), "Status", "Already watched, Already heard")
 end)
 
 local function tape(lines)

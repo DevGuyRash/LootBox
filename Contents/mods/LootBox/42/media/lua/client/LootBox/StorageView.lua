@@ -187,6 +187,21 @@ function View.measure(tip, boxes)
     tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = below, above, left, right
 end
 
+-- Where the game puts its tooltip (ISToolTipInv.render): beside the pointer, or
+-- where its owner placed it. The card stands in for it there, so it has no size.
+function View.standIn(tip)
+    local x, y = getMouseX() + 24, getMouseY() + 24
+    if not tip.followMouse then
+        x, y = tip:getX(), tip:getY()
+        if tip.anchorBottomLeft then x, y = tip.anchorBottomLeft.x, tip.anchorBottomLeft.y end
+    end
+    tip:setX(x)
+    tip:setY(y)
+    tip:setWidth(0)
+    tip:setHeight(0)
+    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = 0, 0, 0, 0
+end
+
 -- Tooltip replacements load after LootBox, so this waits until the game starts,
 -- and looks again on the first tick. A mod that wraps the tooltip at game start
 -- after LootBox and draws some tooltips itself without calling what it wraps
@@ -209,6 +224,15 @@ local function hookTooltip()
     local inner = ISToolTipInv.render
     local function render(self, ...)
         if self.lootBoxRendering then return inner(self, ...) end
+        -- In place of the tooltip: the card and LootBox's lines go where it would have
+        -- been, and nothing else draws it.
+        local owner = ownerOf(self)
+        if Log.guard("ItemCard.replaces", ItemCard.replaces, self, owner) == true then
+            View.standIn(self)
+            Log.guard("StorageView.tooltip", drawBelow, self)
+            Log.guard("ItemCard.tooltip", ItemCard.show, self, owner)
+            return
+        end
         self.lootBoxRendering, self.lootBoxDrawn = true, nil
         -- Another mod may draw its own box beside the tooltip, which the tooltip's
         -- size does not count. Every box drawn while it renders is noted, then

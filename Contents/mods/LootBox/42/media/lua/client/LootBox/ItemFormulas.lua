@@ -740,11 +740,11 @@ function F.mediaInfo(item, ctx)
         info.title = call(data, "getTranslatedTitle")
         if info.title then info.subtitle = call(data, "getTranslatedSubTitle") end
         info.author = call(data, "getTranslatedAuthor")
-        if chr and call(item, "hasBeenSeen", chr) then
-            info.status = readingText("ContextMenu_Watched", "Already watched")
-        elseif chr and call(item, "hasBeenHeard", chr) then
-            info.status = readingText("ContextMenu_Heard", "Already heard")
-        end
+        -- The game says each that is true, so a tape both seen and heard says both.
+        local said = {}
+        if chr and call(item, "hasBeenSeen", chr) then said[#said + 1] = readingText("ContextMenu_Watched", "Already watched") end
+        if chr and call(item, "hasBeenHeard", chr) then said[#said + 1] = readingText("ContextMenu_Heard", "Already heard") end
+        if #said > 0 then info.status = table.concat(said, ", ") end
     end
     local count = number(call(data, "getLineCount"))
     if count and count > 0 then
