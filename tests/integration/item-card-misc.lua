@@ -20,7 +20,13 @@ end
 function getTextOrNull(key) return f and f.words[key] or nil end
 function getText(key) return f.words[key] or key end
 function getItemNameFromFullType(key) return (key:gsub("^Base%.", "")) end
-function getCore() return obj({}, { getOptionShowItemModInfo = f.showMod }) end
+function getCore()
+    return obj({}, { getOptionShowItemModInfo = f.showMod, getScreenWidth = 1200, getScreenHeight = 800 })
+end
+function getSpecificPlayer(index) if index == 0 then return f.chr end end
+function getTimestampMs() return 1000 end
+function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift == true end
+Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 function getGameTime() return obj({}, { getHour = 6, getMinutes = 29 }) end
 function getSandboxOptions()
     return { getOptionByName = function(_, key)
@@ -38,6 +44,15 @@ function getDebug() return f.debug == true end
 ItemTag = { HIDE_REMAINING = "hide", COMPASS = "compass", SHOW_CONDITION = "show", IS_FIRE_FUEL = "fire", FISHING_ROD = "rod" }
 Perks = { Fishing = "Fishing", Farming = "Farming", Husbandry = "Husbandry" }
 local Stats = require "LootBox/ItemStats"
+package.loaded["LootBox/App"] = { preference = function() return true end }
+package.loaded["LootBox/Log"] = {}
+package.loaded["LootBox/UIKit"] = {
+    LINE = 10, FONT = "small", colors = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1, a = 1 } end }),
+    width = function(text) return #tostring(text) * 6 end,
+    fit = function(text) return text end,
+    wrap = function(text) return { text } end,
+}
+local Card = require "LootBox/ItemCard"
 
 local function row(model, label)
     for _, group in ipairs(model and model.groups or {}) do
@@ -61,17 +76,19 @@ local function test(name, run)
         isAnimalCheat = function() return f.cheat == true end,
     })
     Fishing, AllInfo, TrapAnimals, ISCampingMenu, farming_vegetableconf, LootSense = nil, nil, nil, nil, nil, nil
+    AnimalContextMenu = nil
+    Card.forget()
     run()
     passed = passed + 1
     print("PASS " .. name)
 end
 
-test("an empty torch retains its optics and compares charge with the other hand", function()
+test("an empty lantern draws its optics, charge and comparison beside the tooltip", function()
     f.secondary = obj({ "DrainableComboItem" }, {
         getDisplayName = "Hand torch", getCurrentUsesFloat = 0.6, getUseDelta = 0.006, getCurrentUses = 100, getMaxUses = 166,
         canBeActivated = true, getLightDistance = 15, getLightStrength = 1.8, isTorchCone = true, getTorchDot = 0.5,
     })
-    local empty = obj({ "DrainableComboItem" }, {
+    local empty = obj({ "InventoryItem", "DrainableComboItem" }, {
         getDisplayName = "Lantern", canEmitLight = false, canBeActivated = true,
         getCurrentUsesFloat = 0, getUseDelta = 0.006, getCurrentUses = 0, getMaxUses = 166,
         getLightDistance = 15, getLightStrength = 1.1, isTorchCone = false,
@@ -84,6 +101,22 @@ test("an empty torch retains its optics and compares charge with the other hand"
     shows(model, "Brightness", "1.1")
     assert(shows(model, "Beam width", "All directions").delta == nil)
     shows(card(empty, true), "Light reach", "15 tiles")
+    local drawn = {}
+    local tip = obj({}, {
+        isVisible = true, getAbsoluteX = 100, getAbsoluteY = 100,
+        drawRect = function() end, drawRectBorder = function() end,
+        drawText = function(_, value) drawn[value] = true end,
+        drawTextRight = function(_, value) drawn[value] = true end,
+    })
+    tip.item, tip.width, tip.height = empty, 200, 100
+    tip.backgroundColor = { r = 0, g = 0, b = 0, a = 0.8 }
+    tip.borderColor = { r = 0, g = 0, b = 0, a = 1 }
+    Card.show(tip, 0)
+    assert(drawn["vs Hand torch"] and drawn["All directions"] and drawn["-60%"])
+    assert(drawn["0 min"] and not drawn["Light reach"])
+    f.shift = true
+    Card.show(tip, 0)
+    assert(drawn["Light reach"] and drawn["15 tiles"])
 end)
 
 test("raw drainable charge differs from a full count and the hide tag suppresses both", function()
@@ -180,11 +213,17 @@ test("seed stage and harvest are distinct, with the stock season gate", function
     shows(model, "Best months", "May")
     shows(model, "Risky months", "August")
     f.options.PlantGrowingSeasons, f.levels.Farming = false, 0
-    AllInfo = {}
+    AllInfo = { enabled = function(option) return option == "SeedGrow" or option == "SeedMonths" end }
     model = card(seed)
     shows(model, "Growth stage", "24h")
     shows(model, "Sow in", "April, May, August")
     assert(not row(model, "Best months") and not row(model, "Grows in"))
+    AllInfo.enabled = function(option) return option == "SeedMonths" end
+    model = card(seed)
+    shows(model, "Sow in", "April, May, August")
+    assert(not row(model, "Growth stage"))
+    AllInfo.enabled = function() return false end
+    assert(card(seed) == nil)
 end)
 
 test("a favorite book keeps its burn potential while the action is unavailable", function()
@@ -225,13 +264,17 @@ test("animal text uses Husbandry and cheat gates, and compass heading uses the c
     shows(model, "Health", "Healthy")
     shows(model, "Appearance", "Thin")
     assert(not row(model, "Stress") and not row(model, "Acceptance"))
-    f.cheat = true
+    AnimalContextMenu = { cheat = true }
     model = card(item)
     shows(model, "Age", "200 days")
     shows(model, "Health", "91%")
     shows(model, "Appearance", "Thin (2)")
     shows(model, "Stress", "24")
     shows(model, "Acceptance", "36")
+    AnimalContextMenu.cheat, f.cheat = false, true
+    model = card(item)
+    shows(model, "Age", "Adult")
+    assert(not row(model, "Stress") and not row(model, "Acceptance"))
     local compass = obj({}, { isInPlayerInventory = true, getOutermostContainer = container,
         hasTag = function(_, tag) return tag == ItemTag.COMPASS end })
     shows(card(compass), "Compass", "Compass heading: Northwest.")

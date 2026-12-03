@@ -279,11 +279,18 @@ local function monthText(values)
     return table.concat(months, ", ")
 end
 
+local function allInfoShows(option)
+    local enabled = AllInfo and AllInfo.enabled
+    if type(enabled) ~= "function" then return false end
+    local ok, shown = pcall(enabled, option)
+    return ok and shown == true
+end
+
 function F.sowMonths(item, ctx)
     local prop = seasonPlant(item, ctx)
     if prop then return monthText(prop.sowMonth) end
     -- AllInfo's inventory row also shows the seed packet's months before you know its season.
-    prop = AllInfo and F.seed(item)
+    prop = allInfoShows("SeedMonths") and F.seed(item)
     if prop and prop.sowMonth and #prop.sowMonth > 0 then return monthText(prop.sowMonth) end
 end
 
@@ -1128,7 +1135,7 @@ function F.trapPrey(item)
 end
 
 function F.seedStageHours(item, ctx)
-    local prop = cardPlant(item, ctx) or AllInfo and F.seed(item)
+    local prop = cardPlant(item, ctx) or allInfoShows("SeedGrow") and F.seed(item)
     local hours = prop and number(prop.timeToGrow)
     if not hours or hours <= 0 then return nil end
     local option = getSandboxOptions and call(getSandboxOptions(), "getOptionByName", "FarmingSpeedNew")
@@ -1199,29 +1206,33 @@ function F.animalSex(item)
 end
 
 local function animalCheat(ctx)
+    if AnimalContextMenu then return AnimalContextMenu.cheat == true end
     return call(ctx and ctx.chr, "isAnimalCheat") == true
 end
 
 function F.animalAge(item, ctx)
-    return call(call(item, "getAnimal"), "getAgeText", animalCheat(ctx), skill(ctx, "Husbandry"))
+    local animal = call(item, "getAnimal")
+    if animal then return call(animal, "getAgeText", animalCheat(ctx), skill(ctx, "Husbandry")) end
 end
 
 function F.animalHealth(item, ctx)
-    return call(call(item, "getAnimal"), "getHealthText", animalCheat(ctx), skill(ctx, "Husbandry"))
+    local animal = call(item, "getAnimal")
+    if animal then return call(animal, "getHealthText", animalCheat(ctx), skill(ctx, "Husbandry")) end
 end
 
 function F.animalAppearance(item, ctx)
-    return call(call(item, "getAnimal"), "getAppearanceText", animalCheat(ctx))
+    local animal = call(item, "getAnimal")
+    if animal then return call(animal, "getAppearanceText", animalCheat(ctx)) end
 end
 
 function F.animalStress(item, ctx)
-    if animalCheat(ctx) then return get(call(item, "getAnimal"), "getStress") end
+    local animal = call(item, "getAnimal")
+    if animal and animalCheat(ctx) then return get(animal, "getStress") end
 end
 
 function F.animalAcceptance(item, ctx)
-    if not animalCheat(ctx) then return nil end
     local animal = call(item, "getAnimal")
-    if not call(animal, "isHeld") then return nil end
+    if not animal or not animalCheat(ctx) or not call(animal, "isHeld") then return nil end
     local owner = call(call(item, "getOutermostContainer"), "getParent")
     if owner and instanceof(owner, "IsoPlayer") then return get(animal, "getAcceptanceLevel", owner) end
 end
