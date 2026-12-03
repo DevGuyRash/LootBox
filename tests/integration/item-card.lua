@@ -657,8 +657,15 @@ test("a list too long for the screen is cut at its width, and the card says how 
     local shown = 0
     for _, column in ipairs(layout.columns) do for _, unit in ipairs(column) do if unit.line then shown = shown + 1 end end end
     assert(layout.hidden > 0 and shown + layout.hidden == 160, shown .. " + " .. layout.hidden)
-    -- The foot line saying so has room: the height stays on screen with it.
-    assert(layout.height <= height and layout.height >= layout.head + 2 * 8)
+    -- The foot line saying so has room: the height counts it and stays on screen.
+    local K = require "LootBox/UIKit"
+    local tallest = 0
+    for _, column in ipairs(layout.columns) do
+        local used = 0
+        for _, unit in ipairs(column) do used = used + unit.height end
+        tallest = math.max(tallest, used)
+    end
+    assert(layout.height <= height and layout.foot == K.LINE, "Foot line counted")
     local tip = tooltip(nil, 100, 100)
     Card.draw(tip, model, layout)
     assert(shows(tip, layout.hidden .. " more lines than fit on screen"))

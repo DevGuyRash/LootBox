@@ -134,7 +134,7 @@ function Card.layout(model, maxHeight, maxWidth)
         for _, unit in ipairs(column) do used = used + unit.height end
         tallest = math.max(tallest, used)
     end
-    layout.columns, layout.hidden = dealt, hidden
+    layout.columns, layout.hidden, layout.foot = dealt, hidden, foot
     layout.width = width * math.max(1, #dealt)
     layout.height = PAD * 2 + top + tallest + foot
     return layout
