@@ -809,6 +809,10 @@ test("a part is set against the part in its slot on the gun in your hands", func
     -- An empty slot is set against nothing on that gun.
     pistol.getWeaponPart = function() return nil end
     assert(Stats.card(scope, f.chr, {}).vs == "vs nothing on your M9 Pistol")
+    -- A gain under a hundredth keeps its sign inside the bound: 1/256 of weight reads "< +0.01", never "+< 0.01".
+    scope.getWeightModifier = function() return 0.00390625 end
+    local weight = row(Stats.card(scope, f.chr, { all = true }), "Weight")
+    assert(weight and weight.text == "< +0.01", tostring(weight and weight.text))
 end)
 
 test("lists are one entry a line, what is yours first, and a long one shows its first few until Shift", function()
@@ -988,6 +992,10 @@ test("a jacket with nothing in its slot folds a vision that reads the same as no
     -- A positive amount under a hundredth says so; zero is zero, and such a change is no change.
     assert(Catalog.number(0.0039) == "< 0.01" and Catalog.number(-0.0039) == "> -0.01" and Catalog.number(0) == "0")
     assert(Catalog.number(0.004) ~= "0" and Catalog.number(0.05) == "0.05" and Catalog.size(0.0039) == nil)
+    -- Only what would round to nothing reads as under a hundredth; 1/128 rounds to 0.01 like any other number.
+    assert(Catalog.number(0.0078125) == "0.01" and Catalog.number(-0.0078125) == "-0.01")
+    assert(Catalog.signed(0.5) == "+0.5" and Catalog.signed(0.0039) == "< +0.01" and Catalog.signed(-0.0039) == "> -0.01")
+    assert(Catalog.signed(0.002, "tiles") == "< +0.01 tiles" and Catalog.signed(0) == "0")
 end)
 
 test("a summary slot left by a phrase that reads as nothing goes to the next change", function()

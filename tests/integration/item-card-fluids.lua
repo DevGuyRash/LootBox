@@ -449,6 +449,8 @@ test("a sleeping tablet says what the next dose costs, and sleeping ends it and 
     -- Nor is a remainder under a hundredth.
     f.health = 0.00390625
     assert(cost(9, 0) == "< 0.01", tostring(cost(9, 0)))
+    f.health = 0.0078125
+    assert(cost(9, 0) == "0.01", tostring(cost(9, 0)))
     f.health = nil
     -- In god mode the setter resets the count to 0, so there is no cost to give.
     assert(cost(9, 0, true) == nil and cost(9, 11, true) == nil)

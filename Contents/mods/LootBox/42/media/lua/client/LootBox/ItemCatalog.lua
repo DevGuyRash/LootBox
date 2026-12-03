@@ -155,6 +155,14 @@ function Catalog.format(value, unit)
     return format and format(value) or Catalog.number(value)
 end
 
+-- A gain written with its +; an amount under a hundredth keeps the sign inside its bound ("< +0.01").
+function Catalog.signed(value, unit)
+    local text = Catalog.format(value, unit)
+    if value <= 0 then return text end
+    if text:sub(1, 2) == "< " then return "< +" .. text:sub(3) end
+    return "+" .. text
+end
+
 function Catalog.name(item)
     local name = call(item, "getDisplayName") or call(item, "getName") or "?"
     return tostring(name)
@@ -564,7 +572,7 @@ for _, part in ipairs({
 }) do
     add { id = "part" .. part[1], group = PART, kind = "part", label = part[2], value = part[5] or getter(part[1]), better = part[3],
         unit = part[4], neutral = 0, zero = 0, signed = true, short = part[2]:lower(), weight = 2,
-        text = function(v) return (v > 0 and "+" or "") .. Catalog.format(v, part[4]) end }
+        text = function(v) return Catalog.signed(v, part[4]) end }
 end
 
 -- Clothing ---------------------------------------------------------------
@@ -767,7 +775,7 @@ do
                 local value = read(item, ctx)
                 if value and value ~= 0 then return point and point(value) or value end
             end,
-            text = function(value) return (value > 0 and "+" or "") .. Catalog.number(value) end,
+            text = function(value) return Catalog.signed(value) end,
             tone = function(value, item, ctx)
                 local effectValue = value ~= 0 and value or read(item, ctx)
                 if effectValue then return effectValue * better > 0 and "good" or "bad" end
@@ -1140,11 +1148,11 @@ add { id = "schematicStatus", group = READ, kind = "literature", label = "Schema
 add { id = "recipeReadNote", group = READ, kind = "literature", label = "Recipes", value = F.recipeReadNote, tone = function() return "bad" end }
 add { id = "recentlyRead", group = READ, kind = "literature", label = "Status", value = F.recentlyRead }
 add { id = "readBoredom", group = READ, kind = "literature", label = text("Tooltip_literature_Boredom_Reduction", "Boredom"),
-    value = readEffects("getBoredomChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getBoredomChange"), neutral = 0, better = -1, signed = true, text = function(v) return Catalog.signed(v) end }
 add { id = "readStress", group = READ, kind = "literature", label = text("Tooltip_literature_Stress_Reduction", "Stress"),
-    value = readEffects("getStressChange"), better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getStressChange"), better = -1, signed = true, text = function(v) return Catalog.signed(v) end }
 add { id = "readUnhappy", group = READ, kind = "literature", label = "Unhappiness",
-    value = readEffects("getUnhappyChange"), neutral = 0, better = -1, signed = true, text = function(v) return (v > 0 and "+" or "") .. Catalog.number(v) end }
+    value = readEffects("getUnhappyChange"), neutral = 0, better = -1, signed = true, text = function(v) return Catalog.signed(v) end }
 add { id = "mapRead", group = READ, label = "Map", value = F.mapRead, text = readState, tone = readStateTone }
 add { id = "printRead", group = READ, kind = "literature", label = "Print", value = F.printRead, text = readState, tone = readStateTone }
 
@@ -1200,7 +1208,7 @@ add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = tru
         if F.antibioticPower(item) then return "Holds zombie fever" end
         local rate, stat = F.medicineRate(item)
         if rate then
-            return (rate > 0 and "+" or "") .. trim(string.format("%.2f", rate)) .. " " .. stat .. " / game min"
+            return Catalog.signed(rate) .. " " .. stat .. " / game min"
         end
     end }
 
