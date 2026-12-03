@@ -320,7 +320,7 @@ end
 local expected = {
     food = { "Hunger", "Fatigue", "Tainted", "Tainted (Second Nature)", "Stale in", "Stale in (Second Nature)",
         "Burnt in (Second Nature)", "Milk type", "Calories", "Carbohydrates (Second Nature)", "Poison" },
-    drink = { "Contents", "Holds", "Thirst", "Intoxication (base)", "Alcohol by volume", "Poison effect of 0.8 L" },
+    drink = { "Contents", "Holds", "Thirst", "Intoxication (base)", "Alcohol by volume", "Poison effect of 800 mL" },
     book = { "Teaches", "Reading speed", "Reading time left", "Recipes (4)", "Recipe status", "Schematic status" },
     medicine = { "Uses left", "Duration per dose", "Effect per dose", "Details" },
     weapon = { "Your hit power", "Damage", "Condition", "Repaired", "Weight" },

@@ -482,6 +482,76 @@ test("AllInfo hides combat on tagged rods and nets and leaves table-only gear an
     end
 end)
 
+test("a tagged net or rod keeps its combat rows off the card unless AllInfo's HideFishingCombat is off", function()
+    local combat = { "Your hit power", "Critical chance", "Swing speed", "Range", "Knockback", "Stamina per hit",
+        "Wear per hit", "Hits until broken", "Heard from", "Weapon skill" }
+    local function weapon(tag)
+        return obj("HandWeapon", {
+            getFullType = "Base.Thing", hasTag = tags(tag), getMinDamage = 0.5, getMaxDamage = 1, getCriticalChance = 20,
+            getCritDmgMultiplier = 2, getMaxRange = 1.2, getPushBackMod = 2, getSoundRadius = 5, getBaseSpeed = 1,
+            getConditionLowerChance = 20, getCondition = 6, getConditionMax = 10, getTreeDamage = 2, getEnduranceMod = 1,
+            getPerk = obj("Perk", { getName = "Blunt" }), isTwoHandWeapon = false,
+        })
+    end
+    -- A plain club shows them, so the double really would draw each one.
+    local club = card(weapon("none"), { all = true })
+    for _, label in ipairs(combat) do assert(row(club, label), "the club lacks " .. label) end
+    for _, tag in ipairs({ ItemTag.FISHING_NET, ItemTag.FISHING_ROD }) do
+        local gear = weapon(tag)
+        -- Without AllInfo, and with it while its HideFishingCombat reads on, none of them are drawn.
+        for _, label in ipairs(combat) do assert(not row(card(gear, { all = true }), label), tag .. " drew " .. label) end
+        allInfo()
+        for _, label in ipairs(combat) do assert(not row(card(gear, { all = true }), label), tag .. " drew " .. label) end
+        -- Condition and damage are still drawn by the stock tooltip.
+        expect(card(gear, { all = true }), "Damage", "0.5-1")
+        expect(card(gear, { all = true }), "Condition", "6/10")
+        -- With the option explicitly off the weapon skill returns, and a net, which is a melee weapon in the
+        -- card's kinds, gets its combat rows back too; a rod was never a melee kind there.
+        f.options.HideFishingCombat = false
+        local shown = card(gear, { all = true })
+        assert(row(shown, "Weapon skill"), tag)
+        assert((row(shown, "Your hit power") ~= nil) == (tag == ItemTag.FISHING_NET), tag)
+        f.options.HideFishingCombat = nil
+        f.activeMod, AllInfo = nil, nil
+    end
+    -- A spear is a weapon first and keeps them.
+    for _, label in ipairs(combat) do assert(row(card(weapon(ItemTag.FISHING_SPEAR), { all = true }), label), label) end
+end)
+
+test("AllInfo's firearm condition loss counts Maintenance beside the game's own shot roll", function()
+    allInfo()
+    f.perks = { Maintenance = 10 }
+    local function gun(chance, condition)
+        return obj("HandWeapon", { isRanged = true, isMelee = false, getConditionLowerChance = chance,
+            getCondition = condition, getConditionMax = 15 })
+    end
+    -- The stock M9's chance is 200. CombatManager rolls a shot without Maintenance: 1 / 200 = 0.5%.
+    -- AllInfo.conditionLoss adds it: 1 / (200 + 10) = 0.476...%, which its two-decimal rounding writes as 0.48%.
+    local model = card(gun(200, 15))
+    expect(model, "Wear per shot", "0.5%")
+    expect(model, "Condition loss (AllInfo)", "0.48%")
+    -- Set against a held gun with chance 100: 1 / 110 = 0.909%, so 0.476 - 0.909 = -0.433, written -0.43%.
+    f.primary = gun(100, 15)
+    local change = expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%")
+    assert(change.delta == "-0.43%", "delta " .. tostring(change.delta))
+    expect(card(gun(200, 14)), "Wear per shot", "0.5%")
+    f.options.ShowDeltas = false
+    assert(expect(card(gun(200, 14)), "Condition loss (AllInfo)", "0.48%").delta == nil)
+    f.options.ShowDeltas = true
+    -- A chance of 0 with Maintenance 10 is 1 in 10, a chance and Maintenance of 0 is no roll at all.
+    f.primary = nil
+    expect(card(gun(0, 15)), "Condition loss (AllInfo)", "10%")
+    f.perks.Maintenance = 0
+    assert(not row(card(gun(0, 15)), "Condition loss (AllInfo)"))
+    f.perks.Maintenance = 10
+    f.options.GunLoss = false
+    assert(not row(card(gun(200, 15)), "Condition loss (AllInfo)"))
+    expect(card(gun(200, 15)), "Wear per shot", "0.5%")
+    f.options.GunLoss = true
+    f.activeMod = nil
+    assert(not row(card(gun(200, 15)), "Condition loss (AllInfo)"))
+end)
+
 test("each HandWeapon archetype draws exactly one handle and head repair row", function()
     for _, case in ipairs({ {}, { isRanged = true }, { getExplosionPower = 1 }, { hasTag = tags(ItemTag.FISHING_ROD) } }) do
         case.hasTimesHeadRepaired, case.getTimesHeadRepaired, case.getHaveBeenRepaired = true, 1, 2
