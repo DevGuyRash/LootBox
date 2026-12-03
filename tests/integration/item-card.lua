@@ -169,7 +169,7 @@ test("an axe is set against the bat in hand, by what the game works out for this
     -- x(0.3 + 0.1 x level 4), x(1 + 0.32 x (5 - 1)) for a 32% crit (20 + 3 x 4) of x5.
     local damage = row(model, "Your hit power")
     assert(damage.text == "2.58" and damage.tone == "good", damage.text)
-    assert(row(model, "Critical chance").text == "32%")
+    assert(row(model, "Critical chance").text == "32% (from front, full swing, one hand)")
     -- IsoTree.WeaponHit: 160 -> 125 -> 90 -> 55 -> 20 -> -15; the largest tree's 560 takes 16.
     assert(row(model, "Hits to fell a tree").text == "5 (largest 16)")
     -- IsoDoor.WeaponHit at Strength 6 (x1.15): int(80.5) + a tenth of int(241.5) = 104.1 a hit, so 500 takes 5.
@@ -178,7 +178,7 @@ test("an axe is set against the bat in hand, by what the game works out for this
     assert(row(model, "Wear per hit").text == "2.6%")
     assert(row(model, "Hits until broken").text == "507")
     -- calculateCombatSpeed: 0.8, x0.8 for an axe, +0.12 and +0.1, x1.15.
-    assert(row(model, "Swing speed").text == "x0.99")
+    assert(row(model, "Swing speed").text == "x0.99 (rested)")
     assert(model.summary[1].text:find("hit power") and model.summary[1].tone == "good", model.summary[1].text)
 end)
 
@@ -209,7 +209,7 @@ test("a strap or pouch worn for the gun's kind of ammo reloads it faster", funct
     assert(near(F.reloadSpeed(pistol, ctx()), 1.15))
     -- Magazine pouches do nothing for a shotgun; a shell strap does.
     assert(near(F.reloadSpeed(shotgun, ctx()), 1.0))
-    f.chr.getWornItem = function() return obj({}, { getClothingItemName = "AmmoStrap_Shells" }) end
+    f.chr.getWornItem = function() return obj({}, { getClothingItem = {}, getClothingItemName = "AmmoStrap_Shells" }) end
     assert(near(F.reloadSpeed(shotgun, ctx()), 1.15))
     ItemTag.RELOAD_FAST_MAGAZINES, AmmoType, ItemBodyLocation = nil, nil, nil
 end)
@@ -288,7 +288,7 @@ test("a gun's hit chance, crit and jam follow the game's formulas for this chara
     local low, high = F.sightRange(gun, ctx())
     assert(near(low, 1.8) and near(high, 6.6))
     assert(F.gunRange(gun, ctx()) == 16.5)
-    assert(F.ammoText(F.ammo(gun), gun) == "5/15")
+    assert(F.ammoText(F.ammo(gun), gun) == "4/15")
 end)
 
 -- The scripts of a pistol that takes a magazine, a revolver loaded by hand,
@@ -615,7 +615,7 @@ test("a hammer's handle and head wear apart: each has its condition, its wear pe
     assert(row(model, "Handle wear per hit").text == "2.8%" and row(model, "Hits until the handle breaks").text == "288")
     local head = row(model, "Head condition")
     assert(head.text == "3/10" and blend(head.bar.tone, 0.7, 0.3, 0.06) and near(head.bar.value, 0.3))
-    assert(row(model, "Head wear per hit").text == "1.6%" and row(model, "Hits until the head breaks").text == "183")
+    assert(row(model, "Head wear per hit").text == "1.6%" and row(model, "Hits until head wears out").text == "183")
     assert(row(model, "Condition") == nil, "One condition row, called the handle's")
     -- A weapon without a head keeps the plain names.
     assert(row(Stats.card(bat(), f.chr, {}), "Condition") ~= nil)
@@ -629,7 +629,7 @@ test("a weapon that always knocks down always crits, as the game rolls it, and a
     assert(crit.text == "Always" and crit.valueTone == "good")
     -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
     local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
-    assert(row(Stats.card(dull, f.chr, {}), "Critical chance").text == "10%")
+    assert(row(Stats.card(dull, f.chr, {}), "Critical chance").text == "10% (from front, full swing, one hand)")
 end)
 
 test("arm strain per hit follows addCombatMuscleStrain, halved for each arm of a two-handed weapon", function()
@@ -637,7 +637,7 @@ test("arm strain per hit follows addCombatMuscleStrain, halved for each arm of a
     local knife = weapon({ getWeight = 0.3, getEnduranceMod = 1, getStrainModifier = 1, getMinDamage = 0.3, getMaxDamage = 0.57 })
     -- 0.3 x 0.15 x 1 x 0.3 x 4 x 2 = 0.108, x (15 - 5) / 10, x0.65 x2.5 = 0.1755 of 100.
     assert(near(F.muscleStrain(knife, ctx()), 0.001755))
-    assert(row(Stats.card(knife, f.chr, {}), "Arm strain per hit").text == "0.18%")
+    assert(row(Stats.card(knife, f.chr, {}), "Arm strain per hit").text == "0.18% (1 target, one hand)")
     -- Strength 9, skill 4 in its perk, a 1.5 strain modifier, two-handed: 6 x 0.15 x 0.3 x 8 = 2.16, x0.6, x0.7 x1.5, x0.5, x1.625.
     f.perks = { Strength = 9, Blunt = 4 }
     local sledge = weapon({ getWeight = 6, getEnduranceMod = 1, getStrainModifier = 1.5, isTwoHandWeapon = true, getPerk = "Blunt" })
@@ -668,7 +668,8 @@ test("a gun's aim and recoil read in seconds, its load by what a magazine holds,
     assert(row(Stats.card(rifle, f.chr, {}), "Recoil delay").text == "0.37 s")
     local model = Stats.card(rifle, f.chr, {})
     local ammo = row(model, "Ammo")
-    assert(ammo.text == "No magazine" and ammo.valueTone == "bad")
+    assert(ammo.text == "0/30" and ammo.valueTone == "warn")
+    assert(row(model, "Magazine").text == "Missing" and row(model, "Magazine").valueTone == "bad")
     assert(row(model, "Rounds per load").text == "30")
     assert(row(model, "Fire mode").text == "Auto (or Single)")
     -- Against a revolver in hand, rounds loaded now are no reason; what a load holds is.

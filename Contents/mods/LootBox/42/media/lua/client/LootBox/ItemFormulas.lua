@@ -398,19 +398,20 @@ end
 -- The crit chance the game rolls on a frontal swing (IsoPlayer.calculateCritChance):
 -- the weapon's (already scaled by sharpness), plus 3 per level of its skill
 -- (Blunt unless a later category names another), with the sandbox zombies'
--- toughness, kept within 10 to 90. Sneaking up adds more; that is not counted.
+-- toughness, kept within 10 to 90. Assumes a full swing from the front.
 local CRIT = { { "AXE", "Axe" }, { "LONG_BLADE", "LongBlade" }, { "SPEAR", "Spear" }, { "SMALL_BLADE", "SmallBlade" }, { "SMALL_BLUNT", "SmallBlunt" } }
 local function sandbox(name)
     local option = getSandboxOptions and getSandboxOptions():getOptionByName(name)
     return option and number(option:getValue()) or nil
 end
 F.sandbox = sandbox
-function F.alwaysCrits(item) return isMelee(item) and call(item, "isAlwaysKnockdown") == true end
+function F.alwaysCrits(item) return call(item, "isAlwaysKnockdown") == true end
 function F.critChance(item, ctx)
     local base = get(item, "getCriticalChance")
     if not base then return nil end
     if not isMelee(item) then return clamp(base, 0, 100) / 100 end
     if call(item, "isAlwaysKnockdown") then return 1 end
+    if call(item, "isTwoHandWeapon") and F.weaponGrip(item, ctx) == "one hand" then base = base - base / 3 end
     local skill = ctx.perk("Blunt")
     for _, entry in ipairs(CRIT) do if category(item, entry[1]) then skill = ctx.perk(entry[2]) end end
     local chance = base + skill * 3
@@ -467,11 +468,8 @@ end
 -- two-handed weapon with a heavy swing (WeaponType.HEAVY).
 function F.swingSpeed(item, ctx)
     if not isMelee(item) then return nil end
-    local base = get(item, "getBaseSpeed")
-    if not base then return nil end
-    local speed = 0.8 * base
-    if category(item, "AXE") and not trait(ctx.chr, "AXEMAN") then speed = speed * 0.8 end
-    speed = speed + 0.03 * F.weaponLevel(item, ctx) + 0.02 * ctx.perk("Fitness")
+    local speed = F.swingSpeedBeforeRoll(item, ctx)
+    if not speed then return nil end
     speed = clamp(speed * 1.15, 0.8, 1.6)
     if call(item, "isTwoHandWeapon") and call(item, "getSwingAnim") == "Heavy" then speed = speed * 1.2 end
     return speed
@@ -507,7 +505,7 @@ function F.muscleStrain(item, ctx)
     if factor <= 0 or not weight then return nil end
     local chr = ctx.chr
     local twoHanded = call(item, "isTwoHandWeapon") == true
-    local oneHanded = twoHanded and chr and ((chr:getPrimaryHandItem() == item) ~= (chr:getSecondaryHandItem() == item))
+    local oneHanded = twoHanded and F.weaponGrip(item, ctx) == "one hand"
     local strain = weight * 0.15 * (get(item, "getEnduranceMod") or 1) * 0.3 + (oneHanded and weight / 1.5 / 10 or 0)
     strain = strain * 4 * 2 * (15 - ctx.perk("Strength")) / 10
     local mod = chr and get(item, "muscleStrainMod", chr)
@@ -568,9 +566,9 @@ end
 -- One point of wear is a one in (the weapon's chance + Maintenance + half
 -- the weapon level) roll each hit (InventoryItem.damageCheck, getMaintenanceMod).
 local function wearOdds(chance, ctx, item)
-    if not chance or chance <= 0 then return nil end
+    if not chance then return nil end
     local odds = math.floor(chance + ctx.perk("Maintenance") + math.floor(F.weaponLevel(item, ctx) / 2))
-    return math.max(1, odds)
+    return odds > 0 and odds or nil
 end
 function F.wearChance(item, ctx)
     if not isMelee(item) then return nil end
@@ -584,6 +582,7 @@ function F.hitsLeft(item, ctx)
     return condition * odds
 end
 function F.headCondition(item)
+    if call(item, "hasHeadCondition") == false then return nil end
     local max = get(item, "getHeadConditionMax")
     if not max or max <= 0 then return nil end
     return get(item, "getHeadCondition")
@@ -600,9 +599,7 @@ function F.headHitsLeft(item, ctx)
     return odds and condition * odds or nil
 end
 function F.sharpness(item)
-    if call(item, "hasSharpness") == false then return nil end
-    local max = get(item, "getMaxSharpness")
-    if not max or max <= 0 then return nil end
+    if not call(item, "hasSharpness") then return nil end
     return get(item, "getSharpness")
 end
 
@@ -648,6 +645,7 @@ end
 function F.gunCrit(item, ctx)
     local base = get(item, "getCriticalChance")
     if not base then return nil end
+    if F.alwaysCrits(item) then return 1 end
     local chance = base + (get(item, "getAimingPerkCritModifier") or 0) * ctx.perk("Aiming")
     if F.sightRange(item, ctx) then chance = chance + 15 end
     if trait(ctx.chr, "MARKSMAN") then chance = chance + 10 end
@@ -659,7 +657,7 @@ end
 -- How far it reaches for this character (HandWeapon.getMaxRange(chr)).
 function F.gunRange(item, ctx)
     if not isGun(item) then return nil end
-    return (ctx.chr and get(item, "getMaxRange", ctx.chr)) or get(item, "getMaxRange")
+    return F.weaponReach(item, ctx)
 end
 
 function F.gunDamage(item)
@@ -667,19 +665,13 @@ function F.gunDamage(item)
     return F.damage(item)
 end
 
--- Rounds in it, the chambered one included, of what it holds.
+-- Rounds in the feed. The chamber has its own row.
 function F.ammo(item)
-    if not isGun(item) then return nil end
     local max = get(item, "getMaxAmmo")
     if not max or max <= 0 then return nil end
-    return (get(item, "getCurrentAmmoCount") or 0) + (call(item, "isRoundChambered") and 1 or 0)
-end
--- A gun fed from a magazine with none in it (HandWeapon.isContainsClip).
-function F.needsMagazine(item)
-    return isGun(item) and (call(item, "getMagazineType") or "") ~= "" and call(item, "isContainsClip") == false
+    return get(item, "getCurrentAmmoCount")
 end
 function F.ammoText(value, item)
-    if F.needsMagazine(item) then return getTextOrNull and getTextOrNull("Tooltip_weapon_NoClip") or "No magazine" end
     return math.floor(value) .. "/" .. math.floor(get(item, "getMaxAmmo") or value)
 end
 -- How many rounds a full load holds: the magazine's for a gun that takes one.
@@ -691,7 +683,6 @@ end
 -- Its fire mode now, then the others it can be switched to
 -- (ISInventoryPaneContextMenu.doChangeFireModeMenu, ContextMenu_FireMode_*).
 function F.fireMode(item)
-    if not isGun(item) then return nil end
     local mode = call(item, "getFireMode")
     if not mode or mode == "" then return nil end
     local function word(name) return getTextOrNull and getTextOrNull("ContextMenu_FireMode_" .. name) or name end
@@ -741,27 +732,32 @@ function F.recoilDelay(item, ctx)
     return delay and delay / F.DELAY_PER_SECOND or nil
 end
 
--- Reloading speed (ISReloadWeaponAction.setReloadSpeed): 0.8 plus 0.1 per
--- Reloading level, 15% faster with what is worn for this kind of gun: a
--- shell strap or pouch for shotguns, magazine pouches for magazines, a
--- bullet strap for the rest.
-function F.reloadSpeed(item, ctx)
+-- ISReloadWeaponAction.setReloadSpeed, with this gun in the main hand.
+function F.reloadSpeed(item, ctx, rack)
     if not isGun(item) then return nil end
-    local speed = 0.8 + 0.1 * ctx.perk("Reloading")
     local chr = ctx.chr
-    local function tagged(name)
+    local moodles = call(chr, "getMoodles")
+    local panic = not rack and MoodleType and MoodleType.PANIC and get(moodles, "getMoodleLevel", MoodleType.PANIC) or 0
+    local speed = 0.8 + (rack and 0.04 or 0.10) * ctx.perk("Reloading") - 0.05 * panic
+    local function tagged(method, name)
         local tag = ItemTag and ItemTag[name]
-        return tag ~= nil and chr ~= nil and (call(chr, "hasEquippedTag", tag) or call(chr, "hasWornTag", tag)) == true
+        return tag and call(chr, method, tag)
     end
     local strap = chr and ItemBodyLocation and ItemBodyLocation.AMMO_STRAP and call(chr, "getWornItem", ItemBodyLocation.AMMO_STRAP)
-    local strapName = strap and call(strap, "getClothingItemName")
-    local shells = AmmoType and AmmoType.SHOTGUN_SHELLS and call(item, "getAmmoType") == AmmoType.SHOTGUN_SHELLS
-    local magazine = not shells and (call(item, "getMagazineType") or "") ~= ""
-    local fast
-    if magazine then fast = tagged("RELOAD_FAST_MAGAZINES")
-    elseif shells then fast = tagged("RELOAD_FAST_SHELLS") or strapName == "AmmoStrap_Shells"
-    else fast = tagged("RELOAD_FAST_BULLETS") or strapName == "AmmoStrap_Bullets" end
-    if fast then speed = speed * 1.15 end
+    local fastShells = tagged("hasEquippedTag", "RELOAD_FAST_SHELLS")
+    local fastBullets = tagged("hasEquippedTag", "RELOAD_FAST_BULLETS")
+    local fastMagazines = tagged("hasEquippedTag", "RELOAD_FAST_MAGAZINES") or tagged("hasWornTag", "RELOAD_FAST_MAGAZINES")
+    if fastShells or fastBullets or fastMagazines or call(strap, "getClothingItem") then
+        local strapName = call(strap, "getClothingItemName")
+        local shells = AmmoType and AmmoType.SHOTGUN_SHELLS and call(item, "getAmmoType") == AmmoType.SHOTGUN_SHELLS
+        local fast
+        if shells then fast = fastShells or tagged("hasWornTag", "RELOAD_FAST_SHELLS") or strapName == "AmmoStrap_Shells"
+        elseif call(item, "getMagazineType") then fast = fastMagazines
+        else fast = fastBullets or tagged("hasWornTag", "RELOAD_FAST_BULLETS") or strapName == "AmmoStrap_Bullets" end
+        if fast then speed = speed * 1.15 end
+    end
+    local vehicle = call(chr, "getVehicle")
+    if vehicle and call(vehicle, "getDriver") == chr then speed = speed * 0.8 end
     return speed
 end
 
@@ -772,7 +768,7 @@ function F.jamChance(item, ctx)
     if not isGun(item) then return nil end
     local chance = get(item, "getJamGunChance") or 0
     local max, condition = get(item, "getConditionMax"), get(item, "getCondition")
-    if not max or not condition or condition <= 0 then return nil end
+    if call(item, "isBroken") or not max or max <= 0 or not condition or condition <= 0 then return nil end
     local own = chance * (sandbox("FirearmJamMultiplier") or 1)
     -- A gun that cannot jam never does, however worn.
     if own <= 0 then return 0 end
@@ -787,6 +783,123 @@ function F.gunNoise(item)
     if not isGun(item) then return nil end
     local radius = get(item, "getSoundRadius")
     return radius and radius * (sandbox("FirearmNoiseMultiplier") or 1) or nil
+end
+
+-- Weapon tooltip and reload details -------------------------------------------
+
+function F.weaponReach(item, ctx)
+    return (ctx.chr and get(item, "getMaxRange", ctx.chr)) or get(item, "getMaxRange")
+end
+
+function F.weaponSwing(item)
+    local swing = call(call(item, "getScriptItem"), "getSwingAnim") or call(item, "getSwingAnim")
+    if not swing or swing == "" then return nil end
+    return getTextOrNull and getTextOrNull("Tooltip_AllInfo_Swing_" .. swing) or swing
+end
+
+function F.weaponGrip(item, ctx)
+    local chr = ctx.chr
+    if not call(item, "isTwoHandWeapon") then return "one hand" end
+    local primary = call(chr, "getPrimaryHandItem") == item
+    local secondary = call(chr, "getSecondaryHandItem") == item
+    return primary ~= secondary and "one hand" or "both hands"
+end
+
+function F.swingSpeedBeforeRoll(item, ctx)
+    local base = get(item, "getBaseSpeed")
+    if not base or base <= 0 then return nil end
+    local speed = 0.8 * base
+    if category(item, "AXE") then
+        speed = speed * (get(ctx.chr, "getChopTreeSpeed") or (trait(ctx.chr, "AXEMAN") and 1 or 0.8))
+    end
+    return speed + 0.03 * F.weaponLevel(item, ctx) + 0.02 * ctx.perk("Fitness")
+end
+
+function F.swingSpeedRatio(item, ctx)
+    if not ctx.chr then return nil end
+    local speed = F.swingSpeedBeforeRoll(item, ctx)
+    if not speed then return nil end
+    local floor = 0.8 * get(item, "getBaseSpeed") * (category(item, "AXE") and 0.8 or 1)
+    return speed / floor
+end
+
+function F.showMeleeCombat(item)
+    if not isMelee(item) then return false end
+    local fishing = F.rod(item) or (ItemTag and (
+        ItemTag.FISHING_ROD and call(item, "hasTag", ItemTag.FISHING_ROD)
+        or ItemTag.FISHING_NET and call(item, "hasTag", ItemTag.FISHING_NET)))
+    if not fishing then return true end
+    if type(AllInfo) ~= "table" or type(AllInfo.enabled) ~= "function" then return false end
+    local ok, hidden = pcall(AllInfo.enabled, "HideFishingCombat")
+    return ok and hidden == false
+end
+
+function F.weaponBlood(item)
+    local blood = get(item, "getBloodLevel")
+    return blood and blood > 0 and blood or nil
+end
+
+function F.sharpnessCap(item)
+    if not call(item, "hasSharpness") then return nil end
+    local cap = get(item, "getMaxSharpness")
+    return cap and cap < 1 and cap or nil
+end
+
+function F.headRepairs(item)
+    if not call(item, "hasTimesHeadRepaired") then return nil end
+    return get(item, "getTimesHeadRepaired")
+end
+
+function F.baseCrit(item)
+    local chance = get(item, "getCriticalChance")
+    return chance and chance / 100 or nil
+end
+
+function F.liveAmmoName(item)
+    local ammo = call(item, "getAmmoType")
+    return nameOf(ammo and (call(ammo, "getItemKey") or tostring(ammo)))
+end
+
+local function magazineType(item)
+    local magazine = call(item, "getMagazineType")
+    return magazine and magazine ~= "" and magazine or nil
+end
+function F.magazineName(item) return nameOf(magazineType(item)) end
+
+-- CombatManager calls damageCheck with the Maintenance bonus disabled for
+-- shots. A dry trigger pull does not count as a shot.
+function F.shotWear(item)
+    if call(item, "isMelee") or call(item, "isBareHands") then return nil end
+    local odds = get(item, "getConditionLowerChance")
+    return odds and odds > 0 and 1 / odds or nil
+end
+
+local function reloadType(item, name)
+    return WeaponReloadType and WeaponReloadType[name] ~= nil and call(item, "getWeaponReloadType") == WeaponReloadType[name]
+end
+
+-- The game times these events in milliseconds at speed 1 on the server.
+-- Local actions finish on animation events. Use the same server times for
+-- this estimate, assuming the hovered gun is in the main hand.
+function F.loadRoundTime(item, ctx)
+    if magazineType(item) or not call(item, "getAmmoType") then return nil end
+    local seconds = 1
+    if reloadType(item, "SHOTGUN") then seconds = 0.833
+    elseif reloadType(item, "REVOLVER") then seconds = 0.95
+    elseif reloadType(item, "BOLT_ACTION_NO_MAG") then seconds = 0.59
+    elseif reloadType(item, "DOUBLE_BARREL_SHOTGUN") then seconds = 2.5 end
+    return seconds / F.reloadSpeed(item, ctx)
+end
+
+function F.magazineTime(item, ctx, seconds)
+    if not magazineType(item) then return nil end
+    return seconds / F.reloadSpeed(item, ctx)
+end
+
+function F.rackTime(item, ctx)
+    if not magazineType(item) and not call(item, "getAmmoType") then return nil end
+    local seconds = reloadType(item, "SHOTGUN") and 0.6 or 1.2
+    return seconds / F.reloadSpeed(item, ctx, true)
 end
 
 -- Clothing (IsoGameCharacter.getBodyPartClothingDefense, Clothing.getDefForPart) --
@@ -965,6 +1078,13 @@ function F.partSlot(item)
     local slot = call(item, "getPartType")
     if not slot or slot == "" then return nil end
     return getTextOrNull and getTextOrNull("Tooltip_weapon_" .. slot) or slot
+end
+
+-- WeaponPart.DoBatteryTooltip also reads this from the mounted part itself.
+function F.partBattery(item)
+    if not ItemTag or not ItemTag.USES_BATTERY or not call(item, "hasTag", ItemTag.USES_BATTERY) then return nil end
+    if ItemTag.HIDE_REMAINING and call(item, "hasTag", ItemTag.HIDE_REMAINING) then return nil end
+    return get(item, "getCurrentUsesFloat")
 end
 
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
