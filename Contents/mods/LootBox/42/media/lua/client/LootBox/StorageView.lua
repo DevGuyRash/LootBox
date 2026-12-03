@@ -161,9 +161,30 @@ local function drawBelow(tip)
     local b, e = tip.backgroundColor, tip.borderColor
     tip:drawRect(x, y, width, height, b.a, b.r, b.g, b.b)
     tip:drawRectBorder(x, y, width, height, e.a, e.r, e.g, e.b)
+    -- The card goes past these lines too.
+    if y >= 0 then tip.lootBoxBelow = math.max(tip.lootBoxBelow or tip.height, y + height)
+    else tip.lootBoxAbove = math.min(tip.lootBoxAbove or 0, y) end
+    tip.lootBoxLeft, tip.lootBoxRight = math.min(tip.lootBoxLeft or 0, x), math.max(tip.lootBoxRight or tip.width, x + width)
     for index, line in ipairs(shown) do
         tip:drawText(line.text, x + 8, y + 4 + (index - 1) * K.LINE, line.color.r, line.color.g, line.color.b, 1, K.FONT)
     end
+end
+
+-- How far boxes drawn outside the tooltip reach: below, above, left and right
+-- of it, against its final size. Boxes inside it are its own.
+function View.measure(tip, boxes)
+    local width, height = tip.width or 0, tip.height or 0
+    local below, above, left, right = height, 0, 0, width
+    for _, box in ipairs(boxes) do
+        local x, y, w, h = box[1], box[2], box[3], box[4]
+        local outside = y >= height or y + h <= 0 or x >= width or x + w <= 0
+        if outside then
+            if y >= height then below = math.max(below, y + h) end
+            if y + h <= 0 then above = math.min(above, y) end
+            left, right = math.min(left, x), math.max(right, x + w)
+        end
+    end
+    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = below, above, left, right
 end
 
 -- Tooltip replacements load after LootBox, so this waits until the game starts,
@@ -191,20 +212,20 @@ local function hookTooltip()
         if self.lootBoxRendering then return inner(self, ...) end
         self.lootBoxRendering, self.lootBoxDrawn = true, nil
         -- Another mod may draw its own box beside the tooltip, which the tooltip's
-        -- size does not count; note how far such boxes reach, so LootBox's lines
-        -- and card go past them rather than over them.
+        -- size does not count. Every box drawn while it renders is noted, then
+        -- set against the tooltip's final size, so LootBox's lines and card go
+        -- past such boxes rather than over them.
         local own = rawget(self, "drawRect")
-        local below, above, right = self.height, 0, self.width
+        local boxes = {}
         self.drawRect = function(tip, x, y, w, h, ...)
             if type(x) == "number" and type(y) == "number" and type(w) == "number" and type(h) == "number" then
-                if y >= tip.height then below = math.max(below, y + h); right = math.max(right, x + w)
-                elseif y + h <= 0 then above = math.min(above, y); right = math.max(right, x + w) end
+                boxes[#boxes + 1] = { x, y, w, h }
             end
             return (own or ISToolTipInv.drawRect or ISUIElement.drawRect)(tip, x, y, w, h, ...)
         end
         local ok, failure = pcall(inner, self, ...)
         self.drawRect = own
-        self.lootBoxBelow, self.lootBoxAbove, self.lootBoxRight = below, above, right
+        View.measure(self, boxes)
         self.lootBoxRendering = nil
         if not ok then error(failure, 0) end
         if not self.lootBoxDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end

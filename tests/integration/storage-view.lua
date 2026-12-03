@@ -314,4 +314,33 @@ test("LootBox's lines go past a box another mod draws below the tooltip, and the
     ISToolTipInv.render = base
 end)
 
+test("boxes are measured against the tooltip's final size, which can change while it renders", function()
+    f.home = {name = "Pantry", tiles = 1, container = {}}
+    local base = ISToolTipInv.render
+    local tip = {item = item(), width = 100, height = 50, boxes = {}, backgroundColor = {}, borderColor = {}}
+    function tip:isVisible() return true end
+    function tip:getAbsoluteX() return 10 end
+    function tip:getAbsoluteY() return 100 end
+    function tip:drawRect(x, y) self.boxes[#self.boxes + 1] = y end
+    function tip:drawRectBorder() end
+    function tip:drawText() end
+    ISContextMenu = {instance = {visibleCheck = false}}
+    -- The game resizes the tooltip for its new item while it renders.
+    local size = {100, 100}
+    local wrapped = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) self.width, self.height = size[1], size[2]; return wrapped(self, ...) end
+    Events.OnGameStart.fn(); tick()
+    ISToolTipInv.render(tip)
+    assert(tip.boxes[#tip.boxes] == 100, "Grown from 50 to 100: LootBox's lines start under it, at " .. tostring(tip.boxes[#tip.boxes]))
+    -- A reused tooltip that shrinks and then has a box drawn under it by another mod.
+    local inner = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) inner(self, ...); self:drawRect(0, self.height, 160, 40) end
+    Events.OnGameStart.fn(); tick()
+    size = {120, 50}
+    tip.boxes = {}
+    ISToolTipInv.render(tip)
+    assert(tip.boxes[#tip.boxes] == 90, "Shrunk to 50 with a 40-tall box under it: LootBox's lines at 90, not " .. tostring(tip.boxes[#tip.boxes]))
+    ISToolTipInv.render = base
+end)
+
 print(passed .. " storage view cases passed")
