@@ -151,25 +151,53 @@ local function drawBelow(tip)
     if #shown == 0 then return end
     local width, height = tip.width, #shown * K.LINE + 8
     for _, line in ipairs(shown) do width = math.max(width, K.width(line.text) + 16) end
-    local y = tip.height
+    -- Past any box another mod drew below or above the tooltip (Second Nature's food lines).
+    local below, above = tip.lootBoxBelow or tip.height, tip.lootBoxAbove or 0
+    local y = below
     -- A controller's tooltip hangs over the window it belongs to.
-    if tip.anchorBottomLeft and not tip.followMouse or tip:getAbsoluteY() + y + height > getCore():getScreenHeight() then y = -height end
-    if tip:getAbsoluteY() + y < 0 then y = tip.height end
+    if tip.anchorBottomLeft and not tip.followMouse or tip:getAbsoluteY() + y + height > getCore():getScreenHeight() then y = above - height end
+    if tip:getAbsoluteY() + y < 0 then y = below end
     local x = math.min(0, getCore():getScreenWidth() - tip:getAbsoluteX() - width)
     local b, e = tip.backgroundColor, tip.borderColor
     tip:drawRect(x, y, width, height, b.a, b.r, b.g, b.b)
     tip:drawRectBorder(x, y, width, height, e.a, e.r, e.g, e.b)
+    -- The card goes past these lines too.
+    if y >= 0 then tip.lootBoxBelow = math.max(tip.lootBoxBelow or tip.height, y + height)
+    else tip.lootBoxAbove = math.min(tip.lootBoxAbove or 0, y) end
+    tip.lootBoxLeft, tip.lootBoxRight = math.min(tip.lootBoxLeft or 0, x), math.max(tip.lootBoxRight or tip.width, x + width)
     for index, line in ipairs(shown) do
         tip:drawText(line.text, x + 8, y + 4 + (index - 1) * K.LINE, line.color.r, line.color.g, line.color.b, 1, K.FONT)
     end
 end
 
--- Tooltip replacements load after LootBox, so this waits until the game starts.
+-- How far boxes drawn outside the tooltip reach: below, above, left and right
+-- of it, against its final size. Boxes inside it are its own.
+function View.measure(tip, boxes)
+    local width, height = tip.width or 0, tip.height or 0
+    local below, above, left, right = height, 0, 0, width
+    for _, box in ipairs(boxes) do
+        local x, y, w, h = box[1], box[2], box[3], box[4]
+        local outside = y >= height or y + h <= 0 or x >= width or x + w <= 0
+        if outside then
+            if y >= height then below = math.max(below, y + h) end
+            if y + h <= 0 then above = math.min(above, y) end
+            left, right = math.min(left, x), math.max(right, x + w)
+        end
+    end
+    tip.lootBoxBelow, tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = below, above, left, right
+end
+
+-- Tooltip replacements load after LootBox, so this waits until the game starts,
+-- and looks again on the first tick. A mod that wraps the tooltip at game start
+-- after LootBox and draws some tooltips itself without calling what it wraps
+-- (Second Nature's full food tooltip) would otherwise hide the card, so LootBox
+-- wraps again outside it. Only the outermost LootBox layer draws, after
+-- everything inside it.
 local function hookTooltip()
-    if View.hooked or not ISToolTipInv then return end
-    View.hooked = true
-    local neat = NeatInventory and NeatInventory.enabled and NeatInventory.Tooltip
+    if not ISToolTipInv or ISToolTipInv.render == View.wrapper then return end
+    local neat = not View.neatHooked and NeatInventory and NeatInventory.enabled and NeatInventory.Tooltip
     if neat and type(neat.extraLines) == "function" then
+        View.neatHooked = true
         local extra = neat.extraLines
         function neat.extraLines(tip, ...)
             local result = extra(tip, ...)
@@ -179,13 +207,32 @@ local function hookTooltip()
         end
     end
     -- Another mod may draw some tooltips itself, without NeatUI's lines.
-    local render = ISToolTipInv.render
-    function ISToolTipInv:render(...)
-        self.lootBoxDrawn = nil
-        render(self, ...)
+    local inner = ISToolTipInv.render
+    local function render(self, ...)
+        if self.lootBoxRendering then return inner(self, ...) end
+        self.lootBoxRendering, self.lootBoxDrawn = true, nil
+        -- Another mod may draw its own box beside the tooltip, which the tooltip's
+        -- size does not count. Every box drawn while it renders is noted, then
+        -- set against the tooltip's final size, so LootBox's lines and card go
+        -- past such boxes rather than over them.
+        local own = rawget(self, "drawRect")
+        local boxes = {}
+        self.drawRect = function(tip, x, y, w, h, ...)
+            if type(x) == "number" and type(y) == "number" and type(w) == "number" and type(h) == "number" then
+                boxes[#boxes + 1] = { x, y, w, h }
+            end
+            return (own or ISToolTipInv.drawRect or ISUIElement.drawRect)(tip, x, y, w, h, ...)
+        end
+        local ok, failure = pcall(inner, self, ...)
+        self.drawRect = own
+        View.measure(self, boxes)
+        self.lootBoxRendering = nil
+        if not ok then error(failure, 0) end
         if not self.lootBoxDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end
         Log.guard("ItemCard.tooltip", ItemCard.show, self, ownerOf(self))
     end
+    View.wrapper = render
+    ISToolTipInv.render = render
 end
 
 -- Show me ------------------------------------------------------------------
@@ -244,7 +291,14 @@ end
 
 function View.install()
     Events.OnRefreshInventoryWindowContainers.Add(function(page, phase) Log.guard("StorageView.containers", View.refreshContainers, page, phase) end)
-    Events.OnGameStart.Add(hookTooltip)
+    local function settle()
+        Events.OnTick.Remove(settle)
+        hookTooltip()
+    end
+    Events.OnGameStart.Add(function()
+        hookTooltip()
+        if Events.OnTick then Events.OnTick.Add(settle) end
+    end)
     ItemCard.install()
 end
 

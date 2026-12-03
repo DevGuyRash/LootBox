@@ -12,6 +12,16 @@ function getSpecificPlayer(index) return f.players[index] end
 function getCore() return {getScreenWidth = function() return 1000 end, getScreenHeight = function() return 600 end} end
 Events = {}
 for _, name in ipairs({"OnRefreshInventoryWindowContainers", "OnGameStart"}) do Events[name] = {Add = function(fn) Events[name].fn = fn end} end
+Events.OnTick = {handlers = {}}
+function Events.OnTick.Add(fn) table.insert(Events.OnTick.handlers, fn) end
+function Events.OnTick.Remove(fn)
+    for index, handler in ipairs(Events.OnTick.handlers) do if handler == fn then table.remove(Events.OnTick.handlers, index); return end end
+end
+local function tick()
+    local now = {}
+    for index, handler in ipairs(Events.OnTick.handlers) do now[index] = handler end
+    for _, handler in ipairs(now) do handler() end
+end
 package.loaded["LootBox/Log"] = {guard = function(_, run, ...) return run(...) end}
 package.loaded["LootBox/UIKit"] = {LINE = 10, FONT = "small", colors = setmetatable({}, {__index = function() return {r = 1, g = 1, b = 1, a = 1} end}),
     width = function(text) return #text * 10 end, fit = function(text, width) return text:sub(1, math.floor(width / 10)) end}
@@ -248,6 +258,89 @@ test("show me marks the way, outlines what is loaded, and stops on arrival or af
     ok, text = View.show(0, {name = "Pack", carried = true})
     assert(ok and text == "You are carrying Pack" and #f.marks == 3)
     assert(View.show(0, {name = "Truck", tiles = math.huge}) == nil)
+end)
+
+test("a mod that wraps the tooltip after LootBox and draws some itself still gets the card, once", function()
+    f.home = nil
+    local base = ISToolTipInv.render
+    local tip = {item = item(), width = 100, height = 50, boxes = {}, backgroundColor = {}, borderColor = {}}
+    function tip:isVisible() return true end
+    function tip:getAbsoluteX() return 10 end
+    function tip:getAbsoluteY() return 100 end
+    function tip:drawRect() end
+    function tip:drawRectBorder() end
+    function tip:drawText() end
+    ISContextMenu = {instance = {visibleCheck = false}}
+    -- As Second Nature's full food tooltip: drawn by the mod, without calling what it wraps.
+    local wrapped = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) if self.full then self.fullDrawn = true; return end return wrapped(self, ...) end
+    tip.full = true
+    ISToolTipInv.render(tip)
+    assert(tip.fullDrawn and (tip.cards or 0) == 0, "Before the first tick the mod's own tooltip hides the card")
+    tick()
+    ISToolTipInv.render(tip)
+    assert(tip.cards == 1, "After it LootBox wraps outside the mod and draws the card")
+    tip.full, tip.cards = nil, 0
+    ISToolTipInv.render(tip)
+    assert(tip.cards == 1, "A tooltip the mod passes on gets one card, not one per LootBox layer")
+    assert(#Events.OnTick.handlers == 0, "The first tick looks once")
+    Events.OnGameStart.fn()
+    tick()
+    local again = ISToolTipInv.render
+    Events.OnGameStart.fn(); tick()
+    assert(ISToolTipInv.render == again, "Already outermost: not wrapped again")
+    ISToolTipInv.render = base
+end)
+
+test("LootBox's lines go past a box another mod draws below the tooltip, and the card past one wider than it", function()
+    f.home = {name = "Pantry", tiles = 1, container = {}}
+    local base = ISToolTipInv.render
+    local tip = {item = item(), width = 100, height = 50, boxes = {}, backgroundColor = {}, borderColor = {}}
+    function tip:isVisible() return true end
+    function tip:getAbsoluteX() return 10 end
+    function tip:getAbsoluteY() return 100 end
+    function tip:drawRect(x, y) self.boxes[#self.boxes + 1] = y end
+    function tip:drawRectBorder() end
+    function tip:drawText() end
+    ISContextMenu = {instance = {visibleCheck = false}}
+    -- As Second Nature's supplement: its own box under the tooltip, 40 tall and 160 wide, without growing the tooltip.
+    local wrapped = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) wrapped(self, ...); self:drawRect(0, self.height, 160, 40) end
+    Events.OnGameStart.fn(); tick()
+    ISToolTipInv.render(tip)
+    assert(tip.boxes[1] == 50 and tip.boxes[2] == 90, "The mod's box at 50, LootBox's beneath it at 90: " .. table.concat(tip.boxes, ","))
+    assert(tip.lootBoxRight == 160, "The card is told the mod's box reaches 160 to the right")
+    assert(rawget(tip, "drawRect") ~= nil and tip.boxes[3] == nil)
+    ISToolTipInv.render = base
+end)
+
+test("boxes are measured against the tooltip's final size, which can change while it renders", function()
+    f.home = {name = "Pantry", tiles = 1, container = {}}
+    local base = ISToolTipInv.render
+    local tip = {item = item(), width = 100, height = 50, boxes = {}, backgroundColor = {}, borderColor = {}}
+    function tip:isVisible() return true end
+    function tip:getAbsoluteX() return 10 end
+    function tip:getAbsoluteY() return 100 end
+    function tip:drawRect(x, y) self.boxes[#self.boxes + 1] = y end
+    function tip:drawRectBorder() end
+    function tip:drawText() end
+    ISContextMenu = {instance = {visibleCheck = false}}
+    -- The game resizes the tooltip for its new item while it renders.
+    local size = {100, 100}
+    local wrapped = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) self.width, self.height = size[1], size[2]; return wrapped(self, ...) end
+    Events.OnGameStart.fn(); tick()
+    ISToolTipInv.render(tip)
+    assert(tip.boxes[#tip.boxes] == 100, "Grown from 50 to 100: LootBox's lines start under it, at " .. tostring(tip.boxes[#tip.boxes]))
+    -- A reused tooltip that shrinks and then has a box drawn under it by another mod.
+    local inner = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) inner(self, ...); self:drawRect(0, self.height, 160, 40) end
+    Events.OnGameStart.fn(); tick()
+    size = {120, 50}
+    tip.boxes = {}
+    ISToolTipInv.render(tip)
+    assert(tip.boxes[#tip.boxes] == 90, "Shrunk to 50 with a 40-tall box under it: LootBox's lines at 90, not " .. tostring(tip.boxes[#tip.boxes]))
+    ISToolTipInv.render = base
 end)
 
 print(passed .. " storage view cases passed")

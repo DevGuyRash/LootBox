@@ -19,7 +19,7 @@ function getTimestampMs() return f.now end
 function getTextOrNull() return nil end
 function getText(key) return key end
 function getSpecificPlayer(index) return f.players[index] end
-function getItemNameFromFullType(fullType) return (fullType:gsub("^Base%.", "")) end
+function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 -- The player's good and bad highlight colours (Core.getGoodHighlitedColor, getBadHighlitedColor).
 local function colorInfo(r, g, b) return { getR = function() return r end, getG = function() return g end, getB = function() return b end } end
 function getCore() return { getScreenWidth = function() return f.screenW end, getScreenHeight = function() return f.screenH end,
@@ -169,16 +169,16 @@ test("an axe is set against the bat in hand, by what the game works out for this
     -- x(0.3 + 0.1 x level 4), x(1 + 0.32 x (5 - 1)) for a 32% crit (20 + 3 x 4) of x5.
     local damage = row(model, "Your hit power")
     assert(damage.text == "2.58" and damage.tone == "good", damage.text)
-    assert(row(model, "Critical chance").text == "32%")
+    assert(row(model, "Critical chance").text == "32% (from front, full swing, one hand)")
     -- IsoTree.WeaponHit: 160 -> 125 -> 90 -> 55 -> 20 -> -15; the largest tree's 560 takes 16.
     assert(row(model, "Hits to fell a tree").text == "5 (largest 16)")
     -- IsoDoor.WeaponHit at Strength 6 (x1.15): int(80.5) + a tenth of int(241.5) = 104.1 a hit, so 500 takes 5.
     assert(row(model, "Hits to break a door").text == "5")
-    -- damageCheck: one in 35 + Maintenance 2 + half of level 4; 13 condition left.
-    assert(row(model, "Wear per hit").text == "2.6%")
+    -- damageCheck: one in 35 + Maintenance 2 + half of level 4 = 1/39 = 2.564%; 13 condition left.
+    assert(row(model, "Wear per hit").text == "2.56%")
     assert(row(model, "Hits until broken").text == "507")
     -- calculateCombatSpeed: 0.8, x0.8 for an axe, +0.12 and +0.1, x1.15.
-    assert(row(model, "Swing speed").text == "x0.99")
+    assert(row(model, "Swing speed").text == "x0.99 (rested)")
     assert(model.summary[1].text:find("hit power") and model.summary[1].tone == "good", model.summary[1].text)
 end)
 
@@ -209,7 +209,7 @@ test("a strap or pouch worn for the gun's kind of ammo reloads it faster", funct
     assert(near(F.reloadSpeed(pistol, ctx()), 1.15))
     -- Magazine pouches do nothing for a shotgun; a shell strap does.
     assert(near(F.reloadSpeed(shotgun, ctx()), 1.0))
-    f.chr.getWornItem = function() return obj({}, { getClothingItemName = "AmmoStrap_Shells" }) end
+    f.chr.getWornItem = function() return obj({}, { getClothingItem = {}, getClothingItemName = "AmmoStrap_Shells" }) end
     assert(near(F.reloadSpeed(shotgun, ctx()), 1.15))
     ItemTag.RELOAD_FAST_MAGAZINES, AmmoType, ItemBodyLocation = nil, nil, nil
 end)
@@ -288,7 +288,7 @@ test("a gun's hit chance, crit and jam follow the game's formulas for this chara
     local low, high = F.sightRange(gun, ctx())
     assert(near(low, 1.8) and near(high, 6.6))
     assert(F.gunRange(gun, ctx()) == 16.5)
-    assert(F.ammoText(F.ammo(gun), gun) == "5/15")
+    assert(F.ammoText(F.ammo(gun), gun) == "4/15")
 end)
 
 -- The scripts of a pistol that takes a magazine, a revolver loaded by hand,
@@ -335,6 +335,14 @@ test("a gun says what it fires through its magazine and every part it takes; eac
     f.primary = pistol
     local note = Stats.card(rounds, f.chr, {}).notes[1]
     assert(note.text == "Fits your M9 Pistol" and note.tone == "good")
+    -- A converted live gun no longer fits the original cartridge or magazine
+    -- in hand, even though the catalog still lists the original model.
+    pistol.getAmmoType = function() return obj({}, { getItemKey = "Other.ConvertedRound" }) end
+    pistol.getMagazineType = function() return nil end
+    assert(row(Stats.card(pistol, f.chr, {}), "Fires").text == "Other.ConvertedRound")
+    local originalRounds = Stats.card(rounds, f.chr, {})
+    assert(row(originalRounds, "Fits").text == "Pistol" and #originalRounds.notes == 0)
+    assert(#Stats.card(clip, f.chr, {}).notes == 0)
 end)
 
 -- Clothing whose getDefForPart answers per body part, as Clothing.getDefForPart does.
@@ -382,7 +390,9 @@ test("a coat compares its insulation and vision with both layers it displaces", 
     local model = Card.model(layer("New coat", "Jacket", 0.7, 0.9), 0)
     assert(model.vs == "vs Old coat, Hood")
     assert(row(model, "Insulation").delta == "+40%")
-    assert(row(model, "Vision impairment").delta == "+0.5")
+    -- The two displaced layers retain 0.5 x 0.8 = 40% vision. The new
+    -- coat retains 90%, so impairment drops from 60% to 10%.
+    assert(row(model, "Vision impairment").delta == "-50%" and row(model, "Vision impairment").tone == "good")
 end)
 
 test("a hovering clothing card picks up changes in coverage and worn layers on its next refresh", function()
@@ -398,6 +408,12 @@ test("a hovering clothing card picks up changes in coverage and worn layers on i
     f.now = f.now + Card.CACHE_MS
     local refreshed = Card.model(coat, 0)
     assert(row(refreshed, "Neck").text == "20 / 35" and not row(refreshed, "Upper torso"))
+    -- The same item hovered in another stack is a new card at once, inside the cache time.
+    local here = Card.model(coat, 0, 2)
+    assert(Card.model(coat, 0, 2) == here, "Unchanged hover: the card is reused")
+    assert(Card.model(coat, 0, 3) ~= here, "Another stack weight")
+    local inBag = Card.model(coat, 0, 3, "In: Backpack")
+    assert(Card.model(coat, 0, 3, "In: Crate") ~= inBag, "Another NeatUI source line")
 end)
 
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
@@ -414,28 +430,27 @@ test("a worn place that holds several takes nothing off, and a bag is set agains
     f.worn = { { item = old, location = "Back" } }
     -- A bag fills more slowly than it runs: 0.9 counts half again when full; half full is 1 - 0.1 x 1.25.
     -- A bag's run speed is only in its script, as the game loaded it.
-    local inside = obj({}, { getContentsWeight = 10 })
     local script = obj({}, { getFullName = "Base.Pack", getLoadedScriptBodies = function()
-        return list({ "{ DisplayCategory = Bag, RunSpeedModifier = 0.9, CombatSpeedModifier = 0.95, Capacity = 20, }" }) end })
+        return list({ "container.txt", "{ DisplayCategory = Bag, RunSpeedModifier = 0.9, CombatSpeedModifier = 0.95, Capacity = 20, }" }) end })
     local pack = obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = "Pack", canBeEquipped = "Back", getCapacity = 20,
-        getEffectiveCapacity = 20, getInventory = inside, getScriptItem = script })
+        getEffectiveCapacity = 20, getContentsWeight = 10, getScriptItem = script })
     local model = Stats.card(pack, f.chr, {})
     assert(model.vs == "vs Schoolbag")
-    assert(row(model, "Capacity").text == "20" and row(model, "Capacity").delta == "+5")
+    assert(row(model, "Your capacity").text == "20" and row(model, "Your capacity").delta == "+5")
     assert(near(F.bagRunSpeed(pack, ctx()), 0.875))
-    assert(row(model, "Combat speed").text == "x0.95")
+    assert(row(model, "Combat speed").text == "-5%")
 end)
 
-test("food says when it goes stale and rotten where it is, slower in a powered fridge and not at all frozen", function()
+test("food says when it goes stale and rotten at its current location, after thawing if frozen", function()
     f.sandbox.FoodRotSpeed, f.sandbox.FridgeFactor = 3, 3
     local apple = obj({ "InventoryItem", "Food" }, { getAge = 1, getOffAge = 5, getOffAgeMax = 8, isFrozen = false })
     assert(F.staleIn(apple) == 96 and F.rottenIn(apple) == 168)
-    local fridge = obj({}, { isFridge = true, isPowered = true })
+    local fridge = obj({}, { isFridge = true, getSourceGrid = obj({}, { haveElectricity = true }) })
     apple.getContainer = function() return fridge end
-    -- Food.updateAge: a powered fridge at the middle setting ages food at 0.2.
+    -- Food.updateAge: square electricity in a fridge at the middle setting ages food at 0.2.
     assert(near(F.staleIn(apple), 480))
     apple.isFrozen = function() return true end
-    assert(F.staleIn(apple) == nil)
+    assert(row(Stats.card(apple, f.chr, {}), "Stale after thawing").text == "20 days")
     -- Tinned food that never spoils says nothing.
     local tin = obj({ "InventoryItem", "Food" }, { getAge = 0, getOffAge = 1000000000, getOffAgeMax = 1000000000 })
     assert(F.staleIn(tin) == nil)
@@ -448,10 +463,10 @@ test("a skill book says what it teaches, its XP boost, the time left to read it,
     local book = obj({ "InventoryItem", "Literature" }, { getSkillTrained = "Carpentry", getLvlSkillTrained = 1, getMaxLevelTrained = 2,
         getNumberOfPages = 220, getFullType = "Base.BookCarpentry1" })
     assert(F.bookMultiplier(book) == 3)
-    -- ISReadABook:getDuration: 200 pages left at 2 minutes, 0.7 of that for a Fast Reader.
-    assert(F.readMinutes(book, ctx()) == 400)
+    -- 200 pages left at 2 minutes per page, with the 0.8 game-clock conversion.
+    assert(near(F.readMinutes(book, ctx()), 320))
     f.traits.FAST_READER = true
-    assert(near(F.readMinutes(book, ctx()), 280))
+    assert(near(F.readMinutes(book, ctx()), 224))
     local advanced = obj({ "InventoryItem", "Literature" }, { getSkillTrained = "Carpentry", getLvlSkillTrained = 3, getMaxLevelTrained = 4,
         getNumberOfPages = 260 })
     assert(F.bookMultiplier(advanced) == 5)
@@ -468,7 +483,7 @@ test("a fishing rod says how long its line holds, its line, hook and bait, and b
     f.chr.modData.Fishing_IsFirstFishing = nil
     assert(F.rodTension(rod, ctx()) == 450)
     assert(F.rodLine(rod) == "FishingLine" and F.rodLineCondition(rod) == 0.5)
-    assert(F.rodHook(rod) == "FishingHook (bites x1.2)")
+    assert(F.rodHook(rod) == "FishingHook")
     -- FishingRod:consumeLure: a roll of 20 beats level 3 sixteen times in twenty; a lure goes once in 120.
     assert(F.lureText(obj({}, { getFullType = "Base.Worm" }), ctx()) == "used up on 80% of catches")
     assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 1% of catches")
@@ -571,6 +586,94 @@ test("a rebuilt card reads the current kind of the same weapon", function()
     assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
 end)
 
+test("the card never covers the tooltip or a box another mod drew beside it while there is room elsewhere", function()
+    local w0, h0 = f.screenW, f.screenH
+    local function overlaps(ax, ay, aw, ah, bx, by, bw, bh) return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah end
+    -- 1200x900: a 300x200 tooltip at (700, 650), a 450x80 box above it, a 400x160 card. No room on the right.
+    f.screenW, f.screenH = 1200, 900
+    local tip = tooltip(nil, 700, 650, 300, 200)
+    tip.lootBoxAbove, tip.lootBoxLeft, tip.lootBoxRight = -80, 0, 450
+    local x, y = Card.place(tip, { width = 400, height = 160 })
+    assert(not overlaps(x, y, 400, 160, 0, -80, 450, 80), "Clear of the box above: " .. x .. "," .. y)
+    assert(not overlaps(x, y, 400, 160, 0, 0, 300, 200), "Clear of the tooltip")
+    assert(700 + x >= 0 and 650 + y >= 0 and 700 + x + 400 <= 1200 and 650 + y + 160 <= 900, "On screen")
+    -- 640x480: a tooltip at (25, 100) with a box under it; only below both is free.
+    f.screenW, f.screenH = 640, 480
+    tip = tooltip(nil, 25, 100, 300, 120)
+    tip.lootBoxBelow, tip.lootBoxRight = 164, 300
+    x, y = Card.place(tip, { width = 400, height = 200 })
+    assert(y >= 164 + Card.GAP and not overlaps(x, y, 400, 200, 0, 0, 300, 164), "Below the tooltip and the box: " .. x .. "," .. y)
+    f.screenW, f.screenH = w0, h0
+end)
+
+test("a name too long for the card wraps inside it", function()
+    local K = require "LootBox/UIKit"
+    local name = string.rep("Very Long Custom Bag Name ", 8)
+    local model = { title = name, vs = "vs ALICE Pack", summary = {}, notes = {}, folded = 0,
+        groups = { { name = "Bag", rows = { { label = "Capacity", text = "28" } } } } }
+    local layout = Card.layout(model, 900, 1200)
+    assert(#layout.title > 1 and layout.twoLineHead, "Wrapped, with the comparison on a line of its own")
+    for _, line in ipairs(layout.title) do assert(K.width(line) <= layout.inner, line) end
+    assert(layout.head >= #layout.title * K.LINE + K.LINE, "The height counts every title line")
+end)
+
+test("a value written under its name still draws its bar", function()
+    local model = { title = "Stew", summary = {}, notes = {}, folded = 0, groups = { { name = "Macronutrients", rows = {
+        { label = "Carbohydrates (Second Nature)", text = "40% of energy", wrap = true, bar = { value = 0.4, tone = "accent" } } } } } }
+    local layout = Card.layout(model)
+    local tip = tooltip(nil, 100, 100)
+    Card.draw(tip, model, layout)
+    local filled = false
+    for _, rect in ipairs(tip.drawn) do
+        if rect.h == Card.BAR and math.abs(rect.w - layout.inner * 0.4) < 1 then filled = true end
+    end
+    assert(filled, "The bar is drawn at 40% of the card's inner width")
+end)
+
+test("a type without its module, as a mask's fitted filter reports it, is named without the game's lookup throwing", function()
+    local F = require "LootBox/ItemFormulas"
+    assert(F.nameOf("GasmaskFilter") == "GasmaskFilter")
+    assert(F.nameOf("Base.GasmaskFilter") == "GasmaskFilter")
+    assert(F.nameOf(false) == nil and F.nameOf(nil) == nil and F.nameOf("") == nil)
+end)
+
+test("the card goes past a box another mod drew beside the tooltip that reaches further right", function()
+    local tip = tooltip(nil, 100, 100)
+    local layout = { width = 200, height = 100 }
+    local x = Card.place(tip, layout)
+    tip.lootBoxRight = tip.width + 60
+    local past = Card.place(tip, layout)
+    assert(past == x + 60, x .. " then " .. past)
+end)
+
+test("a list too long for the screen is cut at its width, and the card says how many lines it hides", function()
+    local names = {}
+    for i = 1, 160 do names[i] = { text = "Item " .. i } end
+    local model = { title = "Big Bag", summary = {}, notes = {}, folded = 0,
+        groups = { { name = "Bag", rows = { { label = "Contents", text = "", items = names } } } } }
+    local width, height = 640 - Card.GAP * 2, 480 - Card.GAP * 2
+    local layout = Card.layout(model, height, width)
+    assert(layout.width <= width and layout.height <= height, layout.width .. "x" .. layout.height)
+    local shown = 0
+    for _, column in ipairs(layout.columns) do for _, unit in ipairs(column) do if unit.line then shown = shown + 1 end end end
+    assert(layout.hidden > 0 and shown + layout.hidden == 160, shown .. " + " .. layout.hidden)
+    -- The foot line saying so has room: the height counts it and stays on screen.
+    local K = require "LootBox/UIKit"
+    local tallest = 0
+    for _, column in ipairs(layout.columns) do
+        local used = 0
+        for _, unit in ipairs(column) do used = used + unit.height end
+        tallest = math.max(tallest, used)
+    end
+    assert(layout.height <= height and layout.foot == K.LINE, "Foot line counted")
+    local tip = tooltip(nil, 100, 100)
+    Card.draw(tip, model, layout)
+    assert(shows(tip, layout.hidden .. " more lines than fit on screen"))
+    -- With room for every column nothing is cut and nothing is said.
+    local roomy = Card.layout(model, height)
+    assert(roomy.hidden == 0)
+end)
+
 test("a card taller than the screen goes on in a further column, every row on screen", function()
     local rows = {}
     for i = 1, 60 do rows[i] = { label = "Row " .. i, text = tostring(i) } end
@@ -595,10 +698,13 @@ test("a value too wide for its column is written under its name, so labels keep 
     assert(layout.lines[model.groups[1].rows[2]] ~= nil and layout.value == 6 * #"15 tiles")
 end)
 
-test("an item with nothing more than its weight or what it burns for gets no card", function()
+test("stock Screws gets no card for category, weight or burn time alone", function()
+    local screws = obj({ "InventoryItem" }, {
+        getName = "Screws", getFullType = "Base.Screws", getDisplayCategory = "Material", getActualWeight = 0.05,
+    })
+    assert(Stats.card(screws, f.chr, {}) == nil)
     ISCampingMenu = { isValidFuel = function() return true end, getFuelDurationForItem = function() return 1.5 end }
-    local card = obj({ "InventoryItem" }, { getDisplayName = "ID Card", getActualWeight = 0.1 })
-    assert(Stats.card(card, f.chr, {}) == nil)
+    assert(Stats.card(screws, f.chr, {}) == nil)
     ISCampingMenu = nil
 end)
 
@@ -608,14 +714,14 @@ test("a hammer's handle and head wear apart: each has its condition, its wear pe
         getConditionLowerChance = 35, getHeadConditionMax = 10, getHeadCondition = 3, getHeadConditionLowerChance = 60,
         isOfWeaponCategory = categories("SMALL_BLUNT"), getCriticalChance = 20, getBaseSpeed = 1 })
     local model = Stats.card(hammer, f.chr, {})
-    -- damageCheck: one in 35 + Maintenance 1 + half of level 1 (rounded down to 0) = 36; head one in 61.
+    -- damageCheck: one in 35 + Maintenance 1 + half of level 1 (rounded down to 0) = 36 (2.78%); head one in 61 (1.64%).
     local handle = row(model, "Handle condition")
     -- ColorInfo.interp from bad to good at 0.8: red 1 - 0.8, green 0.8, blue 0.2 x 0.8.
     assert(handle and handle.text == "8/10" and blend(handle.bar.tone, 0.2, 0.8, 0.16))
-    assert(row(model, "Handle wear per hit").text == "2.8%" and row(model, "Hits until the handle breaks").text == "288")
+    assert(row(model, "Handle wear per hit").text == "2.78%" and row(model, "Hits until the handle breaks").text == "288")
     local head = row(model, "Head condition")
     assert(head.text == "3/10" and blend(head.bar.tone, 0.7, 0.3, 0.06) and near(head.bar.value, 0.3))
-    assert(row(model, "Head wear per hit").text == "1.6%" and row(model, "Hits until the head breaks").text == "183")
+    assert(row(model, "Head wear per hit").text == "1.64%" and row(model, "Hits until head wears out").text == "183")
     assert(row(model, "Condition") == nil, "One condition row, called the handle's")
     -- A weapon without a head keeps the plain names.
     assert(row(Stats.card(bat(), f.chr, {}), "Condition") ~= nil)
@@ -625,11 +731,11 @@ test("a weapon that always knocks down always crits, as the game rolls it, and a
     local sledge = weapon({ getCriticalChance = 20, isAlwaysKnockdown = true, getMinDamage = 2, getMaxDamage = 3, isOfWeaponCategory = categories("BLUNT"),
         getSwingAnim = "Heavy" })
     local crit = row(Stats.card(sledge, f.chr, {}), "Critical chance")
-    assert(row(Stats.card(sledge, f.chr, {}), "Swing").text == "Heavy")
+    assert(row(Stats.card(sledge, f.chr, {}), "Swing") == nil)
     assert(crit.text == "Always" and crit.valueTone == "good")
     -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
     local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
-    assert(row(Stats.card(dull, f.chr, {}), "Critical chance").text == "10%")
+    assert(row(Stats.card(dull, f.chr, {}), "Critical chance").text == "10% (from front, full swing, one hand)")
 end)
 
 test("arm strain per hit follows addCombatMuscleStrain, halved for each arm of a two-handed weapon", function()
@@ -637,7 +743,7 @@ test("arm strain per hit follows addCombatMuscleStrain, halved for each arm of a
     local knife = weapon({ getWeight = 0.3, getEnduranceMod = 1, getStrainModifier = 1, getMinDamage = 0.3, getMaxDamage = 0.57 })
     -- 0.3 x 0.15 x 1 x 0.3 x 4 x 2 = 0.108, x (15 - 5) / 10, x0.65 x2.5 = 0.1755 of 100.
     assert(near(F.muscleStrain(knife, ctx()), 0.001755))
-    assert(row(Stats.card(knife, f.chr, {}), "Arm strain per hit").text == "0.18%")
+    assert(row(Stats.card(knife, f.chr, {}), "Arm strain per hit").text == "0.18% (1 target, one hand)")
     -- Strength 9, skill 4 in its perk, a 1.5 strain modifier, two-handed: 6 x 0.15 x 0.3 x 8 = 2.16, x0.6, x0.7 x1.5, x0.5, x1.625.
     f.perks = { Strength = 9, Blunt = 4 }
     local sledge = weapon({ getWeight = 6, getEnduranceMod = 1, getStrainModifier = 1.5, isTwoHandWeapon = true, getPerk = "Blunt" })
@@ -668,7 +774,8 @@ test("a gun's aim and recoil read in seconds, its load by what a magazine holds,
     assert(row(Stats.card(rifle, f.chr, {}), "Recoil delay").text == "0.37 s")
     local model = Stats.card(rifle, f.chr, {})
     local ammo = row(model, "Ammo")
-    assert(ammo.text == "No magazine" and ammo.valueTone == "bad")
+    assert(ammo.text == "0/30" and ammo.valueTone == "warn")
+    assert(row(model, "Magazine").text == "Missing" and row(model, "Magazine").valueTone == "bad")
     assert(row(model, "Rounds per load").text == "30")
     assert(row(model, "Fire mode").text == "Auto (or Single)")
     -- Against a revolver in hand, rounds loaded now are no reason; what a load holds is.
@@ -711,7 +818,7 @@ test("lists are one entry a line, what is yours first, and a long one shows its 
     local users = Links.users
     Links.users = function() return names end
     local round = obj({ "InventoryItem" }, { getFullType = "Base.Round" })
-    f.primary = weapon({ isRanged = true, getFullType = "Base.Gun7" })
+    f.primary = weapon({ isRanged = true, getFullType = "Base.Gun7", getAmmoType = "Base.Round" })
     local fits = row(Stats.card(round, f.chr, {}), "Fits")
     -- Stats.LIST is 6: five names and a line for the four more.
     assert(#fits.items == 6 and fits.items[1].text == "Gun7 (yours)" and fits.items[1].tone == "good")
@@ -747,7 +854,7 @@ test("weight says what it weighs where it would be carried, durations read as a 
 end)
 
 test("food and part values are coloured by whether they help", function()
-    local apple = obj({ "InventoryItem", "Food" }, { getHungerChange = -0.1, getFoodSicknessChange = 5, getCalories = 95 })
+    local apple = obj({ "InventoryItem", "Food" }, { getHungerChange = -0.1, getFoodSicknessChange = 5, getCalories = 95, isPackaged = true })
     local model = Stats.card(apple, f.chr, {})
     assert(row(model, "Hunger").text == "-10" and row(model, "Hunger").valueTone == "good")
     assert(row(model, "Sickness").valueTone == "bad" and row(model, "Calories").valueTone == nil)
@@ -773,6 +880,39 @@ test("a long list goes on in the next column line by line, and a long name wraps
     -- 84 characters at 6 px in a 420 px card less padding and indent wrap onto two lines.
     assert(lines == 101 and layout.lines[model.groups[1].rows[1]][1].tone == "good", lines)
     assert(layout.column == Card.MAX)
+end)
+
+test("the stack under the pointer and long durations read as the game's tooltip and the user's mods show them", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    -- ObjectTooltip.getWeightOfStack: shown above 0, never below 0.01.
+    assert(row(Stats.card(axe(), f.chr, { stackWeight = 12 }), "Stack encumbrance").text == "12")
+    assert(row(Stats.card(axe(), f.chr, { stackWeight = 0.001 }), "Stack encumbrance").text == "0.01")
+    assert(row(Stats.card(axe(), f.chr, { stackWeight = 0 }), "Stack encumbrance") == nil)
+    assert(row(Stats.card(axe(), f.chr, {}), "Stack encumbrance") == nil)
+    -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under a day in hours.
+    assert(Catalog.format((4 * 24 + 23) * 60, "minutes") == "4d 23h")
+    assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
+    assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
+    assert(Catalog.format(49, "hours") == "2d 1h")
+    assert(Catalog.format(47, "hours") == "1d 23h", "From a day on, as Second Nature's and AllInfo's clocks switch")
+    assert(Catalog.format(23, "hours") == "23h")
+    -- AllInfo floors the hours: 47 hours 59 minutes 40 seconds is still one day and 23 hours.
+    assert(Catalog.format(47 * 60 + 59 + 40 / 60, "minutes") == "1d 23h", "Counted down, not into the next day")
+    -- Rounded down, as AllInfo's "Burn time 7 minutes" counts 7.5 minutes.
+    assert(Catalog.format(7.5, "minutes") == "7 min")
+    assert(Catalog.format(12 * 60 + 50.9, "minutes") == "12h 50m")
+    assert(Catalog.format(30, "minutes") == "30 min")
+    -- The pane hands the game's tooltip the stack weight; the card reads it from there.
+    local seen
+    local model = Card.model
+    local seenWhere
+    Card.model = function(item, index, stack, where) seen, seenWhere = stack, where; return nil end
+    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end }, ninvWhere = "In: Backpack, Crate" }
+    function tip:isVisible() return true end
+    Card.show(tip, 0)
+    Card.model = model
+    assert(seen == 6, tostring(seen))
+    assert(seenWhere == "In: Backpack, Crate", "NeatUI's combined-view line reaches the card")
 end)
 
 print(passed .. " item card cases passed")

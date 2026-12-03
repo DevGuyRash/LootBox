@@ -7,8 +7,7 @@ local F = require "LootBox/ItemFormulas"
 
 local Slots = {}
 
--- What one swaps in the hands: other things held (a torch, tape, food) are
--- not set against each other.
+-- What one swaps in the hands.
 Slots.HELD = { melee = true, firearm = true, explosive = true, rod = true }
 
 local function has(object, method) return object ~= nil and type(object) ~= "string" and object[method] ~= nil end
@@ -93,6 +92,28 @@ function Slots.where(item, chr)
     return gun and "on your " .. Catalog.name(gun) or nil
 end
 
+function Slots.sameDrainablePurpose(item, other)
+    if not instanceof(other, "DrainableComboItem") then return false end
+    if F.lightReach(item) and F.lightReach(other) then return true end
+    local fullType = Catalog.call(item, "getFullType")
+    return fullType ~= nil and fullType == Catalog.call(other, "getFullType")
+end
+
+local function powerTarget(item, kind, chr)
+    if not F.allInfo("ShowDeltas") then return nil end
+    local held = chr:getPrimaryHandItem()
+    if not held or held == item then return nil end
+    if kind == "radio" then
+        if not F.allInfo("PowerLeft") and not F.allInfo("PowerLife") then return nil end
+        if F.battery(item) ~= nil and F.battery(held) ~= nil then return held end
+    elseif Slots.sameDrainablePurpose(item, held) then
+        if F.allInfo("PowerLeft") and F.drainableCharge(item) ~= nil and F.drainableCharge(held) ~= nil then return held end
+        if F.allInfo("PowerLife") and F.lightHours(item) and F.lightHours(held) then return held end
+        if F.lightReach(item) and F.lightReach(held)
+            and (F.allInfo("LightDistance") or F.allInfo("LightStrength") or F.allInfo("LightBeam")) then return held end
+    end
+end
+
 -- What the item would replace, best guess first; empty when nothing.
 function Slots.replaced(item, chr)
     if not chr then return {} end
@@ -103,6 +124,10 @@ function Slots.replaced(item, chr)
         return current and { current } or {}
     end
     if Slots.carried(item, chr) then return {} end
+    if kind == "drainable" or kind == "radio" then
+        local held = powerTarget(item, kind, chr)
+        return held and { held } or {}
+    end
     local location = Slots.location(item)
     if location ~= nil and kind ~= "melee" and kind ~= "firearm" then
         return Slots.displaced(item, chr, location)
@@ -110,12 +135,11 @@ function Slots.replaced(item, chr)
     local result = {}
     if not Slots.HELD[kind] then return result end
     -- Either hand may be empty, so both are looked at by name.
-    local primary = chr:getPrimaryHandItem()
-    if primary and primary ~= item and Catalog.kindOf(primary) == kind then
-        result[1] = primary
-    else
-        local secondary = chr:getSecondaryHandItem()
-        if secondary and secondary ~= item and Catalog.kindOf(secondary) == kind then result[1] = secondary end
+    for _, held in ipairs({ chr:getPrimaryHandItem() or false, chr:getSecondaryHandItem() or false }) do
+        if held and held ~= item and Catalog.kindOf(held) == kind then
+            result[1] = held
+            break
+        end
     end
     return result
 end
@@ -128,7 +152,7 @@ function Slots.compares(item, chr)
     if Slots.gunFor(item, chr) ~= nil then return true end
     if Slots.carried(item, chr) or Slots.location(item) == nil then return false end
     local kind = Catalog.kindOf(item)
-    return kind ~= "melee" and kind ~= "firearm"
+    return kind ~= "melee" and kind ~= "firearm" and kind ~= "drainable" and kind ~= "radio"
 end
 
 function Slots.names(items)

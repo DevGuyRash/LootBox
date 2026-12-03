@@ -44,8 +44,9 @@ local function rowHeight(row) return K.LINE + (row.bar and Card.BAR + 2 or 0) en
 -- Sizes every part once, so drawing only places them. A card taller than
 -- maxHeight goes on in a further column, beside the first, so every row stays
 -- on screen, a long list split between columns line by line; a group's name
--- or a list's name is never left at the foot of a column.
-function Card.layout(model, maxHeight)
+-- or a list's name is never left at the foot of a column. Columns that would
+-- go past maxWidth are left out, and the card says how many lines that hides.
+function Card.layout(model, maxHeight, maxWidth)
     local label, value, delta, entry = 0, 0, 0, 0
     for _, group in ipairs(model.groups) do
         for _, row in ipairs(group.rows) do
@@ -66,11 +67,12 @@ function Card.layout(model, maxHeight)
     for _, note in ipairs(model.notes or {}) do
         for _, line in ipairs(K.wrap(note.text, inner)) do layout.notes[#layout.notes + 1] = { text = line, tone = note.tone } end
     end
-    layout.twoLineHead = model.vs ~= nil and head + PAD * 2 > width
-    local top = K.LINE + (layout.twoLineHead and K.LINE or 0) + #layout.chips * K.LINE + (#layout.chips > 0 and 2 or 0) + #layout.notes * K.LINE
+    -- A name too long for the card wraps; what it is set against then goes on a line of its own.
+    layout.title = K.wrap(model.title, inner)
+    layout.twoLineHead = model.vs ~= nil and (head + PAD * 2 > width or #layout.title > 1)
+    local top = #layout.title * K.LINE + (layout.twoLineHead and K.LINE or 0) + #layout.chips * K.LINE + (#layout.chips > 0 and 2 or 0) + #layout.notes * K.LINE
     layout.head = top
     local foot = model.folded and model.folded > 0 and K.LINE or 0
-    local limit = maxHeight and maxHeight - PAD * 2 - top - foot or math.huge
     -- Every group name, row and line in order, then dealt into columns. A
     -- list is one entry a line and a long value wraps under its name, each
     -- line its own unit, wrapped again when wider than the column.
@@ -92,6 +94,8 @@ function Card.layout(model, maxHeight)
                 layout.lines[row] = lines
                 units[#units + 1] = { label = row, height = K.LINE, keep = true }
                 for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
+                -- A wrapped value keeps its bar, under its lines.
+                if row.bar then units[#units + 1] = { bar = row, height = Card.BAR + 2 } end
             else
                 units[#units + 1] = { row = row, height = rowHeight(row) }
             end
@@ -103,17 +107,34 @@ function Card.layout(model, maxHeight)
         if not unit then return 0 end
         return unit.height + (unit.keep and needed(index + 1) or 0)
     end
-    local dealt, current, used, tallest = {}, {}, 0, 0
-    for index, unit in ipairs(units) do
-        if #current > 0 and used + needed(index) > limit then
-            dealt[#dealt + 1], current, used = current, {}, 0
+    local fit = maxWidth and math.max(1, math.floor(maxWidth / width)) or math.huge
+    local function deal(footHeight)
+        local limit = maxHeight and maxHeight - PAD * 2 - top - footHeight or math.huge
+        local dealt, current, used = {}, {}, 0
+        for index, unit in ipairs(units) do
+            if #current > 0 and used + needed(index) > limit then
+                dealt[#dealt + 1], current, used = current, {}, 0
+            end
+            current[#current + 1] = unit
+            used = used + unit.height
         end
-        current[#current + 1] = unit
-        used = used + unit.height
+        if #current > 0 then dealt[#dealt + 1] = current end
+        local hidden = 0
+        while #dealt > fit do
+            for _, unit in ipairs(table.remove(dealt)) do if unit.line or unit.row then hidden = hidden + 1 end end
+        end
+        return dealt, hidden
+    end
+    local dealt, hidden = deal(foot)
+    -- Saying what is hidden takes the foot line too.
+    if hidden > 0 and foot == 0 then foot = K.LINE; dealt, hidden = deal(foot) end
+    local tallest = 0
+    for _, column in ipairs(dealt) do
+        local used = 0
+        for _, unit in ipairs(column) do used = used + unit.height end
         tallest = math.max(tallest, used)
     end
-    if #current > 0 then dealt[#dealt + 1] = current end
-    layout.columns = dealt
+    layout.columns, layout.hidden, layout.foot = dealt, hidden, foot
     layout.width = width * math.max(1, #dealt)
     layout.height = PAD * 2 + top + tallest + foot
     return layout
@@ -134,24 +155,29 @@ local function bar(tip, row, x, y, width)
     end
 end
 
--- Where the card goes: to the right of the tooltip, away from the cursor and
--- the window it hovers; without room there, above the tooltip; only then to
--- its left. Always kept on screen.
+-- Where the card goes: beside everything already drawn around the tooltip
+-- (the tooltip, a box another mod drew next to it, LootBox's lines), away from
+-- the cursor and the window it hovers: to the right, else above, else to the
+-- left, else below, whichever first fits on screen. Without room anywhere it is
+-- kept on screen to the right.
 function Card.place(tip, layout)
     local screenW, screenH = getCore():getScreenWidth(), getCore():getScreenHeight()
     local ax, ay = tip:getAbsoluteX(), tip:getAbsoluteY()
-    local x, y = tip.width + Card.GAP, 0
-    if ax + x + layout.width > screenW then
-        if ay - layout.height - Card.GAP >= 0 then
-            x, y = math.min(0, screenW - ax - layout.width), -layout.height - Card.GAP
-        else
-            x = -layout.width - Card.GAP
-        end
+    local w, h = layout.width, layout.height
+    local left, right = math.min(0, tip.lootBoxLeft or 0), math.max(tip.width, tip.lootBoxRight or 0)
+    local top, bottom = math.min(0, tip.lootBoxAbove or 0), math.max(tip.height, tip.lootBoxBelow or 0)
+    local function clampX(x) return math.max(-ax, math.min(screenW - ax - w, x)) end
+    local function clampY(y) return math.max(-ay, math.min(screenH - ay - h, y)) end
+    local function fits(x, y) return ax + x >= 0 and ay + y >= 0 and ax + x + w <= screenW and ay + y + h <= screenH end
+    for _, spot in ipairs({
+        { right + Card.GAP, clampY(0) },
+        { clampX(0), top - h - Card.GAP },
+        { left - w - Card.GAP, clampY(0) },
+        { clampX(0), bottom + Card.GAP },
+    }) do
+        if fits(spot[1], spot[2]) then return spot[1], spot[2] end
     end
-    x = math.max(-ax, math.min(screenW - ax - layout.width, x))
-    if ay + y + layout.height > screenH then y = screenH - ay - layout.height end
-    if ay + y < 0 then y = -ay end
-    return x, y
+    return clampX(right + Card.GAP), clampY(0)
 end
 
 function Card.draw(tip, model, layout)
@@ -162,7 +188,10 @@ function Card.draw(tip, model, layout)
     tip:drawRectBorder(x, y, layout.width, layout.height, e.a, e.r, e.g, e.b)
     local left, edge = x + PAD, x + layout.column - PAD
     local top = y + PAD
-    text(tip, model.title, left, top, K.colors.accent)
+    for index, line in ipairs(layout.title or { model.title }) do
+        if index > 1 then top = top + K.LINE end
+        text(tip, line, left, top, K.colors.accent)
+    end
     if model.vs then
         if layout.twoLineHead then top = top + K.LINE; text(tip, model.vs, left, top, K.colors.dim)
         else right(tip, model.vs, edge, top, K.colors.dim) end
@@ -196,6 +225,8 @@ function Card.draw(tip, model, layout)
                 if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
             elseif unit.line then
                 text(tip, K.fit(unit.line.text, layout.inner - COLUMN), cx + COLUMN, cy, tone(unit.line.tone))
+            elseif unit.bar then
+                bar(tip, unit.bar, cx, cy, layout.inner)
             else
                 local row = unit.row
                 text(tip, K.fit(row.label, valueRight - cx - layout.value - COLUMN), cx, cy, K.colors.dim)
@@ -207,9 +238,12 @@ function Card.draw(tip, model, layout)
         end
         bottom = math.max(bottom, cy)
     end
-    if model.folded and model.folded > 0 then
-        text(tip, "Shift: " .. model.folded .. " more", left, bottom, K.colors.faint)
+    local foot = {}
+    if model.folded and model.folded > 0 then foot[#foot + 1] = "Shift: " .. model.folded .. " more" end
+    if layout.hidden and layout.hidden > 0 then
+        foot[#foot + 1] = layout.hidden .. (layout.hidden == 1 and " more line" or " more lines") .. " than fit on screen"
     end
+    if #foot > 0 then text(tip, K.fit(table.concat(foot, ", "), layout.width - PAD * 2), left, bottom, K.colors.faint) end
     return x, y
 end
 
@@ -220,21 +254,22 @@ end
 -- The card for what a tooltip shows, made again at most every CACHE_MS or
 -- when the item, the hands or Shift change.
 local known = {}
-function Card.model(item, playerIndex)
+function Card.model(item, playerIndex, stackWeight, where)
     local chr = getSpecificPlayer(playerIndex)
     if not chr then return nil end
     local all, now = shift(), getTimestampMs()
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
-        and known.secondary == secondary and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
+        and known.secondary == secondary and known.stack == stackWeight and known.where == where and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
         return known.model, known.layout
     end
     -- Kept before it is made, so an item the card cannot read fails once a
     -- half second rather than every frame.
-    known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stamp = now }
-    local model = Stats.card(item, chr, { all = all })
+    known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stack = stackWeight,
+        where = where, stamp = now }
+    local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight, where = where })
     known.model = model
-    known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2) or nil
+    known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2, getCore():getScreenWidth() - Card.GAP * 2) or nil
     return known.model, known.layout
 end
 
@@ -242,7 +277,12 @@ function Card.show(tip, playerIndex)
     if tip.contextMenu or not tip.item or not tip:isVisible() or App.preference("itemCard") == false then return end
     if ISContextMenu and ISContextMenu.instance and ISContextMenu.instance.visibleCheck then return end
     if not instanceof(tip.item, "InventoryItem") then return end
-    local model, layout = Card.model(tip.item, playerIndex)
+    -- The pane hands the game's tooltip the weight of the stack under the pointer,
+    -- and NeatUI's combined view says which containers the stack is in.
+    local native = tip.tooltip
+    local stack = native and native.getWeightOfStack and native:getWeightOfStack() or nil
+    local where = type(tip.ninvWhere) == "string" and tip.ninvWhere or nil
+    local model, layout = Card.model(tip.item, playerIndex, stack, where)
     if model then Card.draw(tip, model, layout) end
 end
 
