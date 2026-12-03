@@ -391,6 +391,9 @@ test("each pill describes one dose on the thirty-FPS clock", function()
     local fastClock = Stats.card(pills("Pills"), f.chr)
     expect(fastClock, "Medical", "Duration per dose", "36 min")
     expect(fastClock, "Medical", "Effect per dose", "-3.5 Pain / game min")
+    -- A seven-hour day: -0.023333333 x 1.25 x 420 = -12.25 a game minute, both places kept above 10.
+    f.day = 420
+    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Effect per dose", "-12.25 Pain / game min")
 end)
 
 test("antibiotics hold fever on the infection clock and keep infection power visible", function()

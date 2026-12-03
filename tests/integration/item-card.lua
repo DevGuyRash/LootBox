@@ -996,6 +996,9 @@ test("a jacket with nothing in its slot folds a vision that reads the same as no
     assert(Catalog.number(0.0078125) == "0.01" and Catalog.number(-0.0078125) == "-0.01")
     assert(Catalog.signed(0.5) == "+0.5" and Catalog.signed(0.0039) == "< +0.01" and Catalog.signed(-0.0039) == "> -0.01")
     assert(Catalog.signed(0.002, "tiles") == "< +0.01 tiles" and Catalog.signed(0) == "0")
+    -- Two places at any size where a row asks for them.
+    assert(Catalog.format(12.25, "hundredths") == "12.25" and Catalog.signed(11.25, "hundredths") == "+11.25")
+    assert(Catalog.format(0.004, "hundredths") == "< 0.01" and Catalog.format(0, "hundredths") == "0")
 end)
 
 test("a summary slot left by a phrase that reads as nothing goes to the next change", function()

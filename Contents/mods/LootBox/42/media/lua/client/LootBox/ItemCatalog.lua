@@ -126,6 +126,12 @@ end
 
 local units = {
     tiles = function(v) return Catalog.number(v) .. " tiles" end,
+    -- Two places at any size, for rates and nutrients the game gives to the hundredth.
+    hundredths = function(v)
+        local text = trim(string.format("%.2f", v))
+        if v ~= 0 and (text == "0" or text == "-0") then return v > 0 and "< 0.01" or "> -0.01" end
+        return text
+    end,
     -- Every percentage is written by percent; share is a fraction of one, and
     -- signedPercent says + for a gain.
     share = function(v) return Catalog.format(v * 100, "percent") end,
@@ -940,7 +946,7 @@ do
             local value = read(item)
             if not value then return nil end
             if F.foodLabel(item, ctx) == "values" then return F.foodLabelNumber(value) end
-        end, text = function(v) return trim(string.format("%.2f", v)) end }
+        end, text = function(v) return Catalog.format(v, "hundredths") end }
     end
 
     for _, debugRow in ipairs({
@@ -1208,7 +1214,7 @@ add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = tru
         if F.antibioticPower(item) then return "Holds zombie fever" end
         local rate, stat = F.medicineRate(item)
         if rate then
-            return Catalog.signed(rate) .. " " .. stat .. " / game min"
+            return Catalog.signed(rate, "hundredths") .. " " .. stat .. " / game min"
         end
     end }
 
