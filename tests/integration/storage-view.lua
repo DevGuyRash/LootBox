@@ -180,6 +180,25 @@ test("lines are drawn under the tooltip, above it at the bottom of the screen, a
     tip.contextMenu, tip.y, tip.anchorBottomLeft = nil, 300, {}
     ISToolTipInv.render(tip)
     assert(tip.boxes[4] == -18, "A controller's tooltip hangs over the window")
+    tip.anchorBottomLeft = nil
+    -- Whose card it is, however the window that owns the tooltip names its player.
+    local function owned(owner) tip.owner = owner; ISToolTipInv.render(tip); return tip.cardOwner end
+    assert(owned(nil) == 0, "No owner: the first player")
+    assert(owned({player = 1}) == 1, "An inventory pane keeps the player's number")
+    assert(owned({playerNum = 2}) == 2, "The hotbar and equipped-item panel keep playerNum")
+    local playerObject = {getPlayerNum = function() return 3 end}
+    assert(owned({player = playerObject}) == 3, "The crafting window's item list keeps the player itself")
+    assert(owned({player = {}, playerNum = 1}) == 1, "An unusable player field falls back to playerNum")
+    assert(owned({player = {}}) == 0, "Anything else: the first player")
+    tip.tooltip = {getCharacter = function() return playerObject end}
+    assert(owned({image = true}) == 3, "An owner naming no player: the character the game's tooltip was given")
+    tip.tooltip = nil
+    if newproxy then -- Lua 5.1 only: a real userdata, as the game's player objects are
+        local java = newproxy(true)
+        getmetatable(java).__index = {getPlayerNum = function() return 2 end}
+        assert(owned({player = java}) == 2, "A player object that is userdata")
+    end
+    tip.owner = nil
 end)
 
 test("NeatUI draws the lines itself, unless another mod draws that tooltip without it", function()

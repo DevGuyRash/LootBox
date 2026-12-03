@@ -548,6 +548,90 @@ test("a closing Escape the window consumed is still seen by the tick and protect
     Keyboard, getCore, App.gameEscape, isKeyDown = nil, nil, nil, nil
 end)
 
+test("a spent Escape stays held until the key comes up, separately from the grace", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    getCore = function() return {isDoingTextEntry = function() return false end} end
+    local held = true
+    isKeyDown = function(key) return held and key == 1 end
+    clock = 90000; App.escapeDown = true; App.spendEscape(0)
+    assert(App.keyHeld(0, 1) and not App.keyHeld(1, 1), "Held for the player who spent it")
+    clock = 92500; App.escapeHoldTick()
+    assert(App.keyHeld(0, 1) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
+    held = false; App.escapeHoldTick()
+    assert(not App.keyHeld(0, 1), "Released")
+    held = true; App.spendEscape(0); App.reset()
+    assert(not App.keyHeld(0, 1), "Leaving the world forgets it")
+    -- In a text box the ordinary read says up while the key is held; the raw one does not.
+    isKeyDown = function() return false end
+    GameKeyboard = {isKeyDownRaw = function(key) return held and key == 1 end}
+    App.spendEscape(0); App.escapeHoldTick()
+    assert(App.keyHeld(0, 1), "Still held while typing")
+    held = false; App.escapeHoldTick()
+    assert(not App.keyHeld(0, 1), "Released")
+    Keyboard, getCore, isKeyDown, GameKeyboard = nil, nil, nil, nil
+end)
+
+test("an Escape pressed in a text box is the box's, and leaving the box with it held makes no press", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    local typing, held, pressed = true, true, 0
+    getCore = function() return {isDoingTextEntry = function() return typing end} end
+    GameKeyboard = {isKeyDownRaw = function(key) return held and key == 1 end}
+    local start = App.onKeyStartPressed
+    App.onKeyStartPressed = function() pressed = pressed + 1 end
+    clock = 100000; App.escapeDown = false; App.tick()
+    assert(pressed == 0, "Typed in the box")
+    typing = false; App.tick()
+    assert(pressed == 0, "Left the box with Escape still held")
+    held = false; App.tick(); held = true; App.tick()
+    assert(pressed == 1, "A real press afterwards is a press")
+    -- Escape in a box takes its focus away before the tick: typing on one tick, the press on the next.
+    held, typing = false, true; App.tick()
+    held, typing = true, false; App.tick()
+    assert(pressed == 1, "The Escape that left the box is the box's")
+    held = false; App.tick(); held = true; App.tick()
+    assert(pressed == 2, "The next one is a press")
+    App.onKeyStartPressed = start
+    Keyboard, getCore, GameKeyboard = nil, nil, nil
+end)
+
+test("each key a spent press took is held on its own and ends on its own release", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    local downs = {[66] = true, [1] = true}
+    GameKeyboard = {isKeyDownRaw = function(key) return downs[key] == true end}
+    App.holdKey(0, 66)
+    App.spendEscape(0)
+    assert(App.keyHeld(0, 66) and App.keyHeld(0, 1), "A rebound key and Escape held together")
+    downs[1] = nil; App.escapeHoldTick()
+    assert(App.keyHeld(0, 66) and not App.keyHeld(0, 1), "Releasing Escape leaves the rebound key held")
+    downs[66] = nil; App.escapeHoldTick()
+    assert(not App.keyHeld(0, 66), "Released")
+    Keyboard, GameKeyboard = nil, nil
+end)
+
+test("the hold ends on the tick that runs even while paused, or on the ordinary tick where there is none", function()
+    local saved, loaded = Events, package.loaded["LootBox/App"]
+    local function load(names)
+        local added = {}
+        Events = {}
+        for _, name in ipairs(names) do
+            added[name] = {}
+            Events[name] = {Add = function(handler) table.insert(added[name], handler) end}
+        end
+        package.loaded["LootBox/App"] = nil
+        local fresh = require "LootBox/App"
+        local function has(name) for _, handler in ipairs(added[name] or {}) do if handler == fresh.escapeHoldTick then return true end end return false end
+        return has
+    end
+    local has = load({"OnTick", "OnTickEvenPaused"})
+    assert(has("OnTickEvenPaused") and not has("OnTick"), "Cleared even while the game is paused")
+    has = load({"OnTick"})
+    assert(has("OnTick"), "Without that event, the ordinary tick")
+    Events, package.loaded["LootBox/App"] = saved, loaded
+end)
+
 test("a closing Escape is recorded before any LootBox session exists", function()
     App.reset()
     Keyboard = {KEY_ESCAPE = 1}
@@ -556,6 +640,7 @@ test("a closing Escape is recorded before any LootBox session exists", function(
     clock = 70000; App.onKeyStartPressed(1)
     App.gameEscape = function() return false end
     assert(App.escapeRecentlySpent(0, 70400), "The game's Cancel Action is held back after it")
+    assert(App.keyHeld(0, 1), "And while that Escape is held, however long")
     assert(not App.escapeRecentlySpent(0, 71000))
     Keyboard, getCore, App.gameEscape = nil, nil, nil
 end)

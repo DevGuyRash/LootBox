@@ -1,6 +1,7 @@
 -- The game's own windows and the world under the cursor. An Escape the game
 -- spends closing something never stops a job; Escape leaves a crafting, building
--- or station window even from its search box; and a right-click opens its menu
+-- or station window even from its search box; the pause menu key closes a
+-- right-click menu rather than opening the pause menu over it; and a right-click opens its menu
 -- while the view follows a moving player.
 local App = require "LootBox/App"
 local Log = require "LootBox/Log"
@@ -55,6 +56,58 @@ function GameWindows.leave(box, key)
     return true
 end
 
+-- The game closes a right-click menu with the controller's B button, but the menu
+-- never asks for keys, so the pause menu key goes on to the pause menu, which opens
+-- over it. An open menu with rows takes that key the way the game's windows take
+-- theirs: on the press it closes itself, its submenus and its parents as B does,
+-- and eats the key so its release never reaches the pause menu. An Escape counts
+-- as spent so a job keeps going. An empty menu, which the game leaves showing off
+-- screen, is left alone. The game offers keys only to visible menus, and asks
+-- whether the press was consumed after onKeyPress has closed the menu; only a
+-- press made this frame counts, so a release of a press the menu never saw goes on.
+local function pauseKey(key)
+    local core = getCore()
+    return core:isKey(KeybindId.MAIN_MENU, key) or core:getKey(KeybindId.MAIN_MENU) == 0 and key == Keyboard.KEY_ESCAPE
+end
+function GameWindows.menuConsumes(menu, key)
+    if App.preference("escapeClosesMenus") == false or menu:isEmpty() or not pauseKey(key) or not isKeyPressed(key) then return false end
+    local player, cell = menu.player or 0, getCell and getCell()
+    -- The game's Escape first drops a placement cursor; a menu open beside one leaves it that.
+    if cell and cell:getDrag(player) ~= nil then return false end
+    return not (JoypadState and JoypadState.players and JoypadState.players[player + 1])
+end
+function GameWindows.menuKeyPress(menu, key)
+    if not GameWindows.menuConsumes(menu, key) then return false end
+    if key == Keyboard.KEY_ESCAPE then App.spendEscape(menu.player or 0) else App.holdKey(menu.player or 0, key) end
+    menu:closeAll()
+    if GameKeyboard and GameKeyboard.eatKeyPress then GameKeyboard.eatKeyPress(key) end
+    return true
+end
+-- Every menu the game shows comes from these two: the player's menu and its
+-- submenus. Only a menu LootBox made ask for keys is set back when the option is
+-- off; the player's menu is made once, so turning it off takes effect here too,
+-- and a menu another mod made ask for keys keeps asking.
+-- Once a menu has its Java object the game keeps want-key-events there and
+-- clears the Lua field, so ask the Java object.
+local function asksForKeys(menu)
+    local java = menu.javaObject
+    if java and java.isWantKeyEvents then return java:isWantKeyEvents() == true end
+    return menu.wantKeyEvents == true
+end
+function GameWindows.wantsKeys(menu)
+    if not menu then return menu end
+    if App.preference("escapeClosesMenus") ~= false then
+        if not asksForKeys(menu) then
+            menu.lootBoxKeys = true
+            menu:setWantKeyEvents(true)
+        end
+    elseif menu.lootBoxKeys then
+        menu.lootBoxKeys = nil
+        menu:setWantKeyEvents(false)
+    end
+    return menu
+end
+
 -- Escape is also the game's Cancel Action key. The press that closes a window
 -- never reaches it, but the presses right after it would stop whatever the player
 -- is doing. The key path calls CancelAction(playerNum) alone; a right-click menu
@@ -70,11 +123,16 @@ end
 -- Walking and pathing actions ask the player itself whether Cancel Action is
 -- down, which reads the raw key, so even the press that closes a window would
 -- stop a walk to a station and the craft queued after it. While Escape is the
--- Cancel Action key and is being spent closing something, the answer is no.
+-- Cancel Action key and is being spent closing something, or is still held after
+-- it, the answer is no.
 function GameWindows.holdsCancel(player)
-    if not isKeyDown(Keyboard.KEY_ESCAPE) or not getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE) then return false end
     if player and player.getJoypadBind and player:getJoypadBind() ~= -1 then return false end
     local index = player and player.getPlayerNum and player:getPlayerNum() or 0
+    -- A key that closed something, also bound to Cancel Action, still held.
+    for key in pairs(App.heldKeys(index)) do
+        if getCore():isKey(KeybindId.CANCEL_ACTION, key) then return true end
+    end
+    if not isKeyDown(Keyboard.KEY_ESCAPE) or not getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE) then return false end
     return App.escapeRecentlySpent(index) or GameWindows.takesEscape(index)
 end
 
@@ -134,6 +192,30 @@ function GameWindows.install()
                 local result = pressed(player, ...)
                 if result and Log.guard("GameWindows.holdsCancel", GameWindows.holdsCancel, player) then return false end
                 return result
+            end
+        end
+        if ISContextMenu and not GameWindows.menusHooked then
+            GameWindows.menusHooked = true
+            local get, getNew = ISContextMenu.get, ISContextMenu.getNew
+            ISContextMenu.get = function(...)
+                local menu = get(...)
+                Log.guard("GameWindows.wantsKeys", GameWindows.wantsKeys, menu)
+                return menu
+            end
+            ISContextMenu.getNew = function(...)
+                local menu = getNew(...)
+                Log.guard("GameWindows.wantsKeys", GameWindows.wantsKeys, menu)
+                return menu
+            end
+            local press, consumed = ISContextMenu.onKeyPress, ISContextMenu.isKeyConsumed
+            ISContextMenu.onKeyPress = function(menu, key, ...)
+                if Log.guard("GameWindows.menuKeyPress", GameWindows.menuKeyPress, menu, key) then return end
+                if press then return press(menu, key, ...) end
+            end
+            ISContextMenu.isKeyConsumed = function(menu, key, ...)
+                if Log.guard("GameWindows.menuConsumes", GameWindows.menuConsumes, menu, key) then return true end
+                if consumed then return consumed(menu, key, ...) end
+                return false
             end
         end
         if not GameWindows.clicksHooked then

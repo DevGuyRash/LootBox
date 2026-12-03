@@ -1012,7 +1012,37 @@ local function closing(playerIndex)
     if App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true then return true end
     return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
 end
-function App.spendEscape(playerIndex, now) escapeSpentAt[playerIndex] = now or getTimestampMs() end
+-- A key that closed something stays spent while it is held, however long, so
+-- holding it never reaches Cancel Action. A tick that runs even while the game
+-- is paused clears this on release.
+local held = {} -- player index -> { key -> true }, only while a key is held
+-- The key itself: the ordinary isKeyDown reads false while a text box has focus,
+-- even with the key held, which would end a hold early.
+local function down(key)
+    if GameKeyboard and GameKeyboard.isKeyDownRaw then return GameKeyboard.isKeyDownRaw(key) == true end
+    return isKeyDown ~= nil and isKeyDown(key) == true
+end
+function App.holdKey(playerIndex, key)
+    held[playerIndex] = held[playerIndex] or {}
+    held[playerIndex][key] = true
+end
+function App.spendEscape(playerIndex, now)
+    escapeSpentAt[playerIndex] = now or getTimestampMs()
+    if Keyboard then App.holdKey(playerIndex, Keyboard.KEY_ESCAPE) end
+end
+-- Whether a key a player's spent press took is still held down.
+function App.keyHeld(playerIndex, key) return held[playerIndex] ~= nil and held[playerIndex][key] == true end
+-- The keys a player's spent presses are still holding down: { key -> true }. Read only.
+function App.heldKeys(playerIndex) return held[playerIndex] or {} end
+function App.escapeHoldTick()
+    for index, keys in pairs(held) do
+        local left = false
+        for key in pairs(keys) do
+            if down(key) then left = true else keys[key] = nil end
+        end
+        if not left then held[index] = nil end
+    end
+end
 function App.escapeRecentlySpent(playerIndex, now)
     now = now or getTimestampMs()
     local last = escapeSpentAt[playerIndex]
@@ -1021,7 +1051,7 @@ end
 function App.escapeCloses(playerIndex, now)
     now = now or getTimestampMs()
     if closing(playerIndex) or App.escapeRecentlySpent(playerIndex, now) then
-        escapeSpentAt[playerIndex] = now
+        App.spendEscape(playerIndex, now)
         return true
     end
     return false
@@ -1079,8 +1109,14 @@ end
 local Act
 function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
-    local escapeDown = Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE) or false
-    if escapeDown and not App.escapeDown then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
+    -- A press made in a text box is the box's, not a press to stop work; holding
+    -- the key while leaving the box makes no new press either. Escape in a box
+    -- also takes the box's focus away before this tick runs, so a press on the
+    -- tick after typing counts as the box's too.
+    local escapeDown = Keyboard ~= nil and down(Keyboard.KEY_ESCAPE)
+    local typing = getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry() == true or false
+    if escapeDown and not App.escapeDown and not typing and not App.typing then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
+    App.typing = typing
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()
     Act = Act or require("LootBox/Act")
@@ -1117,11 +1153,12 @@ function App.reset()
     end
     sessions, definitions, graph, loadError, merged, nativeCatalog = {}, nil, nil, nil, nil, nil
     preferences, preferencesError = nil, nil
-    App.escapeDown, lastNeedsUpdate = false, {}
+    App.escapeDown, App.typing, lastNeedsUpdate, held = false, false, {}, {}
 end
 
 if Events then
     Events.OnTick.Add(App.tick)
+    if Events.OnTickEvenPaused then Events.OnTickEvenPaused.Add(App.escapeHoldTick) else Events.OnTick.Add(App.escapeHoldTick) end
     if Events.OnPlayerUpdate then Events.OnPlayerUpdate.Add(App.onNeedsUpdate); Events.OnPlayerUpdate.Add(App.onHomeUpdate) end
     if Events.OnKeyStartPressed then Events.OnKeyStartPressed.Add(App.onKeyStartPressed) end
     if Events.OnSave then Events.OnSave.Add(App.save) end
