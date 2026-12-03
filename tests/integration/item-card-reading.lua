@@ -11,6 +11,12 @@ local function list(values)
             for _, candidate in ipairs(values) do if candidate == value then return true end end
             return false
         end,
+        containsAll = function(self, entries)
+            for index = 0, entries:size() - 1 do
+                if not self:contains(entries:get(index)) then return false end
+            end
+            return true
+        end,
     }
 end
 
@@ -27,6 +33,7 @@ function instanceof(o, class) return type(o) == "table" and o.classes and o.clas
 function getTextOrNull() return nil end
 function getRecipeDisplayName(recipe) return f.recipeNames[recipe] or recipe end
 function getSpecificPlayer(index) return f.players[index] end
+function getActivatedMods() return list(f.mods) end
 function getTimestampMs() return f.now end
 function getGameTime() return obj({}, { getMinutesPerDay = f.day }) end
 function getSandboxOptions()
@@ -74,7 +81,7 @@ local function fixture()
         Carpentry = { perk = Perks.Woodwork, maxMultiplier1 = 3 },
     }
     f = { now = 100000, day = 60, sandbox = {}, perks = {}, traits = {}, pages = {}, keys = {},
-        titles = {}, prints = {}, lines = {}, known = {}, recipeNames = {}, knownByRule = {} }
+        titles = {}, prints = {}, lines = {}, known = {}, recipeNames = {}, knownByRule = {}, mods = {} }
     local chr = obj({}, {
         getPerkLevel = function(_, perk) return f.perks[perk] or 0 end,
         hasTrait = function(_, trait) return f.traits[trait] == true end,
@@ -153,7 +160,13 @@ local passed = 0
 local function test(name, run) fixture(); run(); passed = passed + 1; print("PASS " .. name) end
 local function near(a, b) assert(a and math.abs(a - b) < 1e-9) end
 
+local function allInfo(enabled)
+    f.mods = { "\\AllInfo" }
+    AllInfo = { enabled = enabled or function() return true end }
+end
+
 test("Reloading III draws 77% in red and floors the timer at two minutes", function()
+    allInfo()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 4, 252
     f.sandbox.MinutesPerPage, f.traits.SlowReader = 0.05, true
     -- ISReadABook and AllInfo: 48 x 0.05 x 1.3 x 0.8 = 2.496, 100 / 1.3 = 76.923%.
@@ -163,6 +176,7 @@ test("Reloading III draws 77% in red and floors the timer at two minutes", funct
 end)
 
 test("reading uses the character's seat, worn glasses and trait and leaves 100% neutral", function()
+    allInfo()
     local item = reloading()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 5, 240
     f.sandbox.MinutesPerPage = 0.1
@@ -187,6 +201,7 @@ test("reading uses the character's seat, worn glasses and trait and leaves 100% 
 end)
 
 test("one reading gate hides both speed and time and handles both level bounds and completion", function()
+    allInfo()
     local item = reloading()
     local function blocked(message, tone)
         local model = card(item)
@@ -204,6 +219,25 @@ test("one reading gate hides both speed and time and handles both level bounds a
     assert(row(card(item), "Reading time left"))
     f.dark = true
     blocked("Too dark to read", "bad")
+end)
+
+test("reading speed needs AllInfo and BookSpeed while the LootBox timer runs independently", function()
+    local item = reloading()
+    f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 4, 252
+    f.sandbox.MinutesPerPage = 0.1
+    local function timerWithoutSpeed()
+        local model = card(item)
+        value(model, "Reading time left", "3 min (standing)")
+        assert(not row(model, "Reading speed"))
+    end
+    timerWithoutSpeed()
+    allInfo(function(option) return option == "BookSpeed" end)
+    value(card(item), "Reading speed", "100%")
+    value(card(item), "Reading time left", "3 min (standing)")
+    AllInfo.enabled = function(option) return option == "BookTime" end
+    timerWithoutSpeed()
+    AllInfo.enabled = function() error("settings unavailable") end
+    timerWithoutSpeed()
 end)
 
 test("picture exceptions allow viewing but darkness blocks viewing too", function()
@@ -281,7 +315,7 @@ test("literature mood effects use title history and the game's stress points", f
     value(card(faint), "Stress", "0")
 end)
 
-test("recipe names distinguish learned, granted, known and unread and fold when unchanged", function()
+test("a publication is read only when all of its recipes are listed as known", function()
     f.known = { "Wire", "Hammer", "Herbalist" }
     f.knownByRule.Automatic = true
     f.recipeNames.Wire, f.recipeNames.Hammer = "Wire a Lamp", "Make a Hammer"
@@ -302,27 +336,40 @@ test("recipe names distinguish learned, granted, known and unread and fold when 
         return literature({ getLearnedRecipes = list({ "Wire", "Hammer", "Herbalist", "Automatic", "Sew" }) })
     end
     local item, other = magazine(), magazine()
-    local recipes = assert(row(card(item), "Recipes (5, 1 new)")).items
-    assert(recipes[1].text == "Wire a Lamp (known from profession or trait)")
-    assert(recipes[2].text == "Make a Hammer (read)")
-    assert(recipes[3].text == "Herbalist (known from profession or trait)")
-    assert(recipes[4].text == "Automatic (already known)")
-    assert(recipes[5].text == "Sew (unread)")
+    local recipes = assert(row(card(item), "Recipes (5)")).items
+    assert(recipes[1].text == "Wire a Lamp" and recipes[2].text == "Make a Hammer")
+    assert(recipes[3].text == "Herbalist" and recipes[4].text == "Automatic" and recipes[5].text == "Sew")
+    local lessons = F.recipeLessons(item, { chr = f.chr })
+    assert(lessons.read == false and not lessons.granted)
+    f.known = { "Wire", "Hammer", "Herbalist", "Sew" }
+    lessons = F.recipeLessons(item, { chr = f.chr })
+    assert(lessons.read == false and not lessons.granted, "rule-known Automatic is absent from the game's list")
+    f.known = { "Wire", "Hammer", "Herbalist", "Automatic", "Sew" }
+    lessons = F.recipeLessons(item, { chr = f.chr })
+    assert(lessons.read == true and lessons.granted == true)
     local folded = card(item, { against = other })
-    assert(folded.folded == 1 and not row(folded, "Recipes (5, 1 new)"))
-    assert(row(card(item, { against = other, all = true }), "Recipes (5, 1 new)"))
+    assert(folded.folded >= 1 and not row(folded, "Recipes (5)"))
+    assert(row(card(item, { against = other, all = true }), "Recipes (5)"))
 end)
 
-test("alternate recipe lists and instance schematics use tooltip illiteracy rules", function()
-    local item = literature({ getTeachedRecipes = { "Stitch" }, getModData = { learnedRecipe = "Sew" },
-        hasTag = tags(ItemTag.PICTUREBOOK) })
+test("instance schematics use mod data and the known list independently of publication recipes", function()
+    local item = literature({ getModData = { learnedRecipe = "Sew" }, hasTag = tags(ItemTag.PICTUREBOOK) })
+    setmetatable(item, { __index = function(_, key) assert(key ~= "getTeachedRecipes", "not a stock Literature method") end })
+    f.knownByRule.Sew = true
+    local lessons = F.recipeLessons(item, { chr = f.chr })
+    assert(lessons.schematic == "Sew" and lessons.schematicRead == false)
+    local listRow = assert(row(card(item), "Recipes (1)"))
+    assert(#listRow.items == 1 and listRow.items[1].text == "Sew")
     f.known = { "Sew" }
-    local recipes = assert(row(card(item), "Recipes (2, 1 new)")).items
-    assert(recipes[1].text == "Stitch (unread)" and recipes[2].text == "Sew (read)")
+    lessons = F.recipeLessons(item, { chr = f.chr })
+    assert(lessons.schematicRead == true and not lessons.schematicGranted)
+    item.getLearnedRecipes = function() return list({ "Wire" }) end
+    lessons = F.recipeLessons(item, { chr = f.chr })
+    assert(lessons.read == false and lessons.schematicRead == true)
     f.traits.Illiterate = true
     local model = card(item)
     value(model, "Recipes", "You can't read")
-    assert(not row(model, "Recipes (2, 1 new)") and #model.notes == 0)
+    assert(not row(model, "Schematic") and #model.notes == 0)
 end)
 
 test("map and print read states follow the character's record", function()
@@ -363,6 +410,9 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     value(model, "Title", "Woodcraft")
     value(model, "Subtitle", "Episode 2")
     value(model, "Author", "The Woodcraft Host")
+    assert(not row(model, "Lines heard") and not row(model, "Base XP left") and not row(model, "Recipes left"))
+    allInfo()
+    model = card(item)
     assert(value(model, "Lines heard", "1 / 4").valueTone == "bad")
     assert(not row(model, "Status"))
     local xp = assert(row(model, "Base XP left")).items
@@ -392,25 +442,38 @@ test("optional marks, skill names and AllInfo switches use the loaded mods' sett
         Media = { skillText = function(candidate)
             if enabled and candidate == item then return "Carpentry, Cooking" end
         end },
-        Color = { good = function() return white end, accentSoft = function() return white end,
-            caution = function() return white end, cursor = function() return white end },
+        Color = { good = { r = 0.45, g = 0.80, b = 0.40 }, accentSoft = { r = 0.95, g = 0.70, b = 0.40 },
+            caution = { r = 0.95, g = 0.65, b = 0.20 }, cursor = { r = 0.45, g = 0.75, b = 1 } },
     }
+    assert(not row(card(item), "Reading marks") and not row(card(item), "Teaches"))
+    f.mods = { "\\NeatUI_Inventory" }
     local model = card(item)
     value(model, "Teaches", "Carpentry, Cooking")
     local marks = assert(row(model, "Reading marks")).items
     assert(marks[1].text == "Useful now" and marks[2].text == "Marked")
+    local drawn = tooltip(item)
+    color(drawn["Useful now"], 0.45, 0.80, 0.40)
+    color(drawn["Marked"], 0.95, 0.70, 0.40)
     state, marked = "partly", false
-    assert(row(card(item), "Reading marks").items[1].text == "Partly read")
+    local mark = row(card(item), "Reading marks").items[1]
+    assert(mark.text == "Partly read" and mark.tone.g == 0.65)
     state = "unread"
-    assert(row(card(item), "Reading marks").items[1].text == "Unread")
+    mark = row(card(item), "Reading marks").items[1]
+    assert(mark.text == "Unread" and mark.tone.b == 1)
     enabled = false
-    AllInfo = { enabled = function(id) return id ~= "MediaXp" end }
+    allInfo(function(id) return id ~= "MediaXp" end)
+    f.mods[2] = "\\NeatUI_Inventory"
     model = card(item)
     assert(not row(model, "Reading marks") and not row(model, "Teaches") and not row(model, "Base XP left"))
     assert(row(model, "Lines heard") and row(model, "Recipes left"))
+    AllInfo.enabled = function() error("settings unavailable") end
+    model = card(item)
+    assert(not row(model, "Lines heard") and not row(model, "Base XP left") and not row(model, "Recipes left"))
+    value(model, "Title", "Woodcraft")
 end)
 
 test("Shelf Aware tracks the registry key with the installed text, priority and palette", function()
+    f.mods = { "\\PinyosShelfAware" }
     local item = recording()
     local data = { settings = { lootTooltip = true }, registry = {} }
     local uni = { byKey = { ["media:woodcraft-2"] = true, ["Base.BookReloading3"] = true } }

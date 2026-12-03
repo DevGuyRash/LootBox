@@ -31,16 +31,17 @@ F.nameOf = nameOf
 -- only where its own option shows it. The game can list an active mod's ID
 -- with a leading backslash.
 function F.modActive(id)
-    local mods = getActivatedMods and getActivatedMods()
-    if not mods then return false end
-    local ok, active = pcall(function() return mods:contains(id) or mods:contains("\\" .. id) end)
+    local ok, active = pcall(function()
+        local mods = getActivatedMods and getActivatedMods()
+        return mods and (mods:contains(id) or mods:contains("\\" .. id))
+    end)
     return ok and active == true
 end
 
 -- An AllInfo row: AllInfo active and its option reading on.
 function F.allInfo(option)
-    if not F.modActive("AllInfo") or type(AllInfo) ~= "table" or type(AllInfo.enabled) ~= "function" then return false end
-    local ok, shown = pcall(AllInfo.enabled, option)
+    if not F.modActive("AllInfo") or type(AllInfo) ~= "table" then return false end
+    local ok, shown = pcall(function() return AllInfo.enabled(option) end)
     return ok and shown == true
 end
 
@@ -412,9 +413,7 @@ local function readingData(item)
 end
 
 function F.readingOption(id)
-    if not AllInfo then return true end
-    local ok, enabled = pcall(function() return AllInfo.enabled(id) end)
-    return not ok or enabled ~= false
+    return id == "BookTime" or F.allInfo(id)
 end
 
 -- The level band matches the Read menu. A bound of -1 is unset.
@@ -541,58 +540,54 @@ local function recipeGrants(chr)
     return grants
 end
 
-local function bookRecipes(item)
-    local recipes, added = {}, {}
-    local function add(recipe)
-        if type(recipe) ~= "string" or recipe == "" or added[recipe] then return end
-        recipes[#recipes + 1], added[recipe] = recipe, true
-    end
-    local function addList(list)
-        if has(list, "size") then
-            for i = 0, list:size() - 1 do add(list:get(i)) end
-        elseif type(list) == "table" then
-            for _, recipe in ipairs(list) do add(recipe) end
-        end
-    end
-    addList(call(item, "getLearnedRecipes"))
-    if #recipes == 0 then addList(call(item, "getTeachedRecipes")) end
+local function schematicRecipe(item)
     local data = readingData(item)
-    add(data and data.learnedRecipe)
-    return recipes
+    local recipe = data and rawget(data, "learnedRecipe")
+    if type(recipe) == "string" and recipe ~= "" then return recipe end
+end
+
+local function grantedRecipe(grants, recipe)
+    for _, grant in ipairs(grants) do
+        if call(grant, "isGrantedRecipe", recipe) then return true end
+    end
+    return false
 end
 
 function F.recipeLessons(item, ctx)
-    if ctx.recipeLessons then return ctx.recipeLessons end
-    local recipes = bookRecipes(item)
-    if #recipes == 0 then return nil end
-    local chr = ctx and ctx.chr
+    if ctx.recipeLessons ~= nil then return ctx.recipeLessons or nil end
+    local chr = ctx.chr
     if trait(chr, "ILLITERATE") then return nil end
-    local known = call(chr, "getKnownRecipes")
-    local grants, rows = recipeGrants(chr), { new = known and 0 or nil }
-    for _, recipe in ipairs(recipes) do
-        local status, tone
-        if call(known, "contains", recipe) then
-            status, tone = "read", "good"
-            for _, grant in ipairs(grants) do
-                if call(grant, "isGrantedRecipe", recipe) then
-                    status = "known from profession or trait"
-                    break
-                end
-            end
-        elseif call(chr, "isRecipeActuallyKnown", recipe) then
-            status, tone = "already known", "good"
-        elseif known then
-            status, tone = "unread", "dim"
-            rows.new = rows.new + 1
-        end
-        rows[#rows + 1] = { text = recipeName(recipe) .. (status and " (" .. status .. ")" or ""), tone = tone }
+    local recipes, schematic = call(item, "getLearnedRecipes"), schematicRecipe(item)
+    local count = recipes and recipes:size() or 0
+    if count == 0 and not schematic then
+        ctx.recipeLessons = false
+        return nil
     end
+    local known = call(chr, "getKnownRecipes")
+    local rows = {}
+    if count > 0 then rows.read = call(known, "containsAll", recipes) end
+    if schematic then
+        rows.schematic = recipeName(schematic)
+        rows.schematicRead = call(known, "contains", schematic)
+    end
+    local grants = (rows.read or rows.schematicRead) and recipeGrants(chr)
+    for i = 0, count - 1 do
+        local recipe = recipes:get(i)
+        rows[#rows + 1] = { text = recipeName(recipe) }
+        if rows.read and not rows.granted then rows.granted = grantedRecipe(grants, recipe) end
+    end
+    if rows.schematicRead then
+        rows.schematicGranted = grantedRecipe(grants, schematic)
+    end
+    if schematic then rows[#rows + 1] = { text = rows.schematic } end
     ctx.recipeLessons = rows
     return rows
 end
 
 function F.recipeReadNote(item, ctx)
-    if trait(ctx and ctx.chr, "ILLITERATE") and #bookRecipes(item) > 0 then
+    if not trait(ctx and ctx.chr, "ILLITERATE") then return nil end
+    local recipes = call(item, "getLearnedRecipes")
+    if (recipes and recipes:size() > 0) or schematicRecipe(item) then
         return readingText("ContextMenu_Illiterate", "You can't read")
     end
     return nil
@@ -650,16 +645,16 @@ end
 -- Neat Inventory owns the title marks and their settings.
 function F.readMarks(item, ctx)
     local neat, chr = NeatInventory, ctx and ctx.chr
-    if not neat or not neat.Reading or not chr then return nil end
+    if not neat or not chr or not F.modActive("NeatUI_Inventory") then return nil end
     local ok, rows = pcall(function()
         local reading = neat.Reading
         if not reading.enabled() then return nil end
         local state, marked = reading.state(item, chr)
         local marks = {}
-        if state == "target" then marks[1] = { text = "Useful now", tone = neat.Color.good() }
-        elseif state == "partly" then marks[1] = { text = "Partly read", tone = neat.Color.caution() }
-        elseif state == "unread" then marks[1] = { text = "Unread", tone = neat.Color.cursor() } end
-        if marked then marks[#marks + 1] = { text = "Marked", tone = neat.Color.accentSoft() } end
+        if state == "target" then marks[1] = { text = "Useful now", tone = neat.Color.good }
+        elseif state == "partly" then marks[1] = { text = "Partly read", tone = neat.Color.caution }
+        elseif state == "unread" then marks[1] = { text = "Unread", tone = neat.Color.cursor } end
+        if marked then marks[#marks + 1] = { text = "Marked", tone = neat.Color.accentSoft } end
         if #marks > 0 then return marks end
     end)
     if ok then return rows end
@@ -733,7 +728,7 @@ function F.mediaInfo(item, ctx)
         end
     end
     local count = number(call(data, "getLineCount"))
-    if count and count > 0 then
+    if count and count > 0 and (F.allInfo("MediaWatched") or F.allInfo("MediaXp") or F.allInfo("MediaRecipes")) then
         local heard
         heard, info.xp, info.recipes = mediaLessons(data, ctx.chr, count)
         if heard then
@@ -746,9 +741,8 @@ function F.mediaInfo(item, ctx)
 end
 
 function F.mediaTeaches(item)
-    local media = NeatInventory and NeatInventory.Media
-    if not media then return nil end
-    local ok, names = pcall(function() return media.skillText(item) end)
+    if not NeatInventory or not F.modActive("NeatUI_Inventory") then return nil end
+    local ok, names = pcall(function() return NeatInventory.Media.skillText(item) end)
     if ok then return names end
     return nil
 end
@@ -764,7 +758,7 @@ local SHELF_COLORS = {
 
 function F.shelfOwnership(item)
     local shelf = ShelfAware
-    if not shelf then return nil end
+    if not shelf or not F.modActive("PinyosShelfAware") then return nil end
     local ok, status = pcall(function()
         local player = getSpecificPlayer(0)
         local data = player and shelf.getData(player)
@@ -1644,20 +1638,16 @@ local FRIDGE = { 0.4, 0.3, 0.2, 0.1, 0.03, 0 }
 local NEVER_SPOILS = 1000000000
 local COOK_HEAT = 1.600000023841858 -- Food.update compares to a Java float.
 
-local function foodModLoaded(id) return F.modActive(id) end
-
-local function allInfoFoodOption(option) return F.allInfo(option) end
-
-local function secondNatureFull()
-    if not (AutoMindful and AutoMindful.FoodHover) then return false end
+function F.secondNatureFull()
+    if not AutoMindful or not F.modActive("SecondNature") then return false end
     local ok, full = pcall(function()
-        return foodModLoaded("SecondNature") and require("AutoMindful/Options").foodTooltip() == "full"
+        return AutoMindful.FoodHover and require("AutoMindful/Options").foodTooltip() == "full"
     end)
     return ok and full == true
 end
 
 function F.foodRealTime(minutes)
-    if not secondNatureFull() then return nil end
+    if not F.secondNatureFull() then return nil end
     local ok, time = pcall(function()
         local clock = require "AutoMindful/Clock"
         return clock.real(clock.realSeconds(minutes))
@@ -1676,11 +1666,12 @@ end
 
 function F.foodFreshness(item)
     if call(item, "isFertilized") then return "Fresh" end
-    if call(item, "isBurnt") then return nil end
     local age, fresh, rotten = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
     if not age or not fresh or not rotten then return nil end
-    if fresh < NEVER_SPOILS and age < fresh then return "Fresh" end
-    if rotten < NEVER_SPOILS then return age >= rotten and "Rotten" or "Stale" end
+    local burnt = call(item, "isBurnt")
+    if not burnt and fresh < NEVER_SPOILS and age < fresh then return "Fresh" end
+    if rotten < NEVER_SPOILS and age >= rotten then return "Rotten" end
+    if not burnt and rotten < NEVER_SPOILS then return "Stale" end
 end
 
 function F.foodFreshnessBar(item)
@@ -1731,8 +1722,14 @@ local function foodHoursUntil(item, method)
     local rate = foodAgeRate(item)
     if rate > 0 then return (days - age) * 24 / rate end
 end
-function F.staleIn(item) return foodHoursUntil(item, "getOffAge") end
-function F.rottenIn(item) return foodHoursUntil(item, "getOffAgeMax") end
+-- LootBox already forecast these times. When AllInfo is in use, honor its
+-- switches for the matching rows.
+function F.staleIn(item)
+    if not F.modActive("AllInfo") or F.allInfo("FoodStale") then return foodHoursUntil(item, "getOffAge") end
+end
+function F.rottenIn(item)
+    if not F.modActive("AllInfo") or F.allInfo("FoodRots") then return foodHoursUntil(item, "getOffAgeMax") end
+end
 
 function F.foodAging(item)
     local age = get(item, "getAge")
@@ -1754,7 +1751,7 @@ function F.foodCookable(item)
 end
 
 function F.foodCookingProgress(item)
-    if not F.foodCookable(item) or (get(item, "getHeat") or 0) <= 1.6 then return nil end
+    if not F.foodCookable(item) or (get(item, "getHeat") or 0) <= COOK_HEAT then return nil end
     local time, cook, burn = get(item, "getCookingTime"), get(item, "getMinutesToCook"), get(item, "getMinutesToBurn")
     if not time or not cook or not burn then return nil end
     if time > cook and burn > cook then return clamp((time - cook) / (burn - cook), 0, 1), "Burning" end
@@ -1762,44 +1759,7 @@ function F.foodCookingProgress(item)
     if burn > 0 then return clamp(time / burn, 0, 1), "Burning" end
 end
 
-local APPLIANCE_C = { microwave = 130, barbecue = 80, barbecuepropane = 80,
-    fireplace = 80, woodstove = 80, brazier = 80, campfire = 80 }
-
--- Food.update adds heat / 1.5 once each game minute and takes the action only
--- after passing the threshold. In a cold container it adds 5% of that amount
--- while the item cools. Quote the time at constant heat, without the ramp.
-function F.foodCookEstimate(item, burning)
-    if not F.foodCookable(item) then return nil end
-    local cook, burn, done = get(item, "getMinutesToCook"), get(item, "getMinutesToBurn"), get(item, "getCookingTime")
-    if not cook or not burn or not done then return nil end
-    local cooked = call(item, "isCooked")
-    -- Food.update swaps items such as bread slices before it checks for burning.
-    local replaces = not cooked and call(item, "getReplaceOnCooked") ~= nil and not call(item, "isRotten")
-    local burnsFirst = burn <= cook and not cooked
-    if burning and replaces then return nil end
-    if not burning and (cooked or not replaces and (burnsFirst or cook <= 0)) then return nil end
-    local container = foodContainer(item)
-    local ambient = get(container, "getTemperature") or 1
-    local heat = get(item, "getHeat") or 1
-    if burning and not burnsFirst then
-        if ambient <= COOK_HEAT then return nil end
-        if not cooked and (heat <= COOK_HEAT or not secondNatureFull()) then return nil end
-    end
-
-    local target = ambient
-    if target <= COOK_HEAT then
-        local dial = get(call(container, "getParent"), "getMaxTemperature")
-        local celsius = dial and dial > 60 and dial or APPLIANCE_C[call(container, "getType")] or 200
-        target = 1 + celsius / 100
-    end
-    target = math.min(3, target)
-    local left = (burning and burn or math.min(cook, burn)) - done
-    local ticks = math.max(1, math.floor(left / (target / 1.5)) + 1)
-    local warmup = heat < target and allInfoFoodOption("CookingWarmUp")
-    return ticks + (warmup and 4 or 0), (target - 1) * 100, warmup
-end
-
--- Java's tooltip multiplies in float precision before cutting to points.
+-- Java rounds each float operation to the nearest value, ties to even.
 local LOG_2 = math.log(2)
 local function foodFloat(value)
     if value == 0 then return 0 end
@@ -1812,6 +1772,117 @@ local function foodFloat(value)
     local rounded = math.floor(scaled)
     if scaled - rounded > 0.5 or (scaled - rounded == 0.5 and rounded % 2 == 1) then rounded = rounded + 1 end
     return (value < 0 and -1 or 1) * rounded * step
+end
+
+local APPLIANCE_C = { microwave = 130, barbecue = 80, barbecuepropane = 80,
+    fireplace = 80, woodstove = 80, brazier = 80, campfire = 80 }
+
+-- Food.update adds a Java float each minute and acts only past the limit.
+-- Bound the calculation for modded food with exceptionally long cook times.
+local function minutesUntilCookLimit(done, goal, heat)
+    local rate = foodFloat(foodFloat(heat) / 1.5)
+    local estimate = math.max(1, math.floor((goal - done) / rate) + 1)
+    for minute = 1, 256 do
+        local progress = foodFloat(done + rate)
+        if progress > goal then return minute end
+        if progress == done then return nil end
+        done = progress
+    end
+    return estimate
+end
+
+-- Estimate at constant heat; a cold container slows the item as it cools.
+function F.foodCookEstimate(item, burning)
+    if not F.foodCookable(item) then return nil end
+    if F.modActive("AllInfo") and not F.allInfo(burning and "FoodBurning" or "FoodCooking") then return nil end
+    local cook, burn, done = get(item, "getMinutesToCook"), get(item, "getMinutesToBurn"), get(item, "getCookingTime")
+    if not cook or not burn or not done then return nil end
+    local cooked = call(item, "isCooked")
+    -- Food.update swaps items such as bread slices before it checks for burning.
+    local replaces = not cooked and call(item, "getReplaceOnCooked") ~= nil and not call(item, "isRotten")
+    local burnsFirst = (cook <= 0 or burn <= cook) and not cooked
+    if burning and replaces then return nil end
+    if not burning and (cooked or not replaces and (burnsFirst or cook <= 0)) then return nil end
+    local container = foodContainer(item)
+    local ambient = get(container, "getTemperature") or 1
+    local heat = get(item, "getHeat") or 1
+    if burning and not burnsFirst and (not cooked or ambient <= COOK_HEAT) then return nil end
+
+    local target = ambient
+    if target <= COOK_HEAT then
+        local dial = get(call(container, "getParent"), "getMaxTemperature")
+        local celsius = dial and dial > 60 and dial or APPLIANCE_C[call(container, "getType")] or 200
+        target = 1 + celsius / 100
+    end
+    target = math.min(3, target)
+    local minutes = minutesUntilCookLimit(done, burning and burn or math.min(cook, burn), target)
+    if not minutes then return nil end
+    local warmup = heat < target and F.allInfo("CookingWarmUp")
+    return minutes + (warmup and 4 or 0), (target - 1) * 100, warmup
+end
+
+-- Read the same sample as Second Nature's full tooltip. Its clocks use
+-- observed rates where available and their own fallback on the first hover.
+local function secondNatureTiming(item)
+    local clock = require "AutoMindful/Clock"
+    local seen = AutoMindful.FoodHover.sample(item, getGameTime():getWorldAgeHours())
+    local function duration(minutes)
+        local game, real = clock.parts(minutes)
+        return game .. " (" .. real .. " real)"
+    end
+    local timing = {}
+    local age, fresh, rots = get(item, "getAge"), get(item, "getOffAge"), get(item, "getOffAgeMax")
+    local frozen = call(item, "isFrozen")
+    if age and fresh and rots and rots > 0 and rots < 1000000 and age < rots then
+        if frozen then
+            timing.aging = "Not ageing while frozen."
+        else
+            local rate = seen.ageRate or 1 / 24
+            if rate > 0 then
+                local basis = seen.ageRate ~= nil and " (measured)" or " (about, before sampling)"
+                if age < fresh then timing.stale = duration((fresh - age) / rate * 60) .. basis end
+                timing.rotten = duration((rots - age) / rate * 60) .. basis
+            else
+                timing.aging = "Not ageing here."
+            end
+        end
+    end
+    if not F.foodCookable(item) then return timing end
+    local cooking = get(item, "getCookingTime") or 0
+    local cook = get(item, "getMinutesToCook") or 0
+    local burn = get(item, "getMinutesToBurn") or 0
+    local heat = get(item, "getHeat") or 1
+    local cooked = call(item, "isCooked")
+    if heat > COOK_HEAT then
+        local measured = seen.cookRate and seen.cookRate > 0
+        local rate = measured and seen.cookRate or heat / 1.5
+        local basis = measured and " (measured)" or " (at current heat)"
+        if not cooked and cook > 0 then
+            timing.cook = duration((cook - cooking) / rate) .. basis
+            timing.cookingProgress = clamp(cooking / cook, 0, 1)
+        end
+        if burn > cooking then
+            timing.burn = duration((burn - cooking) / rate) .. basis
+            if cooked then timing.burn = timing.burn .. ". Take it off the heat." end
+            if cooked or cook <= 0 then
+                timing.burningProgress = clamp((cooking - cook) / math.max(0.001, burn - cook), 0, 1)
+            end
+        end
+    elseif not cooked and cook > cooking then
+        timing.cook = "About " .. duration((cook - cooking) / 2) .. " in a hot oven"
+    end
+    return timing
+end
+
+function F.secondNatureTiming(item, ctx)
+    if ctx.secondNatureTiming == nil then
+        ctx.secondNatureTiming = false
+        if ctx.chr and F.secondNatureFull() then
+            local ok, timing = pcall(secondNatureTiming, item)
+            if ok then ctx.secondNatureTiming = timing end
+        end
+    end
+    return ctx.secondNatureTiming or nil
 end
 
 local function truncate(value) return value < 0 and math.ceil(value) or math.floor(value) end
@@ -1926,27 +1997,30 @@ function F.foodLabel(item, ctx)
 end
 
 function F.foodAllInfoNutrition(item, option)
-    return not call(item, "isPackaged") and allInfoFoodOption(option)
+    return not call(item, "isPackaged") and F.allInfo(option)
 end
 
 local QUALITY = { calories = { 400, 150 }, carbs = { 50, 15 }, fat = { 50, 15 }, protein = { 15, 5 } }
 local GRAY = { r = 0.6, g = 0.6, b = 0.6 }
 
-local function nutritionHelper(item, chr)
-    if not foodModLoaded("NutritionHelper") or not chr or not call(item, "IsFood") then return nil end
+local function nutritionHelper(item)
+    if not F.modActive("NutritionHelper") or not call(item, "IsFood") then return nil end
+    local chr = getPlayer and getPlayer()
+    if not chr then return nil end
     local option = NH_ModOptions.getOptionValue(NH_ModOptions.config.foodTooltips, true)
     if option == false or option == 0 then return nil end
     local api = NH_Calculations
     if not api.canSeeNutritionInfo(chr) and not call(item, "isPackaged") then return nil end
     local weight = api.getWeightState(chr)
     local palette = api.getColorMap()
+    if type(palette) ~= "table" then return nil end
     return { palette = palette, light = api.isUnderweightState(weight), heavy = weight == "overweight" or weight == "veryOverweight" }
 end
 
 function F.foodQuality(item, ctx, kind, value)
     if not NH_Calculations or not NH_ModOptions or not value or value == 0 then return nil end
     if ctx.foodQuality == nil then
-        local ok, data = pcall(nutritionHelper, item, ctx.chr)
+        local ok, data = pcall(nutritionHelper, item)
         ctx.foodQuality = ok and data or false
     end
     local data = ctx.foodQuality
@@ -1967,17 +2041,19 @@ end
 -- Reading the nutrition data directly avoids changing its recent-hover record.
 local function secondNatureFood(item, ctx)
     local hover = AutoMindful and AutoMindful.FoodHover
-    if not hover or not ctx.chr or not foodModLoaded("SecondNature") then return nil end
+    if not hover or not ctx.chr or not F.modActive("SecondNature") then return nil end
     local options = require "AutoMindful/Options"
     local mode = options.foodHover()
-    if mode == "off" or (mode == "label" and not hover.readable(ctx.chr, item)) then return nil end
+    if mode == "off" then return nil end
+    local labelled = hover.readable(ctx.chr, item)
+    if mode == "label" and not labelled then return nil end
 
     local nutrition = require "AutoMindful/Nutrition"
     local food = nutrition.food(item)
     if not food or (food.calories == 0 and food.carbs == 0 and food.fat == 0 and food.protein == 0) then return nil end
     local diet = require "AutoMindful/Diet"
     local goal, snapshot, rules = diet.goal(ctx.chr), nutrition.read(ctx.chr), nutrition.rules
-    local result = { food = food, goal = goal, fit = diet.fit(goal, item) }
+    local result = { food = food, goal = goal, fit = diet.fit(goal, item), labelled = labelled, hues = hover.hues }
     if snapshot then
         result.before = snapshot.calories
         result.after = clamp(snapshot.calories + food.calories, rules.calories.low, rules.calories.high)
