@@ -53,6 +53,9 @@ local function fixture()
         getPrimaryHandItem = function() return nil end,
         getSecondaryHandItem = function() return nil end,
         getWornItems = function() return list(f.worn) end,
+        getWornItem = function(_, location)
+            for _, worn in ipairs(f.worn) do if worn.getLocation() == location then return worn.getItem() end end
+        end,
         getBodyLocationGroup = function() return {
             isMultiItem = function() return false end,
             isExclusive = function(_, a, b)
@@ -182,6 +185,15 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     f.now = f.now + 500
     local overSocks = expect(boots, "Stomp power", "250%")
     assert(overSocks.delta == "+200%", "stomp over socks " .. tostring(overSocks.delta))
+    -- Set against something that is not a shoe, the boots still face the shoes in the SHOES slot: 250 - 100.
+    local Stats = require "LootBox/ItemStats"
+    f.worn = {}
+    wear(wraps)
+    local function stompRow(model)
+        for _, group in ipairs(model.groups) do for _, r in ipairs(group.rows) do if r.label == "Stomp power" then return r end end end
+    end
+    local againstHat = stompRow(Stats.card(boots, f.chr, { against = clothing { getBodyLocation = "base:hat" } }))
+    assert(againstHat and againstHat.delta == "+150%", "against a hat " .. tostring(againstHat and againstHat.delta))
     f.worn, f.now = {}, f.now + 500
     -- Wraps put on over the boots lose the stomp: 100% against 250%, still compared without AllInfo.
     wear(boots)

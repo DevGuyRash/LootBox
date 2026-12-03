@@ -204,6 +204,7 @@ function Stats.card(item, chr, opts)
                     local g
                     row.delta, g = difference(stat, value, versus)
                     row.tone = row.delta and (g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad") or nil
+                    if row.tone and stat.highlightDelta then row.tone = Stats.level(g > 0 and 1 or 0) end
                 end
                 row.bar = bar(stat, value, compareRow and otherValue or versus, item, ctx)
                 if not stat.minor then major = true end

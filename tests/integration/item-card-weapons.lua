@@ -562,6 +562,8 @@ test("AllInfo's firearm condition loss counts Maintenance beside the game's own 
     f.primary, f.secondary = gun(100, 15), offHand
     local held = expect(card(offHand), "Condition loss (AllInfo)", "0.48%")
     assert(held.delta == "-0.43%", "off-hand gun delta " .. tostring(held.delta))
+    -- AllInfo colours it with the player's highlight colours, as the compared row did.
+    assert(type(held.tone) == type(change.tone) and type(held.tone) ~= "string", "highlight tone " .. tostring(held.tone))
     f.primary, f.secondary = nil, nil
     expect(card(gun(0, 15)), "Condition loss (AllInfo)", "10%")
     f.perks.Maintenance = 0
