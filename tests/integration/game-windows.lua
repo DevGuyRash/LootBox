@@ -287,8 +287,11 @@ local function menuFixture(joypads)
         parent.children[#parent.children + 1] = sub
         return sub
     end
+    -- As the game's: the pause menu key drops a placement cursor first, else opens the pause menu.
     ToggleEscapeMenu = function(code)
-        if code == f.menuKey or f.menuKey == 0 and code == Keyboard.KEY_ESCAPE then menus.paused = menus.paused + 1 end
+        if not (code == f.menuKey or f.menuKey == 0 and code == Keyboard.KEY_ESCAPE) then return end
+        if f.drag[0] ~= nil then f.drag[0] = nil; menus.dropped = (menus.dropped or 0) + 1
+        else menus.paused = menus.paused + 1 end
     end
 end
 -- A game window under the menu that closes on the Escape release, as crafting windows do.
@@ -390,10 +393,10 @@ test("a placement cursor keeps the game's Escape even with a menu open beside it
     local root = show(0)
     f.drag[0] = {}
     key(Keyboard.KEY_ESCAPE)
-    assert(root.visible and menus.paused == 1 and #f.spent == 0, "The Escape goes on to the game, which drops the cursor first")
-    f.drag[0] = nil
+    assert(root.visible and menus.dropped == 1 and f.drag[0] == nil and menus.paused == 0 and #f.spent == 0,
+        "The Escape goes on to the game, which drops the cursor and leaves the menu")
     key(Keyboard.KEY_ESCAPE)
-    assert(not root.visible and menus.paused == 1, "With the cursor gone the menu closes")
+    assert(not root.visible and menus.paused == 0, "With the cursor gone the next Escape closes the menu")
 end)
 
 test("an Escape held before the menu opened is released to the game", function()

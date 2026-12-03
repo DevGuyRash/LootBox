@@ -129,7 +129,17 @@ function View.lines(item, playerIndex)
     return known.lines
 end
 
-local function ownerOf(tip) return tip.owner and tip.owner.player or 0 end
+-- Whose tooltip it is. Inventory panes keep the player's number in owner.player,
+-- the hotbar and the equipped-item panel in owner.playerNum, and the crafting
+-- window's item list, fluid bars and trading keep the player itself in owner.player.
+local function ownerOf(tip)
+    local owner = tip.owner
+    local player = owner and (owner.player or owner.playerNum)
+    if type(player) == "number" then return player end
+    local kind = type(player)
+    if (kind == "userdata" or kind == "table") and player.getPlayerNum then return player:getPlayerNum() end
+    return 0
+end
 
 local function drawBelow(tip)
     if tip.contextMenu then return end

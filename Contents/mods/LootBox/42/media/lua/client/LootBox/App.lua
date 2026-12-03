@@ -1021,8 +1021,15 @@ function App.spendEscape(playerIndex, now)
     heldBy = playerIndex
 end
 function App.escapeHeld(playerIndex) return heldBy ~= nil and heldBy == playerIndex end
+-- The key itself: the ordinary isKeyDown reads false while a text box has focus,
+-- even with Escape held, which would end a hold and make leaving the box a press.
+local function escapeIsDown()
+    if not Keyboard then return false end
+    if GameKeyboard and GameKeyboard.isKeyDownRaw then return GameKeyboard.isKeyDownRaw(Keyboard.KEY_ESCAPE) == true end
+    return isKeyDown ~= nil and isKeyDown(Keyboard.KEY_ESCAPE) == true
+end
 function App.escapeHoldTick()
-    if heldBy ~= nil and not (Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE)) then heldBy = nil end
+    if heldBy ~= nil and not escapeIsDown() then heldBy = nil end
 end
 function App.escapeRecentlySpent(playerIndex, now)
     now = now or getTimestampMs()
@@ -1090,7 +1097,7 @@ end
 local Act
 function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
-    local escapeDown = Keyboard and isKeyDown and isKeyDown(Keyboard.KEY_ESCAPE) or false
+    local escapeDown = escapeIsDown()
     if escapeDown and not App.escapeDown then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()

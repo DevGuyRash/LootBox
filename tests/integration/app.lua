@@ -562,7 +562,35 @@ test("a spent Escape stays held until the key comes up, separately from the grac
     assert(not App.escapeHeld(0), "Released")
     held = true; App.spendEscape(0); App.reset()
     assert(not App.escapeHeld(0), "Leaving the world forgets it")
-    Keyboard, getCore, isKeyDown = nil, nil, nil
+    -- In a text box the ordinary read says up while the key is held; the raw one does not.
+    isKeyDown = function() return false end
+    GameKeyboard = {isKeyDownRaw = function(key) return held and key == 1 end}
+    App.spendEscape(0); App.escapeHoldTick()
+    assert(App.escapeHeld(0), "Still held while typing")
+    held = false; App.escapeHoldTick()
+    assert(not App.escapeHeld(0), "Released")
+    Keyboard, getCore, isKeyDown, GameKeyboard = nil, nil, nil, nil
+end)
+
+test("the hold ends on the tick that runs even while paused, or on the ordinary tick where there is none", function()
+    local saved, loaded = Events, package.loaded["LootBox/App"]
+    local function load(names)
+        local added = {}
+        Events = {}
+        for _, name in ipairs(names) do
+            added[name] = {}
+            Events[name] = {Add = function(handler) table.insert(added[name], handler) end}
+        end
+        package.loaded["LootBox/App"] = nil
+        local fresh = require "LootBox/App"
+        local function has(name) for _, handler in ipairs(added[name] or {}) do if handler == fresh.escapeHoldTick then return true end end return false end
+        return has
+    end
+    local has = load({"OnTick", "OnTickEvenPaused"})
+    assert(has("OnTickEvenPaused") and not has("OnTick"), "Cleared even while the game is paused")
+    has = load({"OnTick"})
+    assert(has("OnTick"), "Without that event, the ordinary tick")
+    Events, package.loaded["LootBox/App"] = saved, loaded
 end)
 
 test("a closing Escape is recorded before any LootBox session exists", function()
