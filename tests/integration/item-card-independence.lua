@@ -39,12 +39,16 @@ local function tags(...)
 end
 
 function instanceof(object, class) return type(object) == "table" and object.classes ~= nil and object.classes[class] == true end
--- A tooltip mod's own words exist only while it is loaded.
-function getTextOrNull(key)
-    if f and f.mods and key:find("AllInfo", 1, true) then return "Another mod's words" end
-    return nil
+-- Every text key the card asks for is noted. Once the keys it asks for with no other mod are known,
+-- any other key answers in words of a mod's own, so a read of a mod's key shows in the card, and the
+-- keys asked for with the mods present must be the same ones.
+local asked, known = {}, nil
+local function words(key)
+    asked[key] = true
+    if known and not known[key] then return "Another mod's words for " .. key end
 end
-function getText(key) return key end
+function getTextOrNull(key) return words(key) end
+function getText(key) return words(key) or key end
 function getRecipeDisplayName(recipe) return recipe end
 function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 function getTimestampMs() return f.now end
@@ -94,8 +98,15 @@ package.loaded["LootBox/UIKit"] = {
 }
 Events = { OnGameStart = { Add = function() end } }
 
-local Stats = require "LootBox/ItemStats"
-local Card = require "LootBox/ItemCard"
+-- The card's modules are loaded after the environment is set up and again for each one, so a read
+-- made when a module loads is seen too.
+local Stats, Card
+local function load()
+    for _, name in ipairs({ "ItemFormulas", "ItemLinks", "ItemCatalog", "ItemSlots", "ItemStats", "ItemCard" }) do
+        package.loaded["LootBox/" .. name] = nil
+    end
+    Stats, Card = require "LootBox/ItemStats", require "LootBox/ItemCard"
+end
 
 -- The six mods, as far as they could be read: present, active, every option on.
 local function install(on)
@@ -181,7 +192,7 @@ local function character()
         getXp = obj({}, { getMultiplier = 1 }),
         getStats = obj({}, { get = function(_, stat) return stat == "Hunger" and 0.85 or 0 end }),
         getBodyDamage = obj({}, { getDrunkIncreaseValue = 400, getInfectionGrowthRate = 0.001, GetBaseCorpseSickness = 0 }),
-        getDepressEffect = 0, getVehicle = nil,
+        getDepressEffect = 0, getVehicle = nil, isKnownMediaLine = function(_, guid) return guid == "line-1" end,
     })
 end
 
@@ -237,11 +248,11 @@ archetypes.melee = function()
             getCriticalChance = 20, getCriticalDamageMultiplier = 5, getBaseSpeed = 1, getConditionMax = 13,
             getCondition = 11, getConditionLowerChance = 35, getTreeDamage = 35, getDoorDamage = 35, getActualWeight = 3,
             getWeight = 3, getMaxRange = 1.2, getEnduranceMod = 1, getMaxHitCount = 2, getSoundRadius = 30,
-            isOfWeaponCategory = function(_, category) return category == "AXE" end, hasTag = tags("chop_tree"),
+            isOfWeaponCategory = function(_, category) return category == "AXE" end, hasTag = tags("CHOP_TREE"),
             getScriptItem = obj({}, { containsWeaponCategory = function(_, category) return category == "AXE" end,
                 getSwingAnim = "Bat" }),
             getSwingAnim = "Heavy", getDamageMod = 1.1, getFatigueMod = 1, getHaveBeenRepaired = 1, getPushBackMod = 1.2,
-            getKnockdownMod = 1, isTwoHandWeapon = true, getWeightReduction = 0, hasSharpness = true, getSharpness = 0.5,
+            getKnockdownMod = 1, isTwoHandWeapon = true, getWeightReduction = 0, getPerk = obj({}, { getName = "Axe" }), hasSharpness = true, getSharpness = 0.5,
             getMaxSharpness = 0.75,
         })
     end
@@ -420,9 +431,11 @@ local function build(on)
     f = { now = 100000, primary = nil }
     install(on)
     game()
+    asked = {}
+    load()
     f.chr = character()
     ISContextMenu = {}
-    local result = {}
+    local result, labels = {}, {}
     for _, name in ipairs(names) do
         local item, like, held = archetypes[name]()
         f.primary = held
@@ -431,7 +444,14 @@ local function build(on)
             if mode ~= "against" or like then
                 f.now = f.now + 1000
                 Card.forget()
-                result[name .. " " .. mode] = flatten(Stats.card(item, f.chr, opts), "model", {})
+                local model = Stats.card(item, f.chr, opts)
+                result[name .. " " .. mode] = flatten(model, "model", {})
+                if mode == "all" then
+                    labels[name] = {}
+                    for _, group in ipairs(model.groups) do
+                        for _, row in ipairs(group.rows) do labels[name][tostring(row.label)] = true end
+                    end
+                end
             end
         end
         local tip = tooltip(item)
@@ -444,7 +464,7 @@ local function build(on)
         result[name .. " drawn"][#result[name .. " drawn"] + 1] = "boxes = " .. tip.rects
         f.primary = nil
     end
-    return result
+    return result, labels
 end
 
 local function differences(plain, mods)
@@ -468,13 +488,51 @@ local function differences(plain, mods)
     return found
 end
 
-local without = build(false)
+-- Rows each item must have, from what its double has to give, so that a row failing the same way
+-- in both builds cannot pass.
+local expected = {
+    food = { "Hunger", "Thirst", "Stale in", "Rotten in", "Calories", "Milk type", "Tainted", "Poison", "Ingredients" },
+    bait = { "Hunger", "As bait", "Attracts" },
+    melee = { "Weapon skill", "Your hit power", "Damage", "Critical chance", "Base critical chance", "Speed vs untrained",
+        "Condition", "Sharpness", "Hits to fell a tree" },
+    gun = { "Hit chance at best range", "Base hit chance", "Your range", "Ammo", "Chamber", "Magazine", "Fires",
+        "Wear per shot", "Heard from outdoors" },
+    clothing = { "Bite defense", "Insulation", "Condition", "Run speed", "Bloody" },
+    shoes = { "Stomp power", "Run speed", "Condition" },
+    light = { "Remaining", "Uses left", "Light reach", "Brightness", "Beam width", "Light lasts" },
+    lantern = { "Remaining", "Uses left" },
+    radio = { "Battery", "Battery lasts", "Talks to" },
+    fluid = { "Contents", "Holds", "Thirst", "Intoxication (base)", "Poison", "Warning" },
+    book = { "Teaches", "Max book XP boost", "Reading time left", "Recipes (4)" },
+    media = { "Title", "Author", "Teaches", "Lines heard", "Status" },
+    seed = { "Grows in", "Growth stage", "Sow in", "Needs water" },
+    rod = { "Condition", "Holds high tension", "Line", "Hook", "Rod tension", "Fitted line frays after" },
+    medicine = { "Uses left", "Duration per dose", "Effect per dose" },
+}
+local function expects(labels, which)
+    local missing = {}
+    for _, name in ipairs(names) do
+        for _, label in ipairs(expected[name]) do
+            if not labels[name][label] then missing[#missing + 1] = name .. ": " .. label end
+        end
+    end
+    assert(#missing == 0, "cards lack rows " .. which .. ": " .. table.concat(missing, "; "))
+end
+
+local without, plain = build(false)
+expects(plain, "without the mods")
+known = {}
+for key in pairs(asked) do known[key] = true end
 local count = 0
 for _, lines in pairs(without) do
     assert(#lines >= 3, "a card with nearly nothing in it would pass trivially")
     count = count + 1
 end
-local with = build(true)
+local with, loaded = build(true)
+expects(loaded, "with the mods")
+for key in pairs(asked) do
+    assert(known[key], "the card asked for a text key it never asks for without the mods: " .. key)
+end
 local found = differences(without, with)
 if #found > 0 then error(#found .. " cards differ when other tooltip mods are present; first: " .. found[1], 0) end
 print("PASS the card is the same with six other tooltip mods loaded and active as with none (" .. count .. " cards checked)")

@@ -729,7 +729,7 @@ test("a weapon that always knocks down always crits, as the game rolls it, and a
     local sledge = weapon({ getCriticalChance = 20, isAlwaysKnockdown = true, getMinDamage = 2, getMaxDamage = 3, isOfWeaponCategory = categories("BLUNT"),
         getSwingAnim = "Heavy" })
     local crit = row(Stats.card(sledge, f.chr, {}), "Critical chance")
-    assert(row(Stats.card(sledge, f.chr, {}), "Swing").text == "Heavy")
+    assert(row(Stats.card(sledge, f.chr, {}), "Swing") == nil and row(Stats.card(sledge, f.chr, {}), "Swing animation (debug)") == nil)
     assert(crit.text == "Always" and crit.valueTone == "good")
     -- HandWeapon.getCriticalChance is the weapon's times its sharpness: 10 x 0 = 0, and calculateCritChance keeps it at 10 at least.
     local dull = weapon({ getCriticalChance = 0, getMinDamage = 0.3, getMaxDamage = 0.5, isOfWeaponCategory = categories("SMALL_BLADE") })
@@ -843,8 +843,11 @@ test("weight says what it weighs where it would be carried, durations read as a 
     -- Food, nails and the like weigh the same anywhere, so the game gives one figure.
     local apple = obj({ "InventoryItem", "Food" }, { getUnequippedWeight = 0.2, getEquippedWeight = 0.06, getAttachedSlot = -1, getHungerChange = -0.1 })
     assert(row(Stats.card(apple, f.chr, { all = true }), "Weight").text == "0.2")
-    -- Under a minute reads in parts of a minute, not "0 min".
-    assert(require("LootBox/ItemCatalog").clock(0.3) == "0.3 min")
+    -- Under a minute is "< 1 min", one rule for every duration; nothing left is "0 min".
+    local Catalog = require "LootBox/ItemCatalog"
+    assert(Catalog.clock(0.3) == "< 1 min" and Catalog.clock(0) == "0 min" and Catalog.format(0.3, "minutes") == "< 1 min")
+    -- A day and an hour, whichever row writes it.
+    assert(Catalog.format(25, "hours") == "1d 1h" and Catalog.format(25 * 60, "minutes") == "1d 1h")
     f.primary = weapon({ isRanged = true, getDisplayName = "Revolver", getProjectileCount = 1 })
     local shotgun = weapon({ isRanged = true, getDisplayName = "Shotgun", getProjectileCount = 9 })
     local summary = Stats.card(shotgun, f.chr, {}).summary

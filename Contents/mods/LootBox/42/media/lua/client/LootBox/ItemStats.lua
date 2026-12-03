@@ -56,11 +56,6 @@ local function readStats(item, ctx, itemKind, values, combine)
     return result
 end
 
--- The stats one item has, in catalog order: { stat, value }.
-function Stats.read(item, ctx, itemKind)
-    return readStats(item, ctx, itemKind or Catalog.kindOf(item))
-end
-
 local function text(stat, value, item, ctx)
     if value == nil then return "-" end
     if stat.text then return stat.text(value, item, ctx) end
@@ -96,7 +91,7 @@ function Stats.level(share)
 end
 
 -- The change to show and how much better it is, as a signed share.
-local function difference(stat, mine, other)
+local function difference(stat, mine, other, item, ctx)
     if stat.diff and mine ~= nil and other ~= nil then
         local label, gain = stat.diff(mine, other)
         return label, gain or 0
@@ -104,10 +99,12 @@ local function difference(stat, mine, other)
     if type(mine) ~= "number" or type(other) ~= "number" then return nil, 0 end
     local change = mine - other
     local label
+    -- Two values that read the same have no change to show.
+    if text(stat, mine, item, ctx) == text(stat, other, item, ctx) then return nil, 0 end
     if not same(mine, other) then
         if stat.deltaText then label = stat.deltaText(change, mine, other)
         else
-            local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.format(math.abs(change), stat.unit)
+            local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.size(change, stat.unit)
             label = (change > 0 and "+" or "-") .. size
         end
     end
@@ -182,7 +179,7 @@ function Stats.card(item, chr, opts)
                 end
                 if compared then
                     local g
-                    row.delta, g = difference(stat, value, otherValue)
+                    row.delta, g = difference(stat, value, otherValue, item, ctx)
                     row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }

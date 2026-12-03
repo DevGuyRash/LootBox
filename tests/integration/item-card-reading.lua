@@ -159,13 +159,13 @@ local passed = 0
 local function test(name, run) fixture(); run(); passed = passed + 1; print("PASS " .. name) end
 local function near(a, b) assert(a and math.abs(a - b) < 1e-9) end
 
-test("Reloading III draws 77% in red and floors the timer at two minutes", function()
+test("Reloading III draws 76.9% in red and floors the timer at two minutes", function()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 4, 252
     f.sandbox.MinutesPerPage, f.traits.SlowReader = 0.05, true
     -- ISReadABook: 48 x 0.05 x 1.3 x 0.8 = 2.496, 100 / 1.3 = 76.923%.
     local drawn = tooltip(reloading())
     assert(drawn["Reading time left"] and drawn["2 min (standing)"] and drawn["252/300 read"])
-    color(drawn["77%"], 1, 0, 0)
+    color(drawn["76.9%"], 1, 0, 0)
 end)
 
 test("reading uses the character's seat, worn glasses and trait and leaves 100% neutral", function()
@@ -422,6 +422,8 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     value(model, "Subtitle", "Episode 2")
     value(model, "Author", "The Woodcraft Host")
     assert(value(model, "Lines heard", "1 / 4").valueTone == "bad")
+    -- Every line's codes name the skills the tape trains (CRP, COO, CMB; STS is not a skill, and -3 teaches nothing).
+    value(model, "Teaches", "Carpentry, Combat, Cooking")
     assert(not row(model, "Status"))
     local xp = assert(row(model, "Base XP left")).items
     -- Line 1 is heard. Lines 2 and 3 offer 50 + 100 Carpentry XP.
@@ -436,6 +438,7 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     value(model, "Status", "Already watched")
     assert(value(model, "Lines heard", "4 / 4").valueTone == "good")
     assert(not row(model, "Recipes left") and not row(model, "Base XP left"))
+    value(model, "Teaches", "Carpentry, Combat, Cooking")
     value(card(recording({ hasBeenHeard = true })), "Status", "Already heard")
 end)
 

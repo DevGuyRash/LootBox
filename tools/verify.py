@@ -37,10 +37,13 @@ def run(evidence: Path, name: str, command: list[str], *, env=None, timeout=180,
 
 # The item card reads the game and nothing else: its modules name no other mod, ask which mods are
 # active, or read a mod's globals or text keys. item-card-independence checks what the card shows;
-# this checks the source that could change it.
+# this checks the source that could change it. The one exception is the tooltip hook in StorageView,
+# which wraps NeatUI's extra lines so LootBox's own lines are drawn with them; the names are allowed
+# only inside that function.
 CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemStats", "ItemCard", "StorageView")
 OTHER_MODS = re.compile(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature"
-                        r"|Second Nature|Shelf Aware")
+                        r"|Second Nature|Shelf Aware|NeatInventory|NeatUI|\bninv")
+TOOLTIP_HOOK = ("StorageView", "local function hookTooltip()")
 
 
 def card_names_no_mod(evidence: Path) -> dict:
@@ -49,11 +52,21 @@ def card_names_no_mod(evidence: Path) -> dict:
     found = []
     for module in CARD_MODULES:
         path = folder / f"{module}.lua"
+        inside = False
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if OTHER_MODS.search(line):
+            if module == TOOLTIP_HOOK[0]:
+                if line.startswith(TOOLTIP_HOOK[1]):
+                    inside = True
+                elif inside and line.startswith("end"):
+                    inside = False
+                    continue
+            if OTHER_MODS.search(line) and not inside:
+                found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+            elif inside and re.search(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature", line):
                 found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
     log = evidence / "card-names-no-mod.log"
-    log.write_text("\n".join(found or [f"No other mod is named in {', '.join(CARD_MODULES)}."]) + "\n", encoding="utf-8")
+    log.write_text("\n".join(found or [f"No other mod is named in {', '.join(CARD_MODULES)} outside the tooltip hook."]) + "\n",
+                   encoding="utf-8")
     print(f"card-names-no-mod: {'PASS' if not found else 'FAIL'}", flush=True)
     return {"name": "card-names-no-mod", "passed": not found, "exitCode": 1 if found else 0,
             "elapsedSeconds": round(time.monotonic() - started, 3), "log": str(log)}

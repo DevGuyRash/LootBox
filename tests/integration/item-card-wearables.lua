@@ -149,7 +149,7 @@ test("footwear shows live state, signed speed and stomp power, and only applicab
     expect(boots, "Stomp power", "250%")
     local drawn = hover(boots)
     assert(drawn["-10%"] and drawn["+4%"] and drawn["250%"] and drawn["Holes"])
-    assert(drawn["25 / 100"] and drawn["36 / 100"] and drawn["70 / 100"])
+    assert(drawn["25/100"] and drawn["36/100"] and drawn["70/100"])
     expect(boots, "Vision impairment", "25%")
     expect(boots, "Hearing impairment", "40%")
     expect(boots, "Holes", "2")
@@ -209,6 +209,15 @@ test("cosmetic garments and zero wind and water follow the game's tooltip", func
     local bare = clothing { getInsulation = 0, getWindresistance = 0.25, getVisionModifier = 0.75 }
     expect(bare, "Insulation", "0%")
     expect(bare, "Wind resistance", "25%")
+end)
+
+test("a rating and its change are written by the same rule", function()
+    local function vest(insulation)
+        return clothing { getBodyLocation = "base:jacket", getInsulation = insulation, getCondition = 10, getConditionMax = 10 }
+    end
+    wear(vest(0.25))
+    local row = expect(vest(0.375), "Insulation", "37.5%")
+    assert(row.delta == "+12.5%", tostring(row.delta))
 end)
 
 test("a bag uses effective capacity and its own fluid-inclusive load, and previews direct contents", function()
@@ -286,6 +295,10 @@ test("fitted filter charge, remaining life and corpse count refresh without drai
     charge = 0.04
     -- The game caps the rate at 25 bodies: 0.04 / 0.000756 = 52.91 min.
     assert(hover(mask)["52 min (25+ corpses)"])
+    -- The same duration reads as every other: 0.1701 / 0.0001134 is 1500 minutes, a day and an hour.
+    charge, f.corpses, f.now = 0.1701, 8, f.now + 500
+    assert(hover(mask)["1d 1h (8 corpses)"])
+    charge = 0.04
     function mask:getCorpseSicknessDefense() return 0 end
     f.now = f.now + 500
     expect(mask, "Filter", "Gas Mask Filter")

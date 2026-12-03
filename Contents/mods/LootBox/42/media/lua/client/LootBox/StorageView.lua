@@ -68,7 +68,7 @@ local function titleBag(page, app)
     if #labels > 0 then page.title = K.fit(View.title(page.title, labels), math.max(80, page.width * 0.5)) end
 end
 
--- Once every icon is there and before the window, or NeatUI, reads their names.
+-- Once every icon is there and before the window, or another mod, reads their names.
 function View.refreshContainers(page, phase)
     if phase == "end" then
         local app = App.peek(page.player)

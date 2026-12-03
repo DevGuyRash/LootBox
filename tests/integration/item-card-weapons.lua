@@ -188,14 +188,12 @@ test("firearm getter values and effective values stay separate from the wear rol
         getCriticalChance = 20, getAimingPerkCritModifier = 6, getSoundRadius = 100, getMaxHitCount = 9,
     })
     local model = card(gun)
-    expect(model, "Base range", "15 tiles")
     expect(model, "Your range", "16.5 tiles")
     expect(model, "Base hit chance", "50%")
     -- At best range, 50 + 4 x 3 + 15; roll 0..99 with an inclusive upper bound.
     expect(model, "Hit chance at best range", "78% (standing still, calm, well lit)")
     expect(model, "Base critical chance", "20%")
     expect(model, "Critical chance", "53% (best range, standing still)") -- 20 + 6 x 3 + 15
-    expect(model, "Base noise radius", "100 tiles")
     expect(model, "Heard from outdoors", "50 tiles")
     expect(model, "Max targets per shot", "9")
     -- CombatManager calls damageCheck with no Maintenance adjustment: 1 in 200.
@@ -212,8 +210,7 @@ test("firearm getter values and effective values stay separate from the wear rol
     assert(not row(model, "Jam chance") and model.notes[1].text == "Broken")
 end)
 
-test("a gun's raw numbers are set against the gun it replaces by the card's own comparison", function()
-    f.sandbox.FirearmNoiseMultiplier = 0.5
+test("a gun's base hit and crit chance are set against the gun it replaces by the card's own comparison", function()
     local function gun(range, hit, crit, noise)
         return obj("HandWeapon", { isRanged = true, getMaxRange = range, getHitChance = hit,
             getCriticalChance = crit, getSoundRadius = noise })
@@ -221,39 +218,27 @@ test("a gun's raw numbers are set against the gun it replaces by the card's own 
     f.primary = gun(15, 45, 20, 100)
     local hovered = gun(15.5, 50, 25, 120)
     local model = card(hovered)
-    local reach = expect(model, "Base range", "15.5 tiles")
-    assert(reach.delta == "+0.5 tiles" and reach.tone == "good")
     assert(expect(model, "Base hit chance", "50%").delta == "+5%")
-    assert(expect(model, "Base critical chance", "25%").delta == "+5%")
-    local noise = expect(model, "Base noise radius", "120 tiles")
-    assert(noise.delta == "+20 tiles" and noise.tone == "bad", "more noise is worse")
-    assert(expect(model, "Heard from outdoors", "60 tiles").delta == "+10 tiles")
+    local crit = expect(model, "Base critical chance", "25%")
+    assert(crit.delta == "+5%" and crit.tone == "good")
+    -- The range and the noise are the "Your range" and "Heard from outdoors" rows, not repeated.
+    assert(not row(model, "Base range") and not row(model, "Base noise radius"))
     -- Equal numbers fold away until Shift is held.
     local close = gun(15, 45, 20, 100)
-    assert(not row(card(close), "Base range") and expect(card(close, { all = true }), "Base range", "15 tiles").delta == nil)
-    -- Nothing is set against a melee weapon's range.
-    local melee = obj("HandWeapon", { getMaxRange = 1.5, getHitChance = 1 })
-    assert(expect(card(hovered, { against = melee }), "Base range", "15.5 tiles").delta == nil)
-    -- A gun with no such number has no such row.
-    assert(not row(card(gun(0, 0, 0, 0)), "Base range"))
+    assert(not row(card(close), "Base hit chance") and expect(card(close, { all = true }), "Base hit chance", "45%").delta == nil)
 end)
 
-test("clip capacity shows the magazine's size where it differs from the gun's, and leaves stock ammo and zero aim alone", function()
-    local aiming = 0
-    -- Installed Base.Pistol2 declares ClipSize = 15 and MaxAmmo = 7.
-    local clip = 15
-    local pistol = obj("HandWeapon", { getFullType = "Base.Pistol2", isRanged = true, getMaxAmmo = 7,
-        getClipSize = function() return clip end, getMagazineType = "Base.45Clip", getAmmoType = ammo("Base.Bullets45"),
-        getCurrentAmmoCount = 4, isRoundChambered = true, getAimingTime = function() return aiming end })
-    local model = card(pistol)
-    expect(model, "Ammo", "4/7")
-    expect(model, "Chamber", "1 live round")
-    assert(expect(model, "Clip capacity", "4 / 15").delta == nil)
-    assert(not row(model, "Aiming time"))
-    aiming = 15
-    expect(card(pistol), "Aiming time", "0.5 s")
-    clip = 7
-    assert(not row(card(pistol), "Clip capacity"))
+test("a change that both rows write the same way is not a change", function()
+    local function gun(range)
+        return obj("HandWeapon", { isRanged = true, getMaxRange = range })
+    end
+    f.primary = gun(15)
+    -- Two ranges that both read 15 tiles: no "+0.03 tiles" in green.
+    local model = card(gun(15.03125))
+    local reach = expect(model, "Your range", "15 tiles")
+    assert(reach.delta == nil and reach.tone == nil, tostring(reach.delta))
+    reach = expect(card(gun(15.5)), "Your range", "15.5 tiles")
+    assert(reach.delta == "+0.5 tiles" and reach.tone == "good")
 end)
 
 test("the game's reload events use panic, matching gear and driving, with a different rack speed", function()
@@ -355,13 +340,16 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     local model = card(weapon)
     expect(model, "Weapon skill", "Long Blade (yours: 6)")
     expect(model, "Range", "1.8 tiles")
-    expect(model, "Swing", "Heavy")
+    assert(not row(model, "Swing animation (debug)"), "Only the game's debug tooltip names the animation")
+    f.debug = true
+    expect(card(weapon), "Swing animation (debug)", "Heavy")
+    f.debug = false
     expect(model, "Targets per swing", "3")
     expect(model, "Base critical chance", "30%")
     -- Crit chooses the last matching category, Small Blunt. One hand reduces 30 to 20, then skill adds 12.
     expect(model, "Critical chance", "32% (from front, full swing, one hand)")
     -- One-hand strain: (3 x .15 x .3 + 3 / 1.5 / 10) x 8 x .55 x .65 x 2.5 = 2.39525.
-    expect(model, "Arm strain per hit", "2.40% (1 target, one hand)")
+    expect(model, "Arm strain per hit", "2.4% (1 target, one hand)")
     -- With both hands on it instead: .135 x 8 x .55 x .5 x .65 x 2.5 = .482625.
     expect(model, "Arm strain with both hands", "0.48% (1 target, both hands)")
     -- (0.8 + 0.03 x (6 + 4 - 1)) / 0.8 = 1.3375.
@@ -371,7 +359,7 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     expect(model, "Can sharpen to", "0%")
     expect(model, "Handle repaired", "2 times")
     expect(model, "Head repaired", "1 time")
-    expect(model, "Bloody", "13%")
+    expect(model, "Bloody", "12.5%")
     assert(expect(model, "Max exertion", "Unusable").valueTone == "bad")
     expect(model, "Maintenance XP", "None")
     -- Base 0 + Maintenance 1 + floor((6 + 4 - 1) / 2) = 5, so the handle lasts 8 x 5.
@@ -384,30 +372,30 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     assert(not row(card(weapon), "Arm strain with both hands"), "Already in both hands")
 end)
 
-test("a weapon's script category and swing come from its script beside the game's own crit chance", function()
+test("a weapon's skill is the game's own, and its base crit reads as the roll's does", function()
     local spear = obj("Perk", { getName = "Spear" })
     Perks.Spear = spear
     f.perks[spear], f.perks.LongBlade, f.perks.SmallBlunt = 6, 2, 1
     f.sandbox["ZombieLore.Toughness"] = 1
     local weapon = obj("HandWeapon", {
         isOfWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT"),
-        getScriptItem = obj("Script", { containsWeaponCategory = tags("LONG_BLADE", "SPEAR", "SMALL_BLUNT") }),
-        getPerk = obj("Perk", { getName = "Long Blade" }), getCriticalChance = 30,
-        getSwingAnim = "Heavy", getBaseSpeed = 1,
+        getPerk = obj("Perk", { getName = "Long Blade" }), getCriticalChance = 12.5,
+        getBaseSpeed = 1,
     })
     local model = card(weapon)
-    -- The script names its categories in a fixed order; the first it holds is Axe, Blunt, Spear, ...
-    expect(model, "Weapon type", "Spear")
+    -- The skill row is the one the game names with getPerk; there is no second opinion on the weapon's type.
     expect(model, "Weapon skill", "Long Blade (yours: 0)")
-    expect(model, "Critical chance", "27% (from front, full swing, one hand)") -- 30 + 3 x 1 - 6.
-    expect(model, "Base critical chance", "30%")
-    expect(model, "Swing", "Heavy")
+    assert(not row(model, "Weapon type"))
+    -- The same raw chance reads the same on a gun and a melee weapon.
+    expect(model, "Base critical chance", "12.5%")
+    local gun = obj("HandWeapon", { isRanged = true, getCriticalChance = 12.5 })
+    expect(card(gun), "Base critical chance", "12.5%")
     Perks.Spear = nil
 end)
 
 test("a fishing rod gets the game's weapon rows and none of the combat rows; a net or spear that is a melee weapon keeps them all", function()
     local combatRows = { "Critical damage", "Range", "Wear per hit", "Hits until broken", "Critical chance", "Your hit power",
-        "Knockback", "Stamina per hit", "Heard from", "Targets per swing", "Weapon skill", "Weapon type", "Base critical chance" }
+        "Knockback", "Stamina per hit", "Heard from", "Targets per swing", "Weapon skill", "Base critical chance" }
     local function weapon(tag, fullType)
         return obj("HandWeapon", {
             getFullType = fullType or "Base.Thing", hasTag = tags(tag), getMinDamage = 0.5, getMaxDamage = 1, getCriticalChance = 20,
@@ -495,7 +483,9 @@ test("the stock literal default hook is read without changing rod data, and the 
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
     expect(model, "Fitted hook bite chance", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
-    assert(data.fishing_HookType == nil and not row(model, "Fitted line frays after"))
+    assert(data.fishing_HookType == nil)
+    -- With no line type saved the game uses Base.FishingLine (FishingRod:getLineTypeCoeff): new, 1 / (0.2 / 15) = 75 tugs.
+    expect(model, "Fitted line frays after", "about 75 tugs")
     assert(hookWarning(model) == "bad")
     data.fishing_HookType, data.fishing_LineType = "FishingHook", "FishingLine"
     model = card(rod)
@@ -507,8 +497,8 @@ test("the stock literal default hook is read without changing rod data, and the 
     model = card(rod)
     expect(model, "Fitted hook bite chance", "x1.2")
     assert(not hookWarning(model))
-    -- Fishing.line wears 0.2 / 15 a tug: one over that is 75 tugs.
-    expect(model, "Fitted line frays after", "about 75 tugs")
+    -- At a condition of 0.625 the line has ceil(0.625 / (0.2 / 15)) = ceil(46.875) = 47 tugs left.
+    expect(model, "Fitted line frays after", "about 47 tugs")
     assert(row(model, "Line condition").bar.value == 0.625)
     expect(model, "Rod tension", "x1.25")
     expect(model, "Holds high tension", "175 ticks")
@@ -551,18 +541,18 @@ end)
 test("unchanged base stats fold while live readiness stays visible", function()
     local function pistol(loaded)
         return obj("HandWeapon", {
-            isRanged = true, getDisplayName = "M9", getMaxRange = 15, getMaxAmmo = 15, getCurrentAmmoCount = loaded,
+            isRanged = true, getDisplayName = "M9", getHitChance = 50, getMaxAmmo = 15, getCurrentAmmoCount = loaded,
             getMagazineType = "Base.9mmClip", isContainsClip = true, haveChamber = true, isRoundChambered = true,
         })
     end
     f.primary = pistol(8)
     local hovered = pistol(4)
     local model = Card.model(hovered, 0)
-    assert(model.folded > 0 and not row(model, "Base range"))
+    assert(model.folded > 0 and not row(model, "Base hit chance"))
     assert(expect(model, "Ammo", "4/15").delta == nil)
     expect(model, "Chamber", "1 live round")
     f.shift = true
-    expect(Card.model(hovered, 0), "Base range", "15 tiles")
+    expect(Card.model(hovered, 0), "Base hit chance", "50%")
 end)
 
 print(passed .. " weapon card cases passed")

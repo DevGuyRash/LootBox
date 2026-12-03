@@ -134,7 +134,9 @@ test("raw drainable charge differs from the use count and follows the tag that h
     -- DrainableComboItem.update spends one use each ten minutes. 0.96 / 0.32 = 3.
     assert(near(shows(model, "Remaining", "96%").bar.value, 0.96))
     assert(near(shows(model, "Uses left", "3/3").bar.value, 1))
-    shows(model, "Lasts while in use", "30 min")
+    -- Nothing that is not a light says how long it lasts: DrainableComboItem.update drains an activated
+    -- one only while a drain flag is set, and the card does not guess at flags.
+    assert(not row(model, "Lasts while in use") and not row(model, "Light lasts"))
     -- InventoryItem.DoTooltip draws no charge on a HIDE_REMAINING item, and the card leaves out what would give it away.
     function battery:hasTag(tag) return tag == ItemTag.HIDE_REMAINING end
     assert(card(battery) == nil)
@@ -191,39 +193,43 @@ test("a rod shows its tension, breakage and fitted tackle", function()
     -- FishingRod:updateLine: (120 + 2 x 10) x 1.25 = 175 ticks.
     shows(model, "Holds high tension", "175 ticks")
     shows(model, "Breaks into", "BrokenRod")
-    -- Fishing.line wears 0.125 a tug: one over that is 8 tugs.
-    shows(model, "Fitted line frays after", "about 8 tugs")
+    -- FishingRod:damageLine takes 0.125 off a condition of 0.625 each tug, and the line goes at 0: 5 tugs.
+    shows(model, "Fitted line frays after", "about 5 tugs")
+    data.fishing_LineCondition = 0.125
+    shows(card(rod), "Fitted line frays after", "about 1 tug")
+    data.fishing_LineCondition = nil
+    -- No condition saved yet means a new line: 1 / 0.125 = 8.
+    shows(card(rod), "Fitted line frays after", "about 8 tugs")
+    data.fishing_LineCondition = 0.625
     assert(near(row(model, "Line condition").bar.value, 0.625))
     shows(model, "Hook", "Unrecognized")
     shows(model, "Fitted hook bite chance", "x0")
-    data.fishing_HookType, data.fishing_LineType = nil, nil
+    data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = nil, nil, nil
     model = card(rod)
     shows(model, "Hook", "None")
     shows(model, "Holds high tension", "175 ticks")
-    assert(not row(model, "Fitted line frays after") and not row(model, "Fitted hook bite chance"))
+    -- FishingRod:getLineTypeCoeff falls back to Base.FishingLine: a new one at 0.04 a tug is 25 tugs.
+    shows(model, "Fitted line frays after", "about 25 tugs")
+    assert(not row(model, "Fitted hook bite chance"))
     assert(data.fishing_HookType == nil and data.fishing_LineType == nil)
     shows(card(obj({}, { getFullType = "Base.Tackle" })), "On a rod", "line, frays after about 8 tugs")
 end)
 
-test("bait ranks the species that take it from the game's fishing table, and says what it attracts in a trap", function()
+test("a bait says how much of the catch it is used up on and what it attracts in a trap", function()
     f.levels.Fishing = 3
     local bait = "Base.Worm"
     Fishing = { lure = { All = { [bait] = true } }, fishes = {
-        { itemType = "Base.Catfish", maxWeight = 2, isRiver = true, lure = { [bait] = 1 } },
-        { itemType = "Base.Bass", maxWeight = 2.2, isRiver = true, isPredator = true, lure = { [bait] = 3 } },
-        { itemType = "Base.Panfish", maxWeight = 1, isLake = true, lure = { [bait] = 4 } },
-        { itemType = "Base.LargePike", maxWeight = 9, isRiver = true, isLake = true, lure = { [bait] = 100 } },
-        { itemType = "Base.Aperch", maxWeight = 9, isRiver = true, lure = { [bait] = 4 } },
-    } }
+        { itemType = "Base.Bass", maxWeight = 2.2, isRiver = true, isPredator = true, lure = { [bait] = 3 } } } }
     TrapAnimals = { { type = "bird", baits = { [bait] = 25 } }, { type = "rabbit", baits = {} } }
     local food = obj({ "Food" }, { getFullType = bait, isCooked = false })
     local model = card(food)
-    -- The three that take it best, the tied 4s ordered by item type.
-    shows(model, "Bait for", "LargePike | Aperch | Panfish")
     shows(model, "As bait", "used up on 80% of catches")
     shows(model, "Attracts", "Bird")
+    -- The game's habitat, skill and reel limits decide which fish take it, so the card names none.
+    assert(not row(model, "Bait for"))
     function food:isCooked() return true end
-    shows(card(food), "As bait", "Cooked, no longer fishing bait")
+    model = card(food)
+    shows(model, "As bait", "Cooked, no longer fishing bait")
 end)
 
 test("seed stage and harvest are distinct, with the stock season gate", function()
@@ -251,18 +257,25 @@ test("seed stage and harvest are distinct, with the stock season gate", function
     assert(card(seed) == nil)
 end)
 
-test("a favorite book keeps its burn potential while the action is unavailable", function()
-    ISCampingMenu = { isValidFuel = function(item) return not item:isFavorite() end }
-    local book = obj({ "Literature" }, { getActualWeight = 1, isFavorite = true, hasTag = function(_, tag) return tag == ItemTag.IS_FIRE_FUEL end })
-    -- ISCampingMenu.getFuelDurationForItemInHours uses a quarter-hour per weight for literature.
-    local model = card(book)
-    shows(model, "Fuel potential", "15 min")
-    assert(not row(model, "Burns for"))
-    local legacy = obj({ "Literature" }, { getType = "GraphPaper", getFullType = "Base.GraphPaper", getActualWeight = 0.10000000149011612 })
-    campingFuelType = { GraphPaper = 5 / 60 }
-    -- Untagged graph paper gets the five-minute table value. Weight at the
-    -- literature ratio would give only 1.5 minutes.
-    shows(card(legacy), "Fuel potential", "5 min")
+test("what burns says the minutes the game's camping rule gives and nothing for what it will not burn", function()
+    -- ISCampingMenu.getFuelDurationForItemInHours: the smaller of the table value and weight x ratio, a quarter
+    -- of an hour a unit of weight for literature; getFuelDurationForItem is that in minutes.
+    local function minutes(item, table)
+        local value = table or math.huge
+        return math.min(value, item:getActualWeight() * 0.25) * 60
+    end
+    ISCampingMenu = { isValidFuel = function(item) return not item:isFavorite() end, getFuelDurationForItem = function(item)
+        return minutes(item, item.listed)
+    end }
+    local paper = obj({ "Literature" }, { getActualWeight = 0.10000000149011612, isFavorite = false, getTooltip = "Graph" })
+    paper.listed = 5 / 60
+    -- Graph paper's table value is 5 minutes, but 0.1 of weight at the literature ratio is 1.5 minutes.
+    shows(card(paper), "Burns for", "1 min")
+    local book = obj({ "Literature" }, { getActualWeight = 1, isFavorite = true, getTooltip = "Book" })
+    assert(not row(card(book), "Burns for"), "A favourite is not burnt")
+    book.isFavorite = function() return false end
+    shows(card(book), "Burns for", "15 min")
+    assert(not row(card(book), "Fuel potential"))
 end)
 
 test("both clock classes use ten-minute display buckets and only show a set alarm", function()
@@ -356,7 +369,7 @@ test("general metadata uses player flags, translations and the stock capacity an
     shows(model, "Handle repairs", "2")
     shows(model, "Head repairs", "3")
     -- VehiclePart.getNumberByCondition: 80 x (25 + 20 x 75 / 100) / 100 = 32.
-    shows(model, "Capacity", "8 / 32")
+    shows(model, "Capacity", "8/32")
     assert(not row(model, "Mod"))
     f.showMod = true
     shows(card(item), "Mod", "Modded parts")

@@ -403,21 +403,11 @@ test("antibiotics hold fever on the infection clock and keep infection power vis
     expect(Stats.card(item, f.chr), "Medical", "Duration per dose", "3h 28m")
 end)
 
-test("each medicine lists its details, and the card draws them", function()
-    local sleeping = pills("PillsSleepingTablets")
-    local tip = tooltip(sleeping)
+test("the card draws a medicine's dose rows", function()
+    local tip = tooltip(pills("PillsSleepingTablets"))
     Card.show(tip, 0)
-    assert(tip.texts["Sleeping cancels the effect"] and tip.texts["Each pill counts double above 10 intoxication"])
-    assert(tip.texts["Overdose: 10 pills cost 40 health, 11 cost 80, 12 kill"])
     assert(tip.texts["Duration per dose"] and tip.texts["+1.25 Fatigue / game min"])
-    expect(Stats.card(pills("Pills"), f.chr), "Medical", "Details",
-        "Wound pain stops being recalculated while it lasts, A third of the strength above 10 intoxication")
-    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Details",
-        "Incoming panic falls by 30% per pill, down to zero, Half the strength above 10 intoxication, Sleeping cancels the effect")
-    expect(Stats.card(pills("PillsAntiDep"), f.chr), "Medical", "Details",
-        "Only the first dose has to wait, Half the strength above 10 intoxication")
-    local antibiotics = obj({ "InventoryItem", "Food" }, { getFullType = "Base.Antibiotics", getReduceInfectionPower = 50 })
-    expect(Stats.card(antibiotics, f.chr), "Medical", "Details", "Holds the fever without curing it, A second dose resets the clock")
+    assert(not tip.texts["Details"], "No prose about the pills")
 end)
 
 test("caffeine tablets report an instant dose and intoxication halves fatigue relief", function()

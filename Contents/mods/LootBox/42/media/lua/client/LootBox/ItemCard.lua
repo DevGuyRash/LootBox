@@ -1,7 +1,7 @@
 -- The item card: what an item does for this character, beside the game's own
 -- tooltip, and how that changes from what it would replace. ItemStats says
 -- what to show; this only draws it, on the tooltip, so it is the same with the
--- game's tooltip and with NeatUI's.
+-- game's tooltip and with a replacement for it.
 local App = require "LootBox/App"
 local K = require "LootBox/UIKit"
 local Log = require "LootBox/Log"

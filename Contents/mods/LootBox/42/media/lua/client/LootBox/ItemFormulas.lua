@@ -242,19 +242,17 @@ function F.tackle(item)
     if data.hook and data.hook[kind] then return "hook" end
     return nil
 end
--- How many tugs a line lasts, from the wear each one gives it.
-function F.lineTugs(wear)
-    if wear and wear > 0 then return string.format("about %d tugs", math.floor(1 / wear + 0.5)) end
+-- How many more tugs a line lasts (FishingRod:damageLine takes the line type's
+-- wear off its condition, 1 when new, and the line goes at 0 or less).
+function F.lineTugs(wear, condition)
+    if not wear or wear <= 0 or not condition or condition <= 0 then return nil end
+    return math.ceil(condition / wear - 1e-9)
 end
-function F.tackleText(item)
+-- What a loose line or hook does on a rod: its kind and the number that goes with it.
+function F.tackleValue(item)
     local kind = F.tackle(item)
-    if kind == "line" then
-        local tugs = F.lineTugs(fishing().line[fullType(item)])
-        return tugs and "line, frays after " .. tugs or nil
-    elseif kind == "hook" then
-        return "hook, bites x" .. fishing().hook[fullType(item)]
-    end
-    return nil
+    if kind == "line" then return kind, F.lineTugs(fishing().line[fullType(item)], 1) end
+    if kind == "hook" then return kind, fishing().hook[fullType(item)] end
 end
 
 -- Seeds (farming_vegetableconf, ISFarmingMenu.plantInfo) ---------------------
@@ -324,7 +322,6 @@ local function trait(chr, name)
     local id = CharacterTrait and CharacterTrait[name]
     return chr ~= nil and id ~= nil and call(chr, "hasTrait", id) == true
 end
-F.trait = trait
 
 local function book(item)
     local skill = call(item, "getSkillTrained")
@@ -638,11 +635,17 @@ local MEDIA_PERKS = {
 }
 
 local function mediaLessons(data, chr, count)
-    local heard, xp, recipes = 0, {}, {}
+    local heard, xp, recipes, teaches = 0, {}, {}, {}
     local hasHistory = has(chr, "isKnownMediaLine")
     for i = 0, count - 1 do
         local line = call(data, "getLine", i)
         local guid = call(line, "getTextGuid")
+        -- What a tape teaches is in every line's codes, heard or not.
+        for code in string.gmatch(call(line, "getCodes") or "", "[^,]+") do
+            local skill, amount = code:match("^%s*(%a%a%a)%+(%d+)%s*$")
+            local field = skill and MEDIA_PERKS[skill]
+            if field and tonumber(amount) > 0 then teaches[field] = true end
+        end
         if hasHistory and guid and guid ~= "" and call(chr, "isKnownMediaLine", guid) then
             heard = heard + 1
         else
@@ -672,7 +675,14 @@ local function mediaLessons(data, chr, count)
     local function byText(a, b) return a.text < b.text end
     table.sort(skills, byText)
     table.sort(recipes, byText)
-    return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil
+    local names = {}
+    for field in pairs(teaches) do
+        local perk = Perks and Perks[field]
+        if perk then names[#names + 1] = perkName(perk, field) end
+    end
+    table.sort(names)
+    return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil,
+        #names > 0 and table.concat(names, ", ") or nil
 end
 
 function F.mediaInfo(item, ctx)
@@ -693,7 +703,7 @@ function F.mediaInfo(item, ctx)
     local count = number(call(data, "getLineCount"))
     if count and count > 0 then
         local heard
-        heard, info.xp, info.recipes = mediaLessons(data, ctx.chr, count)
+        heard, info.xp, info.recipes, info.teaches = mediaLessons(data, ctx.chr, count)
         if heard then
             info.lines = heard .. " / " .. count
             info.linesTone = heard == count and "good" or "bad"
@@ -878,7 +888,6 @@ local function hitsToZero(health, damage)
     end
     return hits
 end
-F.hitsToZero = hitsToZero
 -- Only what the game lets chop a tree (ISChopTreeAction: the ChopTree tag).
 function F.treeDamage(item, ctx)
     if not (ItemTag and ItemTag.CHOP_TREE and call(item, "hasTag", ItemTag.CHOP_TREE)) then return nil end
@@ -1002,11 +1011,6 @@ end
 function F.gunRange(item, ctx)
     if not isGun(item) then return nil end
     return F.weaponReach(item, ctx)
-end
-
-function F.gunDamage(item)
-    if not isGun(item) then return nil end
-    return F.damage(item)
 end
 
 -- Rounds in the feed. The chamber has its own row.
@@ -1135,28 +1139,6 @@ function F.weaponReach(item, ctx)
     return (ctx.chr and get(item, "getMaxRange", ctx.chr)) or get(item, "getMaxRange")
 end
 
-local SCRIPT_CATEGORIES = { { "AXE", "Axe" }, { "BLUNT", "Blunt" }, { "SPEAR", "Spear" },
-    { "LONG_BLADE", "LongBlade" }, { "SMALL_BLADE", "SmallBlade" }, { "SMALL_BLUNT", "SmallBlunt" } }
-
-local function scriptCategory(item, ctx)
-    if ctx.scriptCategory ~= nil then return ctx.scriptCategory end
-    local script = call(item, "getScriptItem")
-    for _, entry in ipairs(SCRIPT_CATEGORIES) do
-        local category = WeaponCategory and WeaponCategory[entry[1]]
-        if category and call(script, "containsWeaponCategory", category) then
-            ctx.scriptCategory = entry[2]
-            return entry[2]
-        end
-    end
-    ctx.scriptCategory = false
-end
-
-function F.scriptWeaponType(item, ctx)
-    local name = scriptCategory(item, ctx)
-    if not name then return nil end
-    return call(Perks and Perks[name], "getName") or name
-end
-
 function F.weaponGrip(item, ctx)
     local chr = ctx.chr
     if not call(item, "isTwoHandWeapon") then return "one hand" end
@@ -1199,9 +1181,10 @@ function F.headRepairs(item)
     return get(item, "getTimesHeadRepaired")
 end
 
-function F.baseCrit(item)
-    local chance = get(item, "getCriticalChance")
-    return chance and chance / 100 or nil
+function F.weaponSwingAnimation(item)
+    if not (getDebug and getDebug()) then return nil end
+    local swing = call(item, "getSwingAnim")
+    return swing and swing ~= "" and swing or nil
 end
 
 local function ammoKey(item)
@@ -1263,13 +1246,6 @@ function F.rackTime(item, ctx)
 end
 
 -- Clothing (IsoGameCharacter.getBodyPartClothingDefense, Clothing.getDefForPart) --
-
-function F.covers(item, part)
-    local parts = call(item, "getCoveredParts")
-    if not parts then return false end
-    for i = 0, parts:size() - 1 do if parts:get(i) == part then return true end end
-    return false
-end
 
 local function covers(item, part, coverage)
     local set = coverage[item]
@@ -1818,18 +1794,15 @@ end
 
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
 
--- Hours left at one use per ten game minutes while active in a hand or
--- attached, and for what has no light, while it is switched on.
+-- Hours of light left. In a hand or attached, a lit light spends one use each
+-- ten game minutes (DrainableComboItem.update, javap: GameTime minutes / 10 changes).
+-- One put down spends by ticksPerEquipUse instead, which this does not forecast.
 function F.lightHours(item)
-    if not instanceof(item, "DrainableComboItem") then return nil end
-    if emittingLight(item) then
-        if call(item, "isUseWhileEquiped") == false then return nil end
-        local uses = F.uses(item)
-        return uses and uses / 6 or nil
+    if not instanceof(item, "DrainableComboItem") or not emittingLight(item) or call(item, "isUseWhileEquiped") == false then
+        return nil
     end
-    if F.lightReach(item) or itemTag(item, "HIDE_REMAINING") or not call(item, "canBeActivated") then return nil end
-    local charge, delta = get(item, "getCurrentUsesFloat"), get(item, "getUseDelta")
-    if charge and delta and delta > 0 then return charge / (delta * 6) end
+    local uses = F.uses(item)
+    return uses and uses / 6 or nil
 end
 -- How wide a light's beam is, from its cone; all round where it has none.
 function F.beam(item)
@@ -1892,29 +1865,12 @@ function F.rodBreakProduct(item)
     return replacements and nameOf(replacements[fullType(item)]) or nil
 end
 
+-- The tugs left in the line on this rod, from its live condition.
 function F.rodLineTugs(item)
     if not F.rod(item) then return nil end
     local data, config = modData(item), fishing()
-    local line = data and data.fishing_LineType
-    return F.lineTugs(line and config and config.line and number(config.line[line]))
-end
-
-function F.bestBaitFish(item)
-    local config = fishing()
-    local bait = fullType(item)
-    if not config or not config.fishes or not config.lure or not config.lure.All or not config.lure.All[bait] then return nil end
-    local ranked = {}
-    for _, fish in ipairs(config.fishes) do
-        local weight = fish.lure and number(fish.lure[bait])
-        if weight and weight > 0 then ranked[#ranked + 1] = { item = fish.itemType, weight = weight } end
-    end
-    table.sort(ranked, function(a, b)
-        if a.weight ~= b.weight then return a.weight > b.weight end
-        return a.item < b.item
-    end)
-    local names = {}
-    for index = 1, math.min(3, #ranked) do names[index] = nameOf(ranked[index].item) end
-    return #names > 0 and table.concat(names, " | ") or nil
+    local line = data and data.fishing_LineType or "Base.FishingLine"
+    return F.lineTugs(config and config.line and number(config.line[line]), F.rodLineCondition(item))
 end
 
 function F.trapPrey(item)
@@ -1937,21 +1893,6 @@ function F.seedStageHours(item, ctx)
     local option = getSandboxOptions and call(getSandboxOptions(), "getOptionByName", "FarmingSpeedNew")
     local speed = get(option, "getValue")
     return speed and speed > 0 and hours / speed or hours
-end
-
-function F.fuelPotential(item)
-    local hours
-    if itemTag(item, "IS_FIRE_FUEL") then
-        local ratio = get(item, "getFireFuelRatio") or 0
-        if ratio <= 0 then
-            ratio = (instanceof(item, "Clothing") or instanceof(item, "Literature")) and 0.25 or 2 / 3
-        end
-        local weight = get(item, "getActualWeight")
-        if weight then hours = weight * ratio end
-    end
-    local listed = campingFuelType and number(campingFuelType[call(item, "getType")])
-    if listed and listed > 0 then hours = hours and math.min(hours, listed) or listed end
-    return hours and hours > 0 and hours * 60 or nil
 end
 
 local function timeText(hour, minute)
