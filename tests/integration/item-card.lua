@@ -586,6 +586,15 @@ test("a rebuilt card reads the current kind of the same weapon", function()
     assert(not row(disarmed, "Blast power") and row(disarmed, "Hits to fell a tree"))
 end)
 
+test("the card goes past a box another mod drew beside the tooltip that reaches further right", function()
+    local tip = tooltip(nil, 100, 100)
+    local layout = { width = 200, height = 100 }
+    local x = Card.place(tip, layout)
+    tip.lootBoxRight = tip.width + 60
+    local past = Card.place(tip, layout)
+    assert(past == x + 60, x .. " then " .. past)
+end)
+
 test("a list too long for the screen is cut at its width, and the card says how many lines it hides", function()
     local names = {}
     for i = 1, 160 do names[i] = { text = "Item " .. i } end

@@ -151,10 +151,12 @@ local function drawBelow(tip)
     if #shown == 0 then return end
     local width, height = tip.width, #shown * K.LINE + 8
     for _, line in ipairs(shown) do width = math.max(width, K.width(line.text) + 16) end
-    local y = tip.height
+    -- Past any box another mod drew below or above the tooltip (Second Nature's food lines).
+    local below, above = tip.lootBoxBelow or tip.height, tip.lootBoxAbove or 0
+    local y = below
     -- A controller's tooltip hangs over the window it belongs to.
-    if tip.anchorBottomLeft and not tip.followMouse or tip:getAbsoluteY() + y + height > getCore():getScreenHeight() then y = -height end
-    if tip:getAbsoluteY() + y < 0 then y = tip.height end
+    if tip.anchorBottomLeft and not tip.followMouse or tip:getAbsoluteY() + y + height > getCore():getScreenHeight() then y = above - height end
+    if tip:getAbsoluteY() + y < 0 then y = below end
     local x = math.min(0, getCore():getScreenWidth() - tip:getAbsoluteX() - width)
     local b, e = tip.backgroundColor, tip.borderColor
     tip:drawRect(x, y, width, height, b.a, b.r, b.g, b.b)
@@ -188,7 +190,21 @@ local function hookTooltip()
     local function render(self, ...)
         if self.lootBoxRendering then return inner(self, ...) end
         self.lootBoxRendering, self.lootBoxDrawn = true, nil
+        -- Another mod may draw its own box beside the tooltip, which the tooltip's
+        -- size does not count; note how far such boxes reach, so LootBox's lines
+        -- and card go past them rather than over them.
+        local own = rawget(self, "drawRect")
+        local below, above, right = self.height, 0, self.width
+        self.drawRect = function(tip, x, y, w, h, ...)
+            if type(x) == "number" and type(y) == "number" and type(w) == "number" and type(h) == "number" then
+                if y >= tip.height then below = math.max(below, y + h); right = math.max(right, x + w)
+                elseif y + h <= 0 then above = math.min(above, y); right = math.max(right, x + w) end
+            end
+            return (own or ISToolTipInv.drawRect or ISUIElement.drawRect)(tip, x, y, w, h, ...)
+        end
         local ok, failure = pcall(inner, self, ...)
+        self.drawRect = own
+        self.lootBoxBelow, self.lootBoxAbove, self.lootBoxRight = below, above, right
         self.lootBoxRendering = nil
         if not ok then error(failure, 0) end
         if not self.lootBoxDrawn then Log.guard("StorageView.tooltip", drawBelow, self) end

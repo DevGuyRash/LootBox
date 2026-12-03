@@ -292,4 +292,26 @@ test("a mod that wraps the tooltip after LootBox and draws some itself still get
     ISToolTipInv.render = base
 end)
 
+test("LootBox's lines go past a box another mod draws below the tooltip, and the card past one wider than it", function()
+    f.home = {name = "Pantry", tiles = 1, container = {}}
+    local base = ISToolTipInv.render
+    local tip = {item = item(), width = 100, height = 50, boxes = {}, backgroundColor = {}, borderColor = {}}
+    function tip:isVisible() return true end
+    function tip:getAbsoluteX() return 10 end
+    function tip:getAbsoluteY() return 100 end
+    function tip:drawRect(x, y) self.boxes[#self.boxes + 1] = y end
+    function tip:drawRectBorder() end
+    function tip:drawText() end
+    ISContextMenu = {instance = {visibleCheck = false}}
+    -- As Second Nature's supplement: its own box under the tooltip, 40 tall and 160 wide, without growing the tooltip.
+    local wrapped = ISToolTipInv.render
+    ISToolTipInv.render = function(self, ...) wrapped(self, ...); self:drawRect(0, self.height, 160, 40) end
+    Events.OnGameStart.fn(); tick()
+    ISToolTipInv.render(tip)
+    assert(tip.boxes[1] == 50 and tip.boxes[2] == 90, "The mod's box at 50, LootBox's beneath it at 90: " .. table.concat(tip.boxes, ","))
+    assert(tip.lootBoxRight == 160, "The card is told the mod's box reaches 160 to the right")
+    assert(rawget(tip, "drawRect") ~= nil and tip.boxes[3] == nil)
+    ISToolTipInv.render = base
+end)
+
 print(passed .. " storage view cases passed")

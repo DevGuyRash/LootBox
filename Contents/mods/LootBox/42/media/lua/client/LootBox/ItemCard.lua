@@ -157,7 +157,8 @@ end
 function Card.place(tip, layout)
     local screenW, screenH = getCore():getScreenWidth(), getCore():getScreenHeight()
     local ax, ay = tip:getAbsoluteX(), tip:getAbsoluteY()
-    local x, y = tip.width + Card.GAP, 0
+    -- Past any box drawn beside the tooltip that reaches further right than it.
+    local x, y = math.max(tip.width, tip.lootBoxRight or 0) + Card.GAP, 0
     if ax + x + layout.width > screenW then
         if ay - layout.height - Card.GAP >= 0 then
             x, y = math.min(0, screenW - ax - layout.width), -layout.height - Card.GAP
