@@ -482,6 +482,21 @@ test("a kind of code counts once in a line, as the game's cooldown lets it", fun
     value(card(tape({ { "x", "COO+1" }, { "y", "COO+1" } })), "Base XP left", "Cooking: +100 XP")
 end)
 
+test("a line the tape repeats counts once, as the game records its GUID the first time it meets it", function()
+    -- ISRadioInteractions adds the GUID to the player's known lines on the first encounter and returns on a later
+    -- line with the same GUID before reading its codes: of COO+1, COO+2 and COO+3 under two GUIDs, 1 and 3 count.
+    value(card(tape({ { "g", "COO+1" }, { "g", "COO+2" }, { "h", "COO+3" } })), "Base XP left", "Cooking: +200 XP")
+    -- The repeat is also skipped for what it teaches and for its recipes.
+    local model = card(tape({ { "g", "COO+1,RCP=First" }, { "g", "CMB+4,RCP=Second" } }))
+    value(model, "Base XP left", "Cooking: +50 XP")
+    value(model, "Recipes left", "First")
+    -- Lines already in the player's history count as heard once each, and give nothing.
+    f.lines.k = true
+    local heard = card(tape({ { "k", "COO+1" }, { "k", "COO+2" }, { "m", "CMB+1" } }))
+    value(heard, "Lines heard", "2/3")
+    value(heard, "Base XP left", "Combat: +50 XP")
+end)
+
 test("a tape's codes are read exactly as ISRadioInteractions reads them", function()
     -- Nothing is trimmed: " RCP=..." is a code of three characters ' RC' and never learns a recipe. A skill gives
     -- experience for any operator but "-" (COO=1 is 50), a code of four characters or fewer is nothing, and a

@@ -854,6 +854,9 @@ test("weight says what it weighs where it would be carried, durations read as a 
     assert(Catalog.format(0.004, "signedPercent") == "0%" and Catalog.format(-0.004, "signedPercent") == "0%")
     assert(Catalog.format(3, "signedPercent") == "+3%" and Catalog.format(-3, "signedPercent") == "-3%")
     assert(Catalog.format(0.125, "share") == "13%" and Catalog.format(0.0625, "share") == "6.25%")
+    -- A change in wear events or in a multiplier is a bare number: "+4", not "+about 4 wear events".
+    assert(Catalog.format(4, "wears") == "about 4 wear events" and Catalog.size(4, "wears") == "4")
+    assert(Catalog.size(-1.5, "times") == "1.5" and Catalog.size(0.001, "times") == nil)
     -- Shelf life and growing time in days go through the same clock.
     assert(Catalog.format(1.5, "days") == "1d 12h" and Catalog.format(4, "days") == "4 days" and Catalog.format(1, "days") == "1 day")
     -- Days begin in one place for minutes and hours alike.
@@ -952,8 +955,37 @@ test("the summary writes a relative change by the card's percent rule and leaves
     f.worn = { { item = layer("Old coat", 0.25, 1), location = "Jacket" } }
     local model = Card.model(layer("New coat", 0.5, 0.99996), 0)
     assert(#model.summary == 1 and model.summary[1].text == "+25% insulation", #model.summary)
-    local seen = row(model, "Vision impairment")
-    assert(seen == nil or (seen.delta == nil and seen.tone == nil), tostring(seen and seen.delta))
+    -- Both values write 0.004% and 0% as "0%", so the vision row is unchanged and folds away until Shift.
+    assert(row(model, "Vision impairment") == nil, "an unchanged row is folded")
+    assert(model.folded >= 1)
+    f.keys[Keyboard.KEY_LSHIFT] = true
+    f.now = f.now + Card.CACHE_MS
+    local shown = row(Card.model(layer("New coat", 0.5, 0.99996), 0), "Vision impairment")
+    f.keys[Keyboard.KEY_LSHIFT] = nil
+    assert(shown and shown.delta == nil and shown.tone == nil)
+end)
+
+test("a summary slot left by a phrase that reads as nothing goes to the next change", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    -- Two stats of our own: the heavier one's phrase reads as nothing, the lighter one's does not. The card must
+    -- skip the first and fill the slot with the second, not stop at the first it leaves out.
+    local added = {}
+    local function stat(id, weight, phrase)
+        added[#added + 1] = Catalog.add { id = id, group = "Test", label = id, unit = "whole", better = 1, weight = weight,
+            phrase = phrase, value = function(item) local method = item[id]; return method and method(item) end }
+    end
+    stat("zzFirst", 10, function() return nil end)
+    stat("zzSecond", 5, function() return "+5 second" end)
+    stat("zzThird", 1, function() return "+1 third" end)
+    local function thing(a, b, c)
+        return obj({ "InventoryItem" }, { getDisplayName = "Thing", zzFirst = a, zzSecond = b, zzThird = c })
+    end
+    local model = Stats.card(thing(10, 10, 2), f.chr, { against = thing(5, 5, 1) })
+    for _, entry in ipairs(added) do
+        for index, candidate in ipairs(Catalog.stats) do if candidate == entry then table.remove(Catalog.stats, index) break end end
+    end
+    assert(#model.summary == 2 and model.summary[1].text == "+5 second" and model.summary[2].text == "+1 third",
+        #model.summary .. " entries")
 end)
 
 print(passed .. " item card cases passed")

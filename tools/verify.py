@@ -44,7 +44,7 @@ CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemSt
 MOD_NAMES = [(re.compile(pattern), hook_may) for pattern, hook_may in (
     (r"getActivatedMods", False), (r"AllInfo", False), (r"AutoMindful", False), (r"ShelfAware", False), (r"\bNH_", False),
     (r"NutritionHelper", False), (r"LootSense", False), (r"SecondNature", False), (r"Second Nature", False),
-    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"(?i)ninv", True))]
+    (r"Shelf Aware", False), (r"NeatInventory", True), (r"NeatUI", True), (r"(?i)(?<![a-z])ninv", True))]
 TOOLTIP_HOOK = ("StorageView", "local function hookTooltip()")
 LUA_CLIENT = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
 
@@ -152,8 +152,11 @@ def card_text_keys(evidence: Path, game: Path) -> dict:
         for index, (kind, value, line) in enumerate(tokens):
             if kind != "str":
                 continue
-            called = (index >= 2 and tokens[index - 1][:2] == ("op", "(") and tokens[index - 2][0] == "name"
-                      and tokens[index - 2][1] in TEXT_CALLERS)
+            # Any string given to a text function is a key, whether it is called f("x"), f 'x', f "x" or f [[x]];
+            # elsewhere only a string that starts like the game's own keys is taken for one.
+            before = tokens[index - 2:index]
+            called = (index >= 1 and tokens[index - 1][0] == "name" and tokens[index - 1][1] in TEXT_CALLERS) or (
+                len(before) == 2 and before[1][:2] == ("op", "(") and before[0][0] == "name" and before[0][1] in TEXT_CALLERS)
             if not called and not (KEY_SHAPE.match(value) and value.split("_")[0] in families):
                 continue
             built = index + 1 < len(tokens) and tokens[index + 1][:2] == ("op", "..")

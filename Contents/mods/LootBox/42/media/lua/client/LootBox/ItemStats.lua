@@ -83,15 +83,17 @@ function Stats.level(share)
     return { r = mix(bad:getR(), good:getR()), g = mix(bad:getG(), good:getG()), b = mix(bad:getB(), good:getB()), a = 1 }
 end
 
--- Two numbers that a row writes the same way have no change between them. A row whose text
--- reads the item (a damage range, a sight range) is judged on its numbers.
-function Stats.readsSame(stat, a, b)
-    if stat.text or stat.diff or type(a) ~= "number" or type(b) ~= "number" then return false end
+-- Two numbers that a row writes the same way have no change between them, judged by the row's own
+-- display. A row whose text reads the item rather than the value (a damage range, a sight range) is
+-- judged on its numbers.
+function Stats.readsSame(stat, a, b, item, ctx)
+    if stat.diff or stat.itemText or type(a) ~= "number" or type(b) ~= "number" then return false end
+    if stat.text then return text(stat, a, item, ctx) == text(stat, b, item, ctx) end
     return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit)
 end
 
 -- The change to show and how much better it is, as a signed share.
-local function difference(stat, mine, other)
+local function difference(stat, mine, other, item, ctx)
     if stat.diff and mine ~= nil and other ~= nil then
         local label, gain = stat.diff(mine, other)
         return label, gain or 0
@@ -99,17 +101,17 @@ local function difference(stat, mine, other)
     if type(mine) ~= "number" or type(other) ~= "number" then return nil, 0 end
     local change = mine - other
     local label
-    if Stats.readsSame(stat, mine, other) then return nil, 0 end
+    if Stats.readsSame(stat, mine, other, item, ctx) then return nil, 0 end
     if not same(mine, other) then
         if stat.deltaText then
             label = stat.deltaText(change, mine, other)
         else
-            local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.size(change, stat.unit)
+            local size = Catalog.size(change, stat.unit)
             if not size then return nil, 0 end
             label = (change > 0 and "+" or "-") .. size
         end
         -- A change that reads as nothing is none.
-        if Catalog.readsZero(label) or label and stat.unit == "times" and not label:find("[1-9]") then return nil, 0 end
+        if Catalog.readsZero(label) then return nil, 0 end
     end
     if not stat.better then return label, 0 end
     local base = math.max(math.abs(other), math.abs(mine), stat.scale or 0, Stats.EPSILON)
@@ -163,7 +165,7 @@ function Stats.card(item, chr, opts)
         if shown and value == nil and stat.zero ~= nil then value = stat.zero end
         if shown and value ~= nil then
             local otherValue = other == nil and stat.zero or other
-            local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue)
+            local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue, item, ctx)
             if compared and not changed and not opts.all and not stat.always then
                 folded = folded + 1
             else
@@ -182,7 +184,7 @@ function Stats.card(item, chr, opts)
                 end
                 if compared then
                     local g
-                    row.delta, g = difference(stat, value, otherValue)
+                    row.delta, g = difference(stat, value, otherValue, item, ctx)
                     row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }

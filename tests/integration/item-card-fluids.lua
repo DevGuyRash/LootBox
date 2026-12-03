@@ -112,7 +112,7 @@ local function fixture()
         getDepressEffect = function() return f.depress or 0 end,
         getSleepingPillsTaken = function() return f.taken or 0 end,
         isGodMod = function() return f.god == true end,
-        getBodyDamage = obj({}, { getDrunkIncreaseValue = 400, getInfectionGrowthRate = function() return f.growth or 0.001 end }),
+        getBodyDamage = obj({}, { getOverallBodyHealth = function() return f.health or 100 end, getDrunkIncreaseValue = 400, getInfectionGrowthRate = function() return f.growth or 0.001 end }),
         getStats = obj({}, { get = function(_, stat)
             if stat == "Hunger" then return f.hunger end
             if stat == "Intoxication" then return f.drunk end
@@ -423,22 +423,27 @@ test("a beta blocker's cut to incoming panic halves above 10 intoxication, as Ju
 end)
 
 test("a sleeping tablet says what the next dose costs, and sleeping ends it and a beta blocker", function()
-    -- JustTookPill passes the count + 1 to IsoPlayer.setSleepingPillsTaken, which adds one more above 10
-    -- intoxication, and getDamageFromPills charges 40 at a count of 10, 80 at 11 and 100 from 12.
+    -- BodyDamage.getDamageFromPills is a penalty that grows with the count (40 at 10, 80 at 11, 100 from 12), so a
+    -- dose costs the rise in it. JustTookPill's count + 1 gets one more from setSleepingPillsTaken above 10 intoxication.
     local tablets = pills("PillsSleepingTablets")
     local function cost(taken, drunk, god)
         f.taken, f.drunk, f.god = taken, drunk, god
-        local row = row(Stats.card(tablets, f.chr), "Medical", "Health cost of the next dose")
-        return row and row.text
+        local found = row(Stats.card(tablets, f.chr), "Medical", "Health cost of the next dose")
+        return found and found.text
     end
-    for _, case in ipairs({ { 8, 0, nil }, { 9, 0, "40" }, { 10, 0, "80" }, { 11, 0, "100" }, { 15, 0, "100" } }) do
-        assert(cost(case[1], case[2]) == case[3], "sober after " .. case[1])
+    -- Sober: to the 10th is 40 from nothing, to the 11th is 80 - 40, to the 12th is 100 - 80, and after that nothing.
+    for _, case in ipairs({ { 8, 0, nil }, { 9, 0, "40" }, { 10, 0, "40" }, { 11, 0, "20" }, { 12, 0, nil }, { 15, 0, nil } }) do
+        assert(cost(case[1], case[2]) == case[3], "sober after " .. case[1] .. " is " .. tostring(cost(case[1], case[2])))
     end
-    -- Above 10 intoxication each dose counts two: after 7 the next is the 9th count, after 8 the 10th.
-    for _, case in ipairs({ { 7, 11, nil }, { 8, 11, "40" }, { 9, 11, "80" }, { 10, 11, "100" } }) do
-        assert(cost(case[1], case[2]) == case[3], "drunk after " .. case[1])
+    -- Above 10 intoxication a dose counts two: 7 -> 9 is nothing, 8 -> 10 is 40, 9 -> 11 is 80, 10 -> 12 is 100 - 40.
+    for _, case in ipairs({ { 7, 11, nil }, { 8, 11, "40" }, { 9, 11, "80" }, { 10, 11, "60" }, { 11, 11, "20" } }) do
+        assert(cost(case[1], case[2]) == case[3], "drunk after " .. case[1] .. " is " .. tostring(cost(case[1], case[2])))
     end
     assert(cost(9, 10) == "40" and cost(8, 10) == nil, "10 intoxication is not above 10")
+    -- It never costs more than the health left.
+    f.health = 30
+    assert(cost(9, 11) == "30" and cost(10, 0) == "30")
+    f.health = nil
     -- In god mode the setter resets the count to 0, so there is no cost to give.
     assert(cost(9, 0, true) == nil and cost(9, 11, true) == nil)
     f.taken, f.drunk, f.god = nil, nil, nil

@@ -13,6 +13,8 @@
 --   value(item, ctx)        its number (or text), nil when the item lacks it
 --   pair(item, ctx, others) instead of value: (with the item, without it now)
 --   unit                    how the number reads (see format)
+--   itemText                its text reads the item, not just the value (a damage range, "Always"), so two
+--                           values are told apart by their numbers, not by how they are written
 --   better                  1 when more is better, -1 when less is, nil when neither
 --   neutral                 a value that is not worth a row when both items have it
 --   zero                    what an item without the stat counts as when compared
@@ -131,7 +133,7 @@ local units = {
         local text = F.percentText(v)
         return (v > 0 and text ~= "0%" and "+" or "") .. text
     end,
-    -- What the game counts for a fishing line is the wear it takes, which a tug applies only some of the time.
+    -- What the game counts for a fishing line is the wear it takes, which a high tension update applies only some of the time.
     wears = function(v) return "about " .. Catalog.number(v) .. (v == 1 and " wear event" or " wear events") end,
     times = function(v) return "x" .. Catalog.number(v) end,
     -- The day is where days and whole hours begin, for minutes and hours alike.
@@ -174,7 +176,10 @@ local ABSOLUTE = { whole = true, tiles = true, share = true, percent = true, sig
 local CLOCK = { minutes = 1, hours = 60, days = 1440 }
 function Catalog.size(change, unit)
     if CLOCK[unit] and math.abs(change) * CLOCK[unit] < 1 then return nil end
-    local size = Catalog.format(math.abs(change), unit == "signedPercent" and "percent" or unit)
+    -- A multiplier or a count of wear events is a bare number as a change ("+4"), not "+about 4 wear events".
+    local size
+    if unit == "times" or unit == "wears" then size = Catalog.number(math.abs(change))
+    else size = Catalog.format(math.abs(change), unit == "signedPercent" and "percent" or unit) end
     if not size:find("[1-9]") then return nil end
     return size
 end
@@ -264,13 +269,13 @@ end
 add { id = "skill", group = weaponGroup, kind = fightingKinds, label = "Weapon skill", value = F.weaponSkill }
 add { id = "yourDamage", group = MELEE, kind = "melee", label = "Your hit power", short = "hit power",
     value = F.yourDamage, better = 1, bar = true, weight = 10 }
-add { id = "damage", group = weaponGroup, kind = weaponKinds, label = text("Tooltip_weapon_Damage", "Damage"), short = "weapon damage",
+add { itemText = true, id = "damage", group = weaponGroup, kind = weaponKinds, label = text("Tooltip_weapon_Damage", "Damage"), short = "weapon damage",
     value = F.damage, text = F.damageText, better = 1, neutral = 0 }
 local function critText(value, item, assumption)
     return F.alwaysCrits(item) and "Always" or Catalog.format(value, "share") .. " (" .. assumption .. ")"
 end
 local function critTone(_, item) return F.alwaysCrits(item) and "good" or nil end
-add { id = "critChance", group = MELEE, kind = "melee", label = "Critical chance", short = "crit chance",
+add { itemText = true, id = "critChance", group = MELEE, kind = "melee", label = "Critical chance", short = "crit chance",
     value = F.critChance, unit = "share", better = 1, weight = 4,
     text = function(v, item, ctx) return critText(v, item, "from front, full swing, " .. F.weaponGrip(item, ctx)) end,
     tone = critTone }
@@ -372,11 +377,11 @@ add { id = "hitChance", group = GUN, kind = "firearm", label = "Hit chance at be
     value = F.hitChance, unit = "percent", better = 1, weight = 8, bar = 100,
     text = function(v) return Catalog.format(v, "percent") .. " (standing still, calm, well lit)" end }
 gunBase("baseHitChance", "Base hit chance", "getHitChance", "percent", 1)
-add { id = "gunCrit", group = GUN, kind = "firearm", label = "Critical chance", short = "crit chance",
+add { itemText = true, id = "gunCrit", group = GUN, kind = "firearm", label = "Critical chance", short = "crit chance",
     value = F.gunCrit, unit = "share", better = 1, weight = 4,
     text = function(v, item) return critText(v, item, "best range, standing still") end, tone = critTone }
 gunBase("gunBaseCrit", "Base critical chance", "getCriticalChance", "percent", 1)
-add { id = "sights", group = GUN, kind = "firearm", label = "Best range", short = "best range",
+add { itemText = true, id = "sights", group = GUN, kind = "firearm", label = "Best range", short = "best range",
     value = function(item, ctx) local _, high = F.sightRange(item, ctx); return high end, text = function(_, item, ctx)
         local low, high = F.sightRange(item, ctx)
         return Catalog.number(low) .. "-" .. Catalog.number(high) .. " tiles"

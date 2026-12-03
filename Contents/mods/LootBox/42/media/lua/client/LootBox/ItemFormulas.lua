@@ -258,7 +258,7 @@ function F.tackle(item)
 end
 -- How many more wear events a line lasts: FishingRod:damageLine takes the line type's wear off its
 -- condition (1 when new) and the line goes at 0 or less, counted as the game does it. (A high tension
--- update applies wear only one time in ten, so they are wear events, not tugs.)
+-- update applies wear only one time in ten, so they are events of wear, not pulls on the line.)
 function F.lineWears(wear, condition)
     if not wear or wear <= 0 or not condition or condition <= 0 then return nil end
     local wears = 0
@@ -683,19 +683,25 @@ end
 local function mediaLessons(data, chr, count)
     local heard, xp, recipes, teaches = 0, {}, {}, {}
     local hasHistory = has(chr, "isKnownMediaLine")
+    -- ISRadioInteractions records a line's GUID the first time it meets it and skips a later line with the
+    -- same GUID before reading its codes, so the lines met earlier in this tape count as met.
+    local met = {}
     for i = 0, count - 1 do
         local line = call(data, "getLine", i)
         local guid = call(line, "getTextGuid")
-        local codes = radioCodes(line)
-        local known = hasHistory and guid and guid ~= "" and call(chr, "isKnownMediaLine", guid)
+        local keyed = guid ~= nil and guid ~= ""
+        local known = hasHistory and keyed and call(chr, "isKnownMediaLine", guid)
         if known then heard = heard + 1 end
-        for _, entry in ipairs(codes) do
-            -- What a tape teaches is in every line, heard or not; what is left is in the unheard ones.
-            if entry.field then
-                teaches[entry.field] = true
-                if not known then xp[entry.field] = (xp[entry.field] or 0) + entry.amount * 50 end
-            elseif not known and entry.recipe ~= "" and not call(chr, "isRecipeActuallyKnown", entry.recipe) then
-                recipes[#recipes + 1] = { text = recipeName(entry.recipe), tone = "good" }
+        if known or not keyed or not met[guid] then
+            if keyed then met[guid] = true end
+            for _, entry in ipairs(radioCodes(line)) do
+                -- What a tape teaches is in every line, heard or not; what is left is in the unheard ones.
+                if entry.field then
+                    teaches[entry.field] = true
+                    if not known then xp[entry.field] = (xp[entry.field] or 0) + entry.amount * 50 end
+                elseif not known and entry.recipe ~= "" and not call(chr, "isRecipeActuallyKnown", entry.recipe) then
+                    recipes[#recipes + 1] = { text = recipeName(entry.recipe), tone = "good" }
+                end
             end
         end
     end
@@ -2530,15 +2536,20 @@ function F.caffeineFatigue(item, ctx)
     return fatigue * (drunkOver10(ctx) and 50 or 100)
 end
 
--- What the next sleeping tablet costs in health: JustTookPill passes the count + 1 to
--- IsoPlayer.setSleepingPillsTaken, which adds one more above 10 intoxication, and (in god mode) resets
--- it to 0 instead; BodyDamage.getDamageFromPills charges 40 at a count of 10, 80 at 11 and 100 from 12.
+-- What the next sleeping tablet costs in health. JustTookPill passes the count + 1 to
+-- IsoPlayer.setSleepingPillsTaken, which adds one more above 10 intoxication and, in god mode, resets it
+-- to 0 instead. BodyDamage.getDamageFromPills is a penalty on the overall health that grows with the
+-- count (40 at 10, 80 at 11, 100 from 12) and calculateOverallHealth caps the total at 100, so a dose
+-- costs the rise in that penalty, and never more than the health left.
+local function overdosePenalty(count) return count >= 12 and 100 or count == 11 and 80 or count == 10 and 40 or 0 end
+
 function F.overdoseCost(item, ctx)
     if F.medicineType(item) ~= "PillsSleepingTablets" or call(ctx.chr, "isGodMod") == true then return nil end
     local taken = number(call(ctx.chr, "getSleepingPillsTaken"))
     if not taken then return nil end
-    local count = taken + 1 + (drunkOver10(ctx) and 1 or 0)
-    local cost = count >= 12 and 100 or count == 11 and 80 or count == 10 and 40 or 0
+    local cost = overdosePenalty(taken + 1 + (drunkOver10(ctx) and 1 or 0)) - overdosePenalty(taken)
+    local left = number(call(call(ctx.chr, "getBodyDamage"), "getOverallBodyHealth"))
+    if left then cost = math.min(cost, math.max(left, 0)) end
     return cost > 0 and cost or nil
 end
 
