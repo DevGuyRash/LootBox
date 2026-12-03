@@ -288,12 +288,12 @@ local expected = {
     food = { "Hunger", "Fatigue", "Tainted", "Stale in", "Milk type", "Calories", "Carbohydrates", "Poison" },
     drink = { "Contents", "Holds", "Thirst", "Intoxication (base)", "Alcohol by volume", "Poison effect of 800 mL" },
     book = { "Teaches", "Reading speed", "Reading time left", "Recipes (4)", "Recipe status", "Schematic status" },
-    medicine = { "Uses left", "Duration per dose", "Effect per dose" },
+    medicine = { "Duration per dose", "Effect per dose" },
     weapon = { "Your hit power", "Damage", "Condition", "Repaired", "Weight" },
     clothing = { "Bite defense", "Condition", "Run speed", "Bloody" },
     bag = { "Your capacity", "Weight reduction", "Contents" },
     rod = { "Condition", "Rod tension", "Line", "Hook" },
-    drainable = { "Remaining", "Uses left", "Light reach", "Light lasts" },
+    drainable = { "Remaining", "Light reach", "Light lasts" },
 }
 
 local count = 0

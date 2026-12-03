@@ -1,9 +1,11 @@
 -- Every stat the item card can show. A stat reads the game's own numbers
 -- through methods the item has, so it shows on every item that has them; the
 -- character-aware ones follow the game's own formulas, worked out from its
--- code (see ItemFormulas). Nothing here names an item, with one exception: the
--- medicine rows follow the game's own per-type rules for each pill
--- (BodyDamage.JustTookPill), which the game keeps by item type.
+-- code (see ItemFormulas). Nothing here names an item except where the game
+-- itself does: the medicine rows follow its per-type rules for each pill
+-- (BodyDamage.JustTookPill compares getType()), a walkie-talkie's weight is
+-- the game's (InventoryItem.DoTooltipEmbedded names Walkie), and the key
+-- debug row is the game's (it names the Doorknob).
 --
 -- A stat:
 --   id, group, label        what it is called and where it is shown
@@ -17,7 +19,7 @@
 --   bar                     true, a number, or fn(item, ctx): the top of its bar
 --   gauge(value, other)     a bar when the value includes its own capacity
 --   weight, short           how much a change matters for the summary, and its name there
---   combine                 "sum" (default), "max" or "min" for several replaced items
+--   combine                 "sum" (default) or "product" for several replaced items
 --   always                  shown even when it did not change
 --   list                    value is a list of { text, tone }, one a line
 --   health                  its bar is coloured by how full it is
@@ -124,24 +126,23 @@ local units = {
     -- Every percentage is written by percent; share is a fraction of one, and
     -- signedPercent says + for a gain.
     share = function(v) return Catalog.format(v * 100, "percent") end,
-    percent = function(v) return Catalog.number(v) .. "%" end,
-    signedPercent = function(v) return (v > 0 and "+" or "") .. Catalog.format(v, "percent") end,
+    percent = function(v) return F.percentText(v) end,
+    signedPercent = function(v)
+        local text = F.percentText(v)
+        return (v > 0 and text ~= "0%" and "+" or "") .. text
+    end,
     tugs = function(v) return "about " .. Catalog.number(v) .. (v == 1 and " tug" or " tugs") end,
     times = function(v) return "x" .. Catalog.number(v) end,
-    hits = function(v) return Catalog.number(v) .. (v == 1 and " hit" or " hits") end,
+    -- The day is where days and whole hours begin, for minutes and hours alike.
     minutes = function(v)
         if v >= 24 * 60 then return Catalog.days(v) end
         return Catalog.clock(v)
     end,
-    hours = function(v)
-        if v >= 24 then return Catalog.days(v * 60) end
-        return Catalog.clock(v * 60)
-    end,
+    hours = function(v) return Catalog.format(v * 60, "minutes") end,
     days = function(v) return Catalog.number(v) .. (v == 1 and " day" or " days") end,
     seconds = function(v) return Catalog.number(v) .. " s" end,
     weight = function(v) return Catalog.number(v) end,
     whole = function(v) return tostring(math.floor(v + 0.5)) end,
-    level = function(v) return tostring(math.floor(v + 0.5)) end,
 }
 
 function Catalog.format(value, unit)
@@ -164,8 +165,8 @@ Catalog.text = text
 
 -- Units whose change reads better as an amount than as a share: "+8 pellets",
 -- "+22 tiles range", not "+800%".
-local ABSOLUTE = { whole = true, tiles = true, share = true, percent = true, signedPercent = true, hits = true,
-    seconds = true, level = true, days = true, hours = true, minutes = true }
+local ABSOLUTE = { whole = true, tiles = true, share = true, percent = true, signedPercent = true,
+    seconds = true, days = true, hours = true, minutes = true }
 
 -- A change is written with its own sign, so its size is written without one.
 function Catalog.size(change, unit)
@@ -189,8 +190,6 @@ end
 function Catalog.combine(stat, sofar, value)
     if sofar == nil then return value end
     if type(sofar) ~= "number" or type(value) ~= "number" then return sofar end
-    if stat.combine == "max" then return math.max(sofar, value) end
-    if stat.combine == "min" then return math.min(sofar, value) end
     if stat.combine == "product" then return sofar * value end
     return sofar + value
 end
@@ -223,6 +222,13 @@ Catalog.getter = getter
 
 -- The game's weapon tooltip is drawn for a fishing rod too; a rod has no skill
 -- to use or targets to hit.
+-- Lists of { text } are the same when every line reads the same.
+local function sameList(a, b)
+    if #a ~= #b then return false end
+    for index, entry in ipairs(a) do if entry.text ~= b[index].text then return false end end
+    return true
+end
+
 local weaponKinds = { "melee", "firearm", "explosive", "rod" }
 local fightingKinds = { "melee", "firearm", "explosive" }
 
@@ -351,7 +357,10 @@ add { id = "gunCrit", group = GUN, kind = "firearm", label = "Critical chance", 
     text = function(v, item) return critText(v, item, "best range, standing still") end, tone = critTone }
 gunBase("gunBaseCrit", "Base critical chance", "getCriticalChance", "percent", 1)
 add { id = "sights", group = GUN, kind = "firearm", label = "Best range", short = "best range",
-    value = function(item, ctx) local _, high = F.sightRange(item, ctx); return high end, text = F.sightText, better = 1, weight = 3 }
+    value = function(item, ctx) local _, high = F.sightRange(item, ctx); return high end, text = function(_, item, ctx)
+        local low, high = F.sightRange(item, ctx)
+        return Catalog.number(low) .. "-" .. Catalog.number(high) .. " tiles"
+    end, unit = "tiles", better = 1, weight = 3 }
 add { id = "gunRange", group = GUN, kind = "firearm", label = "Your range", short = "range",
     value = F.gunRange, unit = "tiles", better = 1, weight = 5 }
 add { id = "fireMode", group = GUN, kind = weaponKinds, label = text("Tooltip_item_FireMode", "Fire mode"), value = F.fireMode, always = true }
@@ -692,11 +701,7 @@ add { id = "carried", group = CARRY, kind = "bag", label = "Weight on you", shor
 add { id = "bagBlood", group = DURABILITY, kind = "bag", label = text("Tooltip_clothing_bloody", "Bloody"),
     value = F.bagBlood, unit = "share", neutral = 0, bar = 1, minor = true }
 add { id = "bagContents", group = CARRY, kind = "bag", label = "Contents", value = F.bagContents, list = true,
-    equal = function(a, b)
-        if #a ~= #b then return false end
-        for i, item in ipairs(a) do if item.text ~= b[i].text then return false end end
-        return true
-    end }
+    equal = sameList }
 
 -- Food -------------------------------------------------------------------
 
@@ -1060,14 +1065,6 @@ local function readingClock(minutes, item, ctx)
     return Catalog.format(minutes, "minutes") .. " (" .. F.readPosture(item, ctx) .. ")"
 end
 
-local function readingListEqual(a, b)
-    if #a ~= #b then return false end
-    for i, entry in ipairs(a) do
-        if entry.text ~= b[i].text then return false end
-    end
-    return true
-end
-
 local function readEffects(method)
     return function(item, ctx) return F.readMood(item, ctx, method) end
 end
@@ -1092,7 +1089,7 @@ add { id = "readSpeed", group = READ, kind = "literature", label = "Reading spee
     value = F.readSpeed, tone = readingSpeedTone }
 add { id = "readTime", group = READ, kind = "literature", label = "Reading time left", text = readingClock,
     value = F.readMinutes }
-add { id = "recipes", group = READ, kind = "literature", list = true, value = F.recipeLessons, equal = readingListEqual,
+add { id = "recipes", group = READ, kind = "literature", list = true, value = F.recipeLessons, equal = sameList,
     label = function(item, ctx) return "Recipes (" .. #F.recipeLessons(item, ctx) .. ")" end }
 -- Whether the recipes are read is the game's own call (Literature.DoTooltip):
 -- the known list, not what the character could already craft by rule.
@@ -1135,16 +1132,14 @@ add { id = "mediaStatus", group = MEDIA, label = "Status", value = mediaValue("s
 add { id = "mediaProgress", group = MEDIA, label = "Lines heard", value = mediaValue("lines"),
     tone = function(_, item, ctx) return F.mediaInfo(item, ctx).linesTone end }
 add { id = "mediaSkills", group = MEDIA, label = "Teaches", value = mediaValue("teaches"), minor = true }
-add { id = "mediaXP", group = MEDIA, label = "Base XP left", list = true, equal = readingListEqual, value = mediaValue("xp") }
-add { id = "mediaRecipes", group = MEDIA, label = "Recipes left", list = true, equal = readingListEqual, value = mediaValue("recipes") }
+add { id = "mediaXP", group = MEDIA, label = "Base XP left", list = true, equal = sameList, value = mediaValue("xp") }
+add { id = "mediaRecipes", group = MEDIA, label = "Recipes left", list = true, equal = sameList, value = mediaValue("recipes") }
 
 -- Light, power, uses ------------------------------------------------------
 
 local USE = "Use"
 add { id = "charge", group = USE, kind = "drainable", label = text("IGUI_invpanel_Remaining", "Remaining"),
     value = F.drainableCharge, unit = "share", better = 1, bar = 1, health = true }
-add { id = "uses", group = USE, kind = "drainable", label = "Uses left",
-    value = F.uses, text = F.usesText, better = 1, bar = F.usesMax, health = true }
 add { id = "lightDistance", group = USE, label = "Light reach", short = "light reach",
     value = F.light, unit = "tiles", better = 1, neutral = 0, weight = 4 }
 add { id = "lightStrength", group = USE, label = "Brightness",
@@ -1179,6 +1174,8 @@ add { id = "medicineEffect", group = HEAL, label = "Effect per dose", wrap = tru
         end
     end }
 
+add { id = "betaPanicCut", group = HEAL, label = "Cut to incoming panic", unit = "percent", value = F.betaPanicCut,
+    better = 1 }
 add { id = "caffeineFatigue", group = HEAL, label = "Fatigue per dose", value = F.caffeineFatigue,
     neutral = 0, signed = true, better = -1, unit = "signedPercent" }
 add { id = "caffeineStress", group = HEAL, label = "Stress per dose",
@@ -1202,7 +1199,7 @@ add { id = "fishLineCondition", group = FISH,
 add { id = "rodLineTugs", group = FISH, label = "Fitted line frays after", value = F.rodLineTugs, unit = "tugs" }
 add { id = "fishHook", group = FISH, label = text("Tooltip_fishing_hook", "Hook"),
     value = F.rodHook, always = true }
-add { id = "rodHookChance", group = FISH, label = "Fitted hook bite chance", value = F.rodHookChance, unit = "times" }
+add { id = "rodHookChance", group = FISH, label = "Fitted hook bite multiplier", value = F.rodHookChance, unit = "times" }
 add { id = "fishBait", group = FISH, label = text("Tooltip_fishing_bait", "Bait"),
     value = F.rodBait, always = true }
 add { id = "lure", group = FISH, label = "As bait", value = F.lureText }
@@ -1216,11 +1213,6 @@ add { id = "fishingLure", group = FISH, label = "Fishing lure", value = function
     if call(item, "isFishingLure") then return "Yes" end
 end, minor = true }
 
-local function sameList(a, b)
-    if #a ~= #b then return false end
-    for index, entry in ipairs(a) do if entry.text ~= b[index].text then return false end end
-    return true
-end
 add { id = "trapPrey", group = "Trapping", kind = "food", label = "Attracts", value = F.trapPrey, wrap = true }
 
 -- Growing ----------------------------------------------------------------
@@ -1290,6 +1282,8 @@ add { id = "wetCooldown", group = ITEM, label = "Wetness", value = F.itemWetness
 add { id = "fatigueEffect", group = USE, kind = function(item) return not instanceof(item, "Food") end,
     label = text("Tooltip_item_Fatigue", "Fatigue"), unit = "signedPercent", neutral = 0, signed = true, better = -1,
     value = function(item)
+        -- A caffeine tablet's is the dose row's, which halves it above 10 intoxication as the game does.
+        if F.medicineType(item) == "PillsVitamins" then return nil end
         local v = number(call(item, "getFatigueChange"))
         return v and v * 100 or nil
     end }

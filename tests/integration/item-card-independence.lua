@@ -39,16 +39,19 @@ local function tags(...)
 end
 
 function instanceof(object, class) return type(object) == "table" and object.classes ~= nil and object.classes[class] == true end
--- Every text key the card asks for is noted. Once the keys it asks for with no other mod are known,
--- any other key answers in words of a mod's own, so a read of a mod's key shows in the card, and the
--- keys asked for with the mods present must be the same ones.
-local asked, known = {}, nil
-local function words(key)
-    asked[key] = true
-    if known and not known[key] then return "Another mod's words for " .. key end
+-- A mod's own text keys exist only while it is loaded: with it they answer, without it they are missing,
+-- so a lookup of one that the card makes either way shows as a difference.
+local MOD_KEYS = { "Tooltip_AllInfo_", "UI_AllInfo_", "IGUI_AllInfo_", "Tooltip_NutritionHelper_", "UI_NutritionHelper_",
+    "LootSense_", "UI_SecondNature_", "Tooltip_SecondNature_", "AutoMindful_", "NInv_", "UI_NeatInventory_", "ShelfAware_" }
+local function modKey(key)
+    if not (f and f.mods) then return false end
+    for _, prefix in ipairs(MOD_KEYS) do
+        if key:sub(1, #prefix) == prefix then return true end
+    end
+    return false
 end
-function getTextOrNull(key) return words(key) end
-function getText(key) return words(key) or key end
+function getTextOrNull(key) if modKey(key) then return "Another mod's words for " .. key end end
+function getText(key) if modKey(key) then return "Another mod's words for " .. key end return key end
 function getRecipeDisplayName(recipe) return recipe end
 function getItemNameFromFullType(fullType) assert(type(fullType) == "string" and fullType:find(".", 1, true), "fullType must contain \".\" i.e. module.type"); return (fullType:gsub("^Base%.", "")) end
 function getTimestampMs() return f.now end
@@ -368,6 +371,42 @@ archetypes.media = function()
     return tape(), tape(), nil
 end
 
+archetypes.heardTape = function()
+    local function tape()
+        return obj({ "InventoryItem" }, { isRecordedMedia = true, getDisplayName = "Old tape", getMediaData = obj({}, {
+            getTranslatedTitle = "Old", getLineCount = 1,
+            getLine = function() return obj({}, { getTextGuid = "line-1", getCodes = "CRP+9" }) end }) })
+    end
+    return tape(), tape(), nil
+end
+
+archetypes.bag = function()
+    local function bag(name, contents)
+        local inside = obj({}, { getItems = list({ obj({ "InventoryItem" }, { getName = contents }) }) })
+        return obj({ "InventoryItem", "InventoryContainer" }, { getDisplayName = name, getCapacity = 18,
+            getEffectiveCapacity = 20, canBeEquipped = "base:back", getItemContainer = inside, getInventory = inside,
+            getContentsWeight = 10, getWeightReduction = 20, getBloodLevel = 0.45, getBloodClothingType = list({ "Bag" }) })
+    end
+    return bag("School bag", "Hammer"), bag("Duffel bag", "Saw"), nil
+end
+
+archetypes.part = function()
+    local function part(range)
+        return obj({ "InventoryItem", "WeaponPart" }, { getDisplayName = "Red dot", getFullType = "Base.RedDot",
+            getPartType = "Scope", getMountOn = list({ "Base.Pistol" }), getMaxRange = range })
+    end
+    return part(3), part(2), nil
+end
+
+archetypes.ammo = function()
+    local function magazine(count)
+        return obj({ "InventoryItem" }, { getFullType = "Other.Magazine", getDisplayName = "Magazine", getMaxAmmo = 15,
+            getCurrentAmmoCount = count, getAmmoType = { getItemKey = function() return "Base.Bullets9mm" end },
+            getGunTypeString = "Carbine, Pistol" })
+    end
+    return magazine(6), magazine(9), nil
+end
+
 archetypes.seed = function()
     local function seed() return obj({ "InventoryItem" }, { getFullType = "Base.CropSeed", getDisplayName = "Crop seeds" }) end
     return seed(), seed(), nil
@@ -393,7 +432,7 @@ archetypes.medicine = function()
 end
 
 local names = { "food", "bait", "melee", "gun", "clothing", "shoes", "light", "lantern", "radio", "fluid", "book", "media",
-    "seed", "rod", "medicine" }
+    "heardTape", "bag", "part", "ammo", "seed", "rod", "medicine" }
 
 -- Every leaf of a value with the path to it, so a difference can be named.
 local function flatten(value, path, out)
@@ -431,7 +470,6 @@ local function build(on)
     f = { now = 100000, primary = nil }
     install(on)
     game()
-    asked = {}
     load()
     f.chr = character()
     ISContextMenu = {}
@@ -499,15 +537,19 @@ local expected = {
         "Wear per shot", "Heard from outdoors" },
     clothing = { "Bite defense", "Insulation", "Condition", "Run speed", "Bloody" },
     shoes = { "Stomp power", "Run speed", "Condition" },
-    light = { "Remaining", "Uses left", "Light reach", "Brightness", "Beam width", "Light lasts" },
-    lantern = { "Remaining", "Uses left" },
+    light = { "Remaining", "Light reach", "Brightness", "Beam width", "Light lasts" },
+    lantern = { "Remaining" },
     radio = { "Battery", "Battery lasts", "Talks to" },
     fluid = { "Contents", "Holds", "Thirst", "Intoxication (base)", "Poison", "Warning" },
-    book = { "Teaches", "Max book XP boost", "Reading time left", "Recipes (4)" },
-    media = { "Title", "Author", "Teaches", "Lines heard", "Status" },
+    book = { "Teaches", "Max book XP boost", "Reading speed", "Reading time left", "Recipes (4)" },
+    media = { "Title", "Author", "Base XP left", "Lines heard", "Status" },
+    heardTape = { "Title", "Teaches", "Lines heard" },
+    bag = { "Your capacity", "Weight reduction", "Contents", "Bloody" },
+    part = { "Type", "Fits", "Range" },
+    ammo = { "Ammo count", "Ammo type", "Gun type" },
     seed = { "Grows in", "Growth stage", "Sow in", "Needs water" },
     rod = { "Condition", "Holds high tension", "Line", "Hook", "Rod tension", "Fitted line frays after" },
-    medicine = { "Uses left", "Duration per dose", "Effect per dose" },
+    medicine = { "Duration per dose", "Effect per dose" },
 }
 local function expects(labels, which)
     local missing = {}
@@ -519,10 +561,32 @@ local function expects(labels, which)
     assert(#missing == 0, "cards lack rows " .. which .. ": " .. table.concat(missing, "; "))
 end
 
-local without, plain = build(false)
+-- Every global the card reads while it is built that the suite has not defined. A game global the suite
+-- leaves out is listed; a name that is not (one mod's, or a seventh's) fails the suite without being named here.
+local GAME_GLOBALS = {}
+for _, name in ipairs({
+    "ISCampingMenu", "ISFarmingMenu", "ISReloadWeaponAction", "MoodleType", "SandboxVars", "ScriptManager",
+    "Temperature", "getScriptManager", "isAdmin",
+}) do GAME_GLOBALS[name] = true end
+
+local undefinedReads
+local function watch()
+    undefinedReads = {}
+    setmetatable(_G, { __index = function(_, name) undefinedReads[name] = true end })
+end
+local function unwatch() setmetatable(_G, nil) end
+
+local without, plain
+watch()
+without, plain = build(false)
+unwatch()
+local foreign = {}
+for name in pairs(undefinedReads) do
+    if not GAME_GLOBALS[name] then foreign[#foreign + 1] = name end
+end
+table.sort(foreign)
+if #foreign > 0 then error("the card reads globals that no game defines here: " .. table.concat(foreign, ", "), 0) end
 expects(plain, "without the mods")
-known = {}
-for key in pairs(asked) do known[key] = true end
 local count = 0
 for _, lines in pairs(without) do
     assert(#lines >= 3, "a card with nearly nothing in it would pass trivially")
@@ -530,9 +594,6 @@ for _, lines in pairs(without) do
 end
 local with, loaded = build(true)
 expects(loaded, "with the mods")
-for key in pairs(asked) do
-    assert(known[key], "the card asked for a text key it never asks for without the mods: " .. key)
-end
 local found = differences(without, with)
 if #found > 0 then error(#found .. " cards differ when other tooltip mods are present; first: " .. found[1], 0) end
 print("PASS the card is the same with six other tooltip mods loaded and active as with none (" .. count .. " cards checked)")

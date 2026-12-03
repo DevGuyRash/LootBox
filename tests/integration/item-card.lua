@@ -216,7 +216,7 @@ end)
 
 test("other things held are not set against each other: a torch against duct tape", function()
     f.primary = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Flashlight", getCurrentUses = 30, getMaxUses = 30 })
-    local tape = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Duct Tape", getCurrentUses = 10, getMaxUses = 10 })
+    local tape = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Duct Tape", getCurrentUses = 10, getMaxUses = 10, getCurrentUsesFloat = 1 })
     local model = Stats.card(tape, f.chr, {})
     assert(model.vs == nil and #model.summary == 0)
 end)
@@ -484,7 +484,8 @@ test("a fishing rod says how long its line holds, its line, hook and bait, and b
     assert(F.rodHook(rod) == "FishingHook")
     -- FishingRod:consumeLure: a roll of 20 beats level 3 sixteen times in twenty; a lure goes once in 120.
     assert(F.lureText(obj({}, { getFullType = "Base.Worm" }), ctx()) == "used up on 80% of catches")
-    assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 1% of catches")
+    -- 1 / 120 is 0.8333%, which the card writes to two places under 10%.
+    assert(F.lureText(obj({}, { getFullType = "Base.JigLure" }), ctx()) == "used up on 0.83% of catches")
     local bare = weapon({ getFullType = "Base.FishingRod", getModData = {} })
     local found = false
     for _, note in ipairs(F.notes(bare, ctx())) do if note.text == "No hook: nothing will bite" then found = true end end
@@ -830,14 +831,14 @@ end)
 
 test("weight says what it weighs where it would be carried, durations read as a clock, and counts change by amounts", function()
     local torch = obj({ "InventoryItem", "DrainableComboItem" }, { getDisplayName = "Flashlight", canEmitLight = true, getLightDistance = 25,
-        getCurrentUses = 77, getMaxUses = 142, isUseWhileEquiped = true, getUnequippedWeight = 1, getAttachedSlot = 2, getHotbarEquippedWeight = 0.7 })
+        getCurrentUses = 77, getMaxUses = 142, getCurrentUsesFloat = 77 / 142, isUseWhileEquiped = true, getUnequippedWeight = 1, getAttachedSlot = 2, getHotbarEquippedWeight = 0.7 })
     local model = Stats.card(torch, f.chr, { all = true })
     -- 77 uses at one per ten minutes: 770 minutes.
     assert(row(model, "Light lasts").text == "12h 50m", row(model, "Light lasts").text)
     -- As the game's tooltip words it for an item on a belt: what it weighs there, then off it.
     assert(row(model, "Weight").text == "0.7 (1 unattached)")
     -- 77 of 142 is 0.542: a little more good than bad.
-    assert(blend(row(model, "Uses left").bar.tone, 1 - 77 / 142, 77 / 142, 0.2 * 77 / 142))
+    assert(blend(row(model, "Remaining").bar.tone, 1 - 77 / 142, 77 / 142, 0.2 * 77 / 142))
     local knife = weapon({ getUnequippedWeight = 0.3, getEquippedWeight = 0.09, getAttachedSlot = -1, getMinDamage = 1, getMaxDamage = 1 })
     assert(row(Stats.card(knife, f.chr, {}), "Weight").text == "0.3 (0.09 equipped)")
     -- Food, nails and the like weigh the same anywhere, so the game gives one figure.
@@ -846,6 +847,16 @@ test("weight says what it weighs where it would be carried, durations read as a 
     -- Under a minute is "< 1 min", one rule for every duration; nothing left is "0 min".
     local Catalog = require "LootBox/ItemCatalog"
     assert(Catalog.clock(0.3) == "< 1 min" and Catalog.clock(0) == "0 min" and Catalog.format(0.3, "minutes") == "< 1 min")
+    -- One rule for every percentage: whole from 10%, two places under it, and a zero never carries a sign.
+    assert(Catalog.format(37.5, "percent") == "38%" and Catalog.format(142.857, "percent") == "143%")
+    assert(Catalog.format(6.249, "percent") == "6.25%" and Catalog.format(9.5, "percent") == "9.5%")
+    assert(Catalog.format(0.004, "percent") == "0%" and Catalog.format(-0.004, "percent") == "0%")
+    assert(Catalog.format(0.004, "signedPercent") == "0%" and Catalog.format(-0.004, "signedPercent") == "0%")
+    assert(Catalog.format(3, "signedPercent") == "+3%" and Catalog.format(-3, "signedPercent") == "-3%")
+    assert(Catalog.format(0.125, "share") == "13%" and Catalog.format(0.0625, "share") == "6.25%")
+    -- Days begin in one place for minutes and hours alike.
+    assert(Catalog.format(24 * 60, "minutes") == "1 day" and Catalog.format(24, "hours") == "1 day")
+    assert(Catalog.format(23 * 60 + 59, "minutes") == "23h 59m" and Catalog.format(23.99, "hours") == "23h 59m")
     -- A day and an hour, whichever row writes it.
     assert(Catalog.format(25, "hours") == "1d 1h" and Catalog.format(25 * 60, "minutes") == "1d 1h")
     f.primary = weapon({ isRanged = true, getDisplayName = "Revolver", getProjectileCount = 1 })

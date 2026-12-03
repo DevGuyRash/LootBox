@@ -136,7 +136,7 @@ test("garment ratings appear beside layered body protection and unchanged rows f
     assert(not drawn["Scratch defense"] and not drawn["Condition"] and not drawn["Wind resistance"])
     f.shift = true
     drawn = hover(coat)
-    assert(drawn["8/10"] and drawn["37.5%"] and drawn["0%"])
+    assert(drawn["8/10"] and drawn["38%"] and drawn["0%"])
     expect(coat, "Scratch defense", "50%")
     assert(not row(coat, "Wind resistance") and not row(coat, "Water resistance"))
 end)
@@ -203,7 +203,7 @@ test("cosmetic garments and zero wind and water follow the game's tooltip", func
     expect(marked, "Condition", "10/10")
     -- Ordinary clothing shows its insulation even at nothing, and wind and water only above it.
     local shirt = clothing { getInsulation = 0.125, getWindresistance = 0, getWaterResistance = 0.5, getVisionModifier = 0.75 }
-    expect(shirt, "Insulation", "12.5%")
+    expect(shirt, "Insulation", "13%")
     expect(shirt, "Water resistance", "50%")
     assert(not row(shirt, "Wind resistance"))
     local bare = clothing { getInsulation = 0, getWindresistance = 0.25, getVisionModifier = 0.75 }
@@ -216,8 +216,9 @@ test("a rating and its change are written by the same rule", function()
         return clothing { getBodyLocation = "base:jacket", getInsulation = insulation, getCondition = 10, getConditionMax = 10 }
     end
     wear(vest(0.25))
-    local row = expect(vest(0.375), "Insulation", "37.5%")
-    assert(row.delta == "+12.5%", tostring(row.delta))
+    -- 37.5 and 25 are 38% and 25% (a tie goes up); the change is 12.5, which the same rule writes as 13%.
+    local row = expect(vest(0.375), "Insulation", "38%")
+    assert(row.delta == "+13%", tostring(row.delta))
 end)
 
 test("a bag uses effective capacity and its own fluid-inclusive load, and previews direct contents", function()
@@ -239,8 +240,8 @@ test("a bag uses effective capacity and its own fluid-inclusive load, and previe
         getBloodClothingType = list({ "Bag" }), getBloodLevel = 0.45 })
     local drawn = hover(pack)
     -- The outer weight includes 6 units of fluid. A -10% script penalty
-    -- times (1 + 10 / 20 / 2) is -12.5%. Combat has no fill term.
-    assert(drawn["-12.5%"] and drawn["-5%"] and drawn["45%"])
+    -- times (1 + 10 / 20 / 2) is -12.5%, written -13%. Combat has no fill term.
+    assert(drawn["-13%"] and drawn["-5%"] and drawn["45%"])
     expect(pack, "Your capacity", "20")
     expect(pack, "Base capacity", "18")
     local contents = row(pack, "Contents")

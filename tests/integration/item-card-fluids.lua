@@ -376,7 +376,6 @@ test("each pill describes one dose on the thirty-FPS clock", function()
         { "PillsSleepingTablets", "1h 28m", "+1.25 Fatigue / game min" },
     }) do
         local model = Stats.card(pills(spec[1]), f.chr)
-        expect(model, "Use", "Uses left", "3/10")
         expect(model, "Medical", "Duration per dose", spec[2])
         expect(model, "Medical", "Effect per dose", spec[3])
     end
@@ -410,6 +409,16 @@ test("the card draws a medicine's dose rows", function()
     assert(not tip.texts["Details"], "No prose about the pills")
 end)
 
+test("a beta blocker's cut to incoming panic halves above 10 intoxication, as JustTookPill calls BetaBlockers", function()
+    -- JustTookPill passes 0.30 to BetaBlockers, and 0.15 above 10 intoxication; it is a cut to the panic that comes in.
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "30%")
+    f.drunk = 10
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "30%")
+    f.drunk = 11
+    expect(Stats.card(pills("PillsBeta"), f.chr), "Medical", "Cut to incoming panic", "15%")
+    assert(not row(Stats.card(pills("Pills"), f.chr), "Medical", "Cut to incoming panic"))
+end)
+
 test("caffeine tablets report an instant dose and intoxication halves fatigue relief", function()
     local caffeine = pills("PillsVitamins", { getFatigueChange = -0.04, getStressChange = 0.01 })
     f.drunk = 10
@@ -419,6 +428,14 @@ test("caffeine tablets report an instant dose and intoxication halves fatigue re
     assert(not row(model, "Medical", "Duration per dose"))
     f.drunk = 11
     expect(Stats.card(caffeine, f.chr), "Medical", "Fatigue per dose", "-2%", "good")
+    -- One fatigue number: the generic row for the same getFatigueChange gives way to the dose row.
+    for _, drunk in ipairs({ 0, 11 }) do
+        f.drunk = drunk
+        local model = Stats.card(caffeine, f.chr)
+        for _, group in ipairs(model.groups) do
+            for _, entry in ipairs(group.rows) do assert(entry.label ~= "Fatigue", "a second fatigue row in " .. group.name) end
+        end
+    end
 end)
 
 print("OK " .. passed .. " fluid and medicine item card tests")

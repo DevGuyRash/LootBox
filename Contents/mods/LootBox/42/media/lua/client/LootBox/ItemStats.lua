@@ -39,21 +39,15 @@ local function neutral(stat, value)
     return same(value, stat.neutral)
 end
 
+-- Fills values with what the item has; several items are combined into one.
 local function readStats(item, ctx, itemKind, values, combine)
-    local result = values or {}
     for _, stat in ipairs(Catalog.stats) do
         local value = read(stat, item, ctx, itemKind)
         if value ~= nil then
-            if combine then
-                result[stat] = Catalog.combine(stat, result[stat], value)
-            elseif values then
-                result[stat] = value
-            else
-                result[#result + 1] = { stat = stat, value = value }
-            end
+            if combine then values[stat] = Catalog.combine(stat, values[stat], value) else values[stat] = value end
         end
     end
-    return result
+    return values
 end
 
 local function text(stat, value, item, ctx)
@@ -91,7 +85,14 @@ function Stats.level(share)
 end
 
 -- The change to show and how much better it is, as a signed share.
-local function difference(stat, mine, other, item, ctx)
+-- Two numbers that a row writes the same way have no change between them. A row whose text
+-- reads the item (a damage range, a sight range) is judged on its numbers.
+function Stats.readsSame(stat, a, b)
+    if stat.text or stat.diff or type(a) ~= "number" or type(b) ~= "number" then return false end
+    return Catalog.format(a, stat.unit) == Catalog.format(b, stat.unit)
+end
+
+local function difference(stat, mine, other)
     if stat.diff and mine ~= nil and other ~= nil then
         local label, gain = stat.diff(mine, other)
         return label, gain or 0
@@ -99,12 +100,13 @@ local function difference(stat, mine, other, item, ctx)
     if type(mine) ~= "number" or type(other) ~= "number" then return nil, 0 end
     local change = mine - other
     local label
-    -- Two values that read the same have no change to show.
-    if text(stat, mine, item, ctx) == text(stat, other, item, ctx) then return nil, 0 end
+    if Stats.readsSame(stat, mine, other) then return nil, 0 end
     if not same(mine, other) then
         if stat.deltaText then label = stat.deltaText(change, mine, other)
         else
             local size = stat.unit == "times" and Catalog.number(math.abs(change)) or Catalog.size(change, stat.unit)
+            -- A change that rounds to nothing is none.
+            if not size:find("[1-9]") then return nil, 0 end
             label = (change > 0 and "+" or "-") .. size
         end
     end
@@ -159,8 +161,8 @@ function Stats.card(item, chr, opts)
         local shown = not neutral(stat, value) or (compared and not neutral(stat, other) and matches(item, stat.kind, itemKind))
         if shown and value == nil and stat.zero ~= nil then value = stat.zero end
         if shown and value ~= nil then
-            local changed = compared and not same(value, other == nil and stat.zero or other, stat)
             local otherValue = other == nil and stat.zero or other
+            local changed = compared and not same(value, otherValue, stat) and not Stats.readsSame(stat, value, otherValue)
             if compared and not changed and not opts.all and not stat.always then
                 folded = folded + 1
             else
@@ -179,7 +181,7 @@ function Stats.card(item, chr, opts)
                 end
                 if compared then
                     local g
-                    row.delta, g = difference(stat, value, otherValue, item, ctx)
+                    row.delta, g = difference(stat, value, otherValue)
                     row.tone = g > Stats.EPSILON and "good" or g < -Stats.EPSILON and "bad" or nil
                     if row.delta and (stat.weight or 0) > 0 and g ~= 0 then
                         changes[#changes + 1] = { stat = stat, gain = g, weight = stat.weight, mine = value, other = otherValue }

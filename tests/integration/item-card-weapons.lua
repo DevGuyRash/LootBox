@@ -228,14 +228,36 @@ test("a gun's base hit and crit chance are set against the gun it replaces by th
     assert(not row(card(close), "Base hit chance") and expect(card(close, { all = true }), "Base hit chance", "45%").delta == nil)
 end)
 
+test("damage and sight ranges keep their changes when their text reads the weapon's own endpoints", function()
+    local function melee(low, high, crit, always)
+        return obj("HandWeapon", { getMinDamage = low, getMaxDamage = high, getCriticalChance = crit,
+            isAlwaysKnockdown = always or false, getBaseSpeed = 1 })
+    end
+    f.primary = melee(1.5, 3, 20)
+    -- 1-2 against 1.5-3: the middles are 1.5 and 2.25, 0.75 less.
+    local model = card(melee(1, 2, 20, true))
+    local damage = expect(model, "Damage", "1-2")
+    assert(damage.delta == "-0.75" and damage.tone == "bad", tostring(damage.delta))
+    -- A weapon that always crits is 100 against 20: 80 more.
+    local crit = row(model, "Critical chance")
+    assert(crit.text == "Always" and crit.delta == "+80%" and crit.tone == "good", tostring(crit.delta))
+    local function gun(low, high)
+        return obj("HandWeapon", { isRanged = true, getMinSightRange = low, getMaxSightRange = high })
+    end
+    f.primary = gun(2, 8)
+    local sights = expect(card(gun(2, 6)), "Best range", "2-6 tiles")
+    assert(sights.delta == "-2 tiles" and sights.tone == "bad", tostring(sights.delta))
+end)
+
 test("a change that both rows write the same way is not a change", function()
     local function gun(range)
         return obj("HandWeapon", { isRanged = true, getMaxRange = range })
     end
     f.primary = gun(15)
     -- Two ranges that both read 15 tiles: no "+0.03 tiles" in green.
-    local model = card(gun(15.03125))
-    local reach = expect(model, "Your range", "15 tiles")
+    -- Written the same, they count as unchanged and fold until Shift; shown, they carry no change.
+    assert(not row(card(gun(15.03125)), "Your range"), "unchanged rows fold")
+    local reach = expect(card(gun(15.03125), { all = true }), "Your range", "15 tiles")
     assert(reach.delta == nil and reach.tone == nil, tostring(reach.delta))
     reach = expect(card(gun(15.5)), "Your range", "15.5 tiles")
     assert(reach.delta == "+0.5 tiles" and reach.tone == "good")
@@ -359,7 +381,7 @@ test("a headed weapon keeps its repairs, zero sharpness cap, warnings and one-ta
     expect(model, "Can sharpen to", "0%")
     expect(model, "Handle repaired", "2 times")
     expect(model, "Head repaired", "1 time")
-    expect(model, "Bloody", "12.5%")
+    expect(model, "Bloody", "13%")
     assert(expect(model, "Max exertion", "Unusable").valueTone == "bad")
     expect(model, "Maintenance XP", "None")
     -- Base 0 + Maintenance 1 + floor((6 + 4 - 1) / 2) = 5, so the handle lasts 8 x 5.
@@ -387,9 +409,9 @@ test("a weapon's skill is the game's own, and its base crit reads as the roll's 
     expect(model, "Weapon skill", "Long Blade (yours: 0)")
     assert(not row(model, "Weapon type"))
     -- The same raw chance reads the same on a gun and a melee weapon.
-    expect(model, "Base critical chance", "12.5%")
+    expect(model, "Base critical chance", "13%")
     local gun = obj("HandWeapon", { isRanged = true, getCriticalChance = 12.5 })
-    expect(card(gun), "Base critical chance", "12.5%")
+    expect(card(gun), "Base critical chance", "13%")
     Perks.Spear = nil
 end)
 
@@ -482,20 +504,21 @@ test("the stock literal default hook is read without changing rod data, and the 
     local model = card(rod)
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
-    expect(model, "Fitted hook bite chance", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
+    expect(model, "Fitted hook bite multiplier", "x0") -- Stock seeds FishingHook, absent from the literal-key table.
     assert(data.fishing_HookType == nil)
-    -- With no line type saved the game uses Base.FishingLine (FishingRod:getLineTypeCoeff): new, 1 / (0.2 / 15) = 75 tugs.
-    expect(model, "Fitted line frays after", "about 75 tugs")
+    -- With no line type saved the game uses Base.FishingLine (FishingRod:getLineTypeCoeff). A new line loses
+    -- 0.2 / 15 a tug as FishingRod:damageLine subtracts it: in doubles it is still above 0 after 75 and gone on the 76th.
+    expect(model, "Fitted line frays after", "about 76 tugs")
     assert(hookWarning(model) == "bad")
     data.fishing_HookType, data.fishing_LineType = "FishingHook", "FishingLine"
     model = card(rod)
     expect(model, "Hook", "Fishing Hook")
     expect(model, "Line", "Fishing Line")
-    expect(model, "Fitted hook bite chance", "x0")
+    expect(model, "Fitted hook bite multiplier", "x0")
     assert(not row(model, "Fitted line frays after"))
     data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = "Base.FishingHook", "Base.FishingLine", 0.625
     model = card(rod)
-    expect(model, "Fitted hook bite chance", "x1.2")
+    expect(model, "Fitted hook bite multiplier", "x1.2")
     assert(not hookWarning(model))
     -- At a condition of 0.625 the line has ceil(0.625 / (0.2 / 15)) = ceil(46.875) = 47 tugs left.
     expect(model, "Fitted line frays after", "about 47 tugs")

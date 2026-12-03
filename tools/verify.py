@@ -46,6 +46,10 @@ OTHER_MODS = re.compile(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|
 TOOLTIP_HOOK = ("StorageView", "local function hookTooltip()")
 
 
+MODS_ONLY = re.compile(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature"
+                       r"|Second Nature|Shelf Aware")
+
+
 def card_names_no_mod(evidence: Path) -> dict:
     started = time.monotonic()
     folder = ROOT / "Contents/mods/LootBox/42/media/lua/client/LootBox"
@@ -54,16 +58,13 @@ def card_names_no_mod(evidence: Path) -> dict:
         path = folder / f"{module}.lua"
         inside = False
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if module == TOOLTIP_HOOK[0]:
-                if line.startswith(TOOLTIP_HOOK[1]):
-                    inside = True
-                elif inside and line.startswith("end"):
-                    inside = False
-                    continue
-            if OTHER_MODS.search(line) and not inside:
+            if module == TOOLTIP_HOOK[0] and line.startswith(TOOLTIP_HOOK[1]):
+                inside = True
+            # Inside the hook, only NeatUI's own names are allowed: the first line and the last are the hook's too.
+            if (MODS_ONLY if inside else OTHER_MODS).search(line):
                 found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
-            elif inside and re.search(r"getActivatedMods|AllInfo|AutoMindful|ShelfAware|\bNH_|NutritionHelper|LootSense|SecondNature", line):
-                found.append(f"{path.relative_to(ROOT)}:{number}: {line.strip()}")
+            if inside and line.startswith("end"):
+                inside = False
     log = evidence / "card-names-no-mod.log"
     log.write_text("\n".join(found or [f"No other mod is named in {', '.join(CARD_MODULES)} outside the tooltip hook."]) + "\n",
                    encoding="utf-8")

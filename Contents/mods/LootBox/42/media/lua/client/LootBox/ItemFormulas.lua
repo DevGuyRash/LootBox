@@ -14,7 +14,18 @@ local function number(value)
     if type(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then return nil end
     return value
 end
-local function Fnum(value) return (string.format("%.1f", value):gsub("%.0$", "")) end
+-- Every percentage the card writes: whole from 10%, up to two places under it, never a signed zero.
+function F.percentText(value)
+    local size = math.abs(value)
+    local text
+    if size >= 10 then
+        text = tostring(math.floor(size + 0.5))
+    else
+        text = (string.format("%.2f", size):gsub("(%.%d-)0+$", "%1"):gsub("%.$", ""))
+    end
+    if value < 0 and text ~= "0" then text = "-" .. text end
+    return text .. "%"
+end
 local function clamp(value, low, high) return math.max(low, math.min(high, value)) end
 F.call, F.number, F.clamp = call, number, clamp
 
@@ -93,10 +104,12 @@ function F.uses(item)
     end
     return current
 end
-function F.usesMax(item) return number(call(item, "getMaxUses")) end
-function F.usesText(value, item)
-    local max = F.usesMax(item)
-    return max and (math.floor(value + 0.5) .. "/" .. math.floor(max + 0.5)) or tostring(math.floor(value + 0.5))
+
+-- The game minutes in a day's real minutes setting (sandbox DayLength), for the drains the game counts in ticks.
+local function dayMinutes()
+    local options = getSandboxOptions and getSandboxOptions()
+    local day = number(call(options, "getDayLengthMinutes"))
+    if day and day > 0 then return day end
 end
 
 function F.lightReach(item)
@@ -231,7 +244,7 @@ end
 function F.lureText(item, ctx)
     if not F.lure(item) then return nil end
     if instanceof(item, "Food") and call(item, "isCooked") then return "Cooked, no longer fishing bait" end
-    return string.format("used up on %d%% of catches", math.floor(eaten(fullType(item), ctx) * 100 + 0.5))
+    return "used up on " .. F.percentText(eaten(fullType(item), ctx) * 100) .. " of catches"
 end
 
 -- Line and hooks put on a rod (Fishing.line, Fishing.hook).
@@ -242,11 +255,16 @@ function F.tackle(item)
     if data.hook and data.hook[kind] then return "hook" end
     return nil
 end
--- How many more tugs a line lasts (FishingRod:damageLine takes the line type's
--- wear off its condition, 1 when new, and the line goes at 0 or less).
+-- How many more tugs a line lasts: FishingRod:damageLine takes the line type's wear off its
+-- condition (1 when new) each tug and the line goes at 0 or less, counted as the game does it.
 function F.lineTugs(wear, condition)
     if not wear or wear <= 0 or not condition or condition <= 0 then return nil end
-    return math.ceil(condition / wear - 1e-9)
+    local tugs = 0
+    while condition > 0 and tugs < 100000 do
+        condition = condition - wear
+        tugs = tugs + 1
+    end
+    return tugs
 end
 -- What a loose line or hook does on a rod: its kind and the number that goes with it.
 function F.tackleValue(item)
@@ -634,30 +652,40 @@ local MEDIA_PERKS = {
     HUS = "Husbandry", BUT = "Butchering", TRK = "Tracking",
 }
 
+-- The codes of one line as ISRadioInteractions reads them: three letters, an operator, then what
+-- tonumber makes of the rest (so a fraction counts). A skill code with a plus gives experience.
+local function radioCodes(line)
+    local found = {}
+    for code in string.gmatch(call(line, "getCodes") or "", "[^,]+") do
+        code = code:match("^%s*(.-)%s*$")
+        if #code > 4 then
+            local kind, op, rest = code:sub(1, 3), code:sub(4, 4), code:sub(5)
+            if kind == "RCP" then
+                found[#found + 1] = { recipe = rest }
+            elseif op == "+" and MEDIA_PERKS[kind] and tonumber(rest) and tonumber(rest) > 0 then
+                found[#found + 1] = { field = MEDIA_PERKS[kind], amount = tonumber(rest) }
+            end
+        end
+    end
+    return found
+end
+
 local function mediaLessons(data, chr, count)
     local heard, xp, recipes, teaches = 0, {}, {}, {}
     local hasHistory = has(chr, "isKnownMediaLine")
     for i = 0, count - 1 do
         local line = call(data, "getLine", i)
         local guid = call(line, "getTextGuid")
-        -- What a tape teaches is in every line's codes, heard or not.
-        for code in string.gmatch(call(line, "getCodes") or "", "[^,]+") do
-            local skill, amount = code:match("^%s*(%a%a%a)%+(%d+)%s*$")
-            local field = skill and MEDIA_PERKS[skill]
-            if field and tonumber(amount) > 0 then teaches[field] = true end
-        end
-        if hasHistory and guid and guid ~= "" and call(chr, "isKnownMediaLine", guid) then
-            heard = heard + 1
-        else
-            local codes = call(line, "getCodes")
-            for code in string.gmatch(codes or "", "[^,]+") do
-                local skill, amount = code:match("^%s*(%a%a%a)%+(%d+)%s*$")
-                local field = skill and MEDIA_PERKS[skill]
-                if field and tonumber(amount) > 0 then xp[field] = (xp[field] or 0) + tonumber(amount) * 50 end
-                local recipe = code:match("^%s*RCP=(.-)%s*$")
-                if recipe and recipe ~= "" and not call(chr, "isRecipeActuallyKnown", recipe) then
-                    recipes[#recipes + 1] = { text = recipeName(recipe), tone = "good" }
-                end
+        local codes = radioCodes(line)
+        local known = hasHistory and guid and guid ~= "" and call(chr, "isKnownMediaLine", guid)
+        if known then heard = heard + 1 end
+        for _, entry in ipairs(codes) do
+            -- What a tape teaches is in every line, heard or not; what is left is in the unheard ones.
+            if entry.field then
+                teaches[entry.field] = true
+                if not known then xp[entry.field] = (xp[entry.field] or 0) + entry.amount * 50 end
+            elseif not known and entry.recipe ~= "" and not call(chr, "isRecipeActuallyKnown", entry.recipe) then
+                recipes[#recipes + 1] = { text = recipeName(entry.recipe), tone = "good" }
             end
         end
     end
@@ -681,8 +709,9 @@ local function mediaLessons(data, chr, count)
         if perk then names[#names + 1] = perkName(perk, field) end
     end
     table.sort(names)
+    -- The skills are named once: under the experience left, or here when none is left to list.
     return hasHistory and heard or nil, #skills > 0 and skills or nil, #recipes > 0 and recipes or nil,
-        #names > 0 and table.concat(names, ", ") or nil
+        #skills == 0 and #names > 0 and table.concat(names, ", ") or nil
 end
 
 function F.mediaInfo(item, ctx)
@@ -705,7 +734,7 @@ function F.mediaInfo(item, ctx)
         local heard
         heard, info.xp, info.recipes, info.teaches = mediaLessons(data, ctx.chr, count)
         if heard then
-            info.lines = heard .. " / " .. count
+            info.lines = heard .. "/" .. count
             info.linesTone = heard == count and "good" or "bad"
         end
     end
@@ -975,11 +1004,6 @@ function F.sightRange(item, ctx)
     if ctx.item == item then ctx.sightLow, ctx.sightHigh = low, high end
     return low, high
 end
-function F.sightText(value, item, ctx)
-    local low, high = F.sightRange(item, ctx)
-    return Fnum(low) .. "-" .. Fnum(high) .. " tiles"
-end
-
 -- Hit chance at the middle of its best range, standing, calm and in good
 -- light: the weapon's (at most 95) plus its Aiming bonus per level, 20 for a
 -- Marksman, and the sights' best 15. What changes moment to moment (moving,
@@ -1794,15 +1818,23 @@ end
 
 -- Light (DrainableComboItem.update, TorchInfo) ---------------------------------
 
--- Hours of light left. In a hand or attached, a lit light spends one use each
--- ten game minutes (DrainableComboItem.update, javap: GameTime minutes / 10 changes).
--- One put down spends by ticksPerEquipUse instead, which this does not forecast.
+-- Hours of light left, by the game's two drains for a lit light (DrainableComboItem.update, read with
+-- javap), each only if its flag is set: one use every ten game minutes while in a hand or attached
+-- (UseWhileEquipped), and one use every ticksPerEquipUse ticks, a hand or not (UseWhileUnequipped).
+-- A thirty-FPS tick is 0.8 / the day's minutes of a game minute. A light with neither flag spends nothing.
 function F.lightHours(item)
-    if not instanceof(item, "DrainableComboItem") or not emittingLight(item) or call(item, "isUseWhileEquiped") == false then
-        return nil
-    end
+    if not instanceof(item, "DrainableComboItem") or not emittingLight(item) then return nil end
     local uses = F.uses(item)
-    return uses and uses / 6 or nil
+    if not uses then return nil end
+    local perMinute = 0
+    if call(item, "isUseWhileEquiped") ~= false then perMinute = perMinute + 0.1 end
+    if call(item, "isUseWhileUnequiped") == true then
+        local day, ticks = dayMinutes(), number(call(item, "getTicksPerEquipUse")) or 30
+        if not day or ticks <= 0 then return nil end
+        perMinute = perMinute + day / (ticks * 0.8)
+    end
+    if perMinute <= 0 then return nil end
+    return uses / perMinute / 60
 end
 -- How wide a light's beam is, from its cone; all round where it has none.
 function F.beam(item)
@@ -1874,7 +1906,9 @@ function F.rodLineTugs(item)
 end
 
 function F.trapPrey(item)
-    if not TrapAnimals or not instanceof(item, "Food") then return nil end
+    -- ISTrapMenu's bait test: food that is not cooked, has nothing added and is not a drink.
+    if not TrapAnimals or not instanceof(item, "Food") or call(item, "isCooked") or call(item, "haveExtraItems")
+        or call(item, "getCustomMenuOption") == "Drink" then return nil end
     local kind, names = fullType(item), {}
     for _, animal in ipairs(TrapAnimals) do
         if animal.baits and animal.baits[kind] then
@@ -2064,7 +2098,7 @@ function F.attributes(item)
             local value = call(attribute, "stringValue")
             local fill = call(attribute, "isDisplayAsBar") and get(attribute, "getDisplayAsBarUnit")
             if name and fill then
-                rows[#rows + 1] = { text = name .. " " .. Fnum(fill * 100) .. "%" }
+                rows[#rows + 1] = { text = name .. " " .. F.percentText(fill * 100) }
             end
             if name and value and (not fill or debug) then rows[#rows + 1] = { text = name .. " " .. value } end
         end
@@ -2430,12 +2464,6 @@ function F.medicineType(item)
     return call(item, "getType")
 end
 
-local function dayMinutes()
-    local options = getSandboxOptions and getSandboxOptions()
-    local day = number(call(options, "getDayLengthMinutes"))
-    if day and day > 0 then return day end
-end
-
 function F.antibioticPower(item)
     local power = instanceof(item, "Food") and number(call(item, "getReduceInfectionPower"))
     if power and power > 0 then return power end
@@ -2466,13 +2494,24 @@ function F.medicineRate(item)
     if day then return pill.rate * 1.25 * day, pill.stat end
 end
 
+-- JustTookPill halves what a pill does above 10 intoxication.
+local function drunkOver10(ctx)
+    local stats = call(ctx.chr, "getStats")
+    local drunk = CharacterStat and number(call(stats, "get", CharacterStat.INTOXICATION))
+    return drunk ~= nil and drunk > 10
+end
+
 function F.caffeineFatigue(item, ctx)
     if F.medicineType(item) ~= "PillsVitamins" then return nil end
     local fatigue = number(call(item, "getFatigueChange"))
     if not fatigue then return nil end
-    local stats = call(ctx.chr, "getStats")
-    local drunk = CharacterStat and number(call(stats, "get", CharacterStat.INTOXICATION))
-    return fatigue * (drunk and drunk > 10 and 50 or 100)
+    return fatigue * (drunkOver10(ctx) and 50 or 100)
+end
+
+-- What a beta blocker takes off incoming panic (BetaBlockers: 0.30, or 0.15 above 10 intoxication), in percent.
+function F.betaPanicCut(item, ctx)
+    if F.medicineType(item) ~= "PillsBeta" then return nil end
+    return drunkOver10(ctx) and 15 or 30
 end
 
 return F

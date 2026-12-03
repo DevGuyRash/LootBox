@@ -159,13 +159,13 @@ local passed = 0
 local function test(name, run) fixture(); run(); passed = passed + 1; print("PASS " .. name) end
 local function near(a, b) assert(a and math.abs(a - b) < 1e-9) end
 
-test("Reloading III draws 76.9% in red and floors the timer at two minutes", function()
+test("Reloading III draws 77% in red and floors the timer at two minutes", function()
     f.perks[Perks.Reloading], f.pages["Base.BookReloading3"] = 4, 252
     f.sandbox.MinutesPerPage, f.traits.SlowReader = 0.05, true
-    -- ISReadABook: 48 x 0.05 x 1.3 x 0.8 = 2.496, 100 / 1.3 = 76.923%.
+    -- ISReadABook: 48 x 0.05 x 1.3 x 0.8 = 2.496, 100 / 1.3 = 76.923%, which reads 77% from 10%.
     local drawn = tooltip(reloading())
     assert(drawn["Reading time left"] and drawn["2 min (standing)"] and drawn["252/300 read"])
-    color(drawn["76.9%"], 1, 0, 0)
+    color(drawn["77%"], 1, 0, 0)
 end)
 
 test("reading uses the character's seat, worn glasses and trait and leaves 100% neutral", function()
@@ -421,9 +421,9 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     value(model, "Title", "Woodcraft")
     value(model, "Subtitle", "Episode 2")
     value(model, "Author", "The Woodcraft Host")
-    assert(value(model, "Lines heard", "1 / 4").valueTone == "bad")
-    -- Every line's codes name the skills the tape trains (CRP, COO, CMB; STS is not a skill, and -3 teaches nothing).
-    value(model, "Teaches", "Carpentry, Combat, Cooking")
+    assert(value(model, "Lines heard", "1/4").valueTone == "bad")
+    -- The skills are named once: with experience left to list the tape does not also say it teaches them.
+    assert(not row(model, "Teaches"))
     assert(not row(model, "Status"))
     local xp = assert(row(model, "Base XP left")).items
     -- Line 1 is heard. Lines 2 and 3 offer 50 + 100 Carpentry XP.
@@ -436,9 +436,21 @@ test("recorded media shows metadata, line progress and the remaining lessons", f
     for i = 2, 4 do f.lines["line-" .. i] = true end
     model = card(item)
     value(model, "Status", "Already watched")
-    assert(value(model, "Lines heard", "4 / 4").valueTone == "good")
+    assert(value(model, "Lines heard", "4/4").valueTone == "good")
     assert(not row(model, "Recipes left") and not row(model, "Base XP left"))
+    -- Heard to the end, no experience is left, and every line's codes (CRP, COO, CMB; STS is no skill and -3
+    -- teaches nothing) still say what the tape trains.
     value(model, "Teaches", "Carpentry, Combat, Cooking")
+    -- ISRadioInteractions reads the amount with tonumber, so a fraction counts: CRP+1.5 is 75 experience.
+    local custom = obj({ "InventoryItem" }, { isRecordedMedia = true, getMediaData = obj({}, {
+        getTranslatedTitle = "Odd", getLineCount = 1,
+        getLine = function() return obj({}, { getTextGuid = "odd", getCodes = "CRP+1.5" }) end }) })
+    f.lines.odd = nil
+    local odd = card(custom)
+    value(odd, "Base XP left", "Carpentry: +75 XP")
+    assert(not row(odd, "Teaches"))
+    f.lines.odd = true
+    value(card(custom), "Teaches", "Carpentry")
     value(card(recording({ hasBeenHeard = true })), "Status", "Already heard")
 end)
 

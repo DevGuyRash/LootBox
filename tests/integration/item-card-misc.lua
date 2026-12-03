@@ -33,7 +33,8 @@ function isKeyDown(key) return key == Keyboard.KEY_LSHIFT and f.shift == true en
 Keyboard = { KEY_LSHIFT = 42, KEY_RSHIFT = 54 }
 function getGameTime() return obj({}, { getHour = 6, getMinutes = 29 }) end
 function getSandboxOptions()
-    return { isUnstableScriptNameSpam = function() return f.report end, getOptionByName = function(_, key)
+    return { isUnstableScriptNameSpam = function() return f.report end, getDayLengthMinutes = function() return f.day or 60 end,
+        getOptionByName = function(_, key)
         if f.options[key] ~= nil then return { getValue = function() return f.options[key] end } end
     end }
 end
@@ -100,7 +101,6 @@ test("a working torch draws its optics and charge; an empty lantern only its cha
     local model = card(torch)
     assert(model.vs == nil)
     assert(near(shows(model, "Remaining", "60%").bar.value, 0.6) and shows(model, "Remaining", "60%").delta == nil)
-    shows(model, "Uses left", "100/166")
     shows(model, "Light reach", "15 tiles")
     shows(model, "Brightness", "1.8")
     -- acos(0.5) is 60 degrees each side of the aim.
@@ -116,13 +116,43 @@ test("a working torch draws its optics and charge; an empty lantern only its cha
     assert(model.vs == nil)
     local charge = shows(model, "Remaining", "0%")
     assert(charge.delta == nil and charge.bar.value == 0 and charge.bar.other == nil)
-    shows(model, "Uses left", "0/142")
     for _, label in ipairs({ "Light reach", "Brightness", "Beam width", "Light lasts", "Lasts while in use" }) do
         assert(not row(model, label), "A light that cannot shine has no " .. label)
     end
     -- Lit, a lantern with no cone shines all round.
     lantern.canEmitLight = function() return true end
     shows(card(lantern, true), "Beam width", "All directions")
+end)
+
+test("a light's hours follow the game's drains: by ten minutes in a hand, by ticks always, by neither when neither is set", function()
+    local function light(fields)
+        fields.canEmitLight, fields.getLightDistance, fields.getCurrentUses, fields.getMaxUses = true, 5, 12, 12
+        fields.getCurrentUsesFloat, fields.getUseDelta = 0.036, 0.003
+        return obj({ "InventoryItem", "DrainableComboItem" }, fields)
+    end
+    -- DrainableComboItem.update: UseWhileEquipped spends a use each ten game minutes in a hand: 12 uses, 120 minutes.
+    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = false })), "Light lasts", "2h")
+    -- A lit candle (UseWhileUnequipped, ticksPerEquipUse 30) also spends one use each 30 ticks, a tick being
+    -- 0.8 / 60 of a game minute on a 60 minute day: 2.5 uses a minute, 2.6 with the ten minute drain: 12 / 2.6 = 4.6 minutes.
+    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = true, getTicksPerEquipUse = 30 })), "Light lasts", "4 min")
+    -- On a 120 minute day a game minute holds twice the ticks: 5 + 0.1 uses a minute, 12 / 5.1 = 2.35 minutes.
+    f.day = 120
+    shows(card(light({ isUseWhileEquiped = true, isUseWhileUnequiped = true, getTicksPerEquipUse = 30 })), "Light lasts", "2 min")
+    f.day = 60
+    -- With neither flag the game spends nothing, so there is no time to give.
+    assert(not row(card(light({ isUseWhileEquiped = false, isUseWhileUnequiped = false }), true), "Light lasts"))
+end)
+
+test("a cooked bait attracts nothing to a trap, as ISTrapMenu does not offer it", function()
+    TrapAnimals = { { type = "bird", baits = { ["Base.Worm"] = 25 } } }
+    local function worm(fields)
+        fields.getFullType = "Base.Worm"
+        return obj({ "Food" }, fields)
+    end
+    shows(card(worm({ isCooked = false })), "Attracts", "Bird")
+    assert(not row(card(worm({ isCooked = true, getHungerChange = -0.2 })), "Attracts"))
+    assert(not row(card(worm({ isCooked = false, haveExtraItems = true, getHungerChange = -0.2 })), "Attracts"))
+    assert(not row(card(worm({ isCooked = false, getCustomMenuOption = "Drink", getHungerChange = -0.2 })), "Attracts"))
 end)
 
 test("raw drainable charge differs from the use count and follows the tag that hides it", function()
@@ -133,7 +163,7 @@ test("raw drainable charge differs from the use count and follows the tag that h
     local model = card(battery)
     -- DrainableComboItem.update spends one use each ten minutes. 0.96 / 0.32 = 3.
     assert(near(shows(model, "Remaining", "96%").bar.value, 0.96))
-    assert(near(shows(model, "Uses left", "3/3").bar.value, 1))
+    assert(near(shows(model, "Remaining", "96%").bar.value, 0.96) and not row(model, "Uses left"), "One row for the one fraction")
     -- Nothing that is not a light says how long it lasts: DrainableComboItem.update drains an activated
     -- one only while a drain flag is set, and the card does not guess at flags.
     assert(not row(model, "Lasts while in use") and not row(model, "Light lasts"))
@@ -203,14 +233,14 @@ test("a rod shows its tension, breakage and fitted tackle", function()
     data.fishing_LineCondition = 0.625
     assert(near(row(model, "Line condition").bar.value, 0.625))
     shows(model, "Hook", "Unrecognized")
-    shows(model, "Fitted hook bite chance", "x0")
+    shows(model, "Fitted hook bite multiplier", "x0")
     data.fishing_HookType, data.fishing_LineType, data.fishing_LineCondition = nil, nil, nil
     model = card(rod)
     shows(model, "Hook", "None")
     shows(model, "Holds high tension", "175 ticks")
     -- FishingRod:getLineTypeCoeff falls back to Base.FishingLine: a new one at 0.04 a tug is 25 tugs.
     shows(model, "Fitted line frays after", "about 25 tugs")
-    assert(not row(model, "Fitted hook bite chance"))
+    assert(not row(model, "Fitted hook bite multiplier"))
     assert(data.fishing_HookType == nil and data.fishing_LineType == nil)
     shows(card(obj({}, { getFullType = "Base.Tackle" })), "On a rod", "line, frays after about 8 tugs")
 end)
@@ -357,7 +387,7 @@ test("general metadata uses player flags, translations and the stock capacity an
     shows(model, "Details", "Keeps tools dry")
     shows(model, "Search focus", "Crops")
     shows(model, "Remote controller ID", "421")
-    assert(shows(model, "Tiredness", "-12.5%").valueTone == "good")
+    assert(shows(model, "Tiredness", "-13%").valueTone == "good") -- 12.5 is a tie, written up from 10%
     assert(near(shows(model, "Wetness", "24%").bar.value, 0.24))
     assert(shows(model, "Cannot sprint while equipped", "Yes").valueTone == "bad")
     shows(model, "Researchable", "2 recipes")
@@ -384,6 +414,7 @@ test("native component rows follow the attribute visibility and normalized bar v
         obj({}, { getNameUI = "Adhesion", stringValue = "40", isDisplayAsBar = true, getDisplayAsBarUnit = 0.4 }),
         obj({}, { getNameUI = "Hidden data", stringValue = "12", isHiddenUI = true }),
         obj({}, { getNameUI = "Grade", stringValue = "Fine" }),
+        obj({}, { getNameUI = "Grip", stringValue = "6", isDisplayAsBar = true, getDisplayAsBarUnit = 0.0624 }),
     }
     local component = { material = "Wood", currentHitPoints = 12.5 }
     function getNumClassFields(object) assert(object == component); return 2 end
@@ -392,21 +423,22 @@ test("native component rows follow the attribute visibility and normalized bar v
         return obj({}, { getName = index == 0 and "material" or "currentHitPoints" })
     end
     function getClassFieldVal(object, field) return object[field:getName()] end
-    local item = obj({}, { getAttributes = { size = function() return 3 end, getAttribute = function(_, index) return attributes[index + 1] end },
+    local item = obj({}, { getAttributes = { size = function() return 4 end, getAttribute = function(_, index) return attributes[index + 1] end },
         getDurabilityComponent = component })
     local model = card(item)
-    shows(model, "Attributes", "Adhesion 40%, Grade Fine")
+    -- A fill of 0.0624 is 6.24%: under 10% the card writes two places, as it does for every percentage.
+    shows(model, "Attributes", "Adhesion 40%, Grade Fine, Grip 6.24%")
     assert(not row(model, "Material") and not row(model, "Hit points"))
     f.debug = true
     model = card(item)
-    shows(model, "Attributes", "Adhesion 40, Adhesion 40%, Grade Fine, Hidden data 12")
+    shows(model, "Attributes", "Adhesion 40, Adhesion 40%, Grade Fine, Grip 6, Grip 6.24%, Hidden data 12")
     shows(model, "Material", "Wood")
     shows(model, "Hit points", "12.5")
 end)
 
 test("stock title and weight account for equipped, fake equipped, attached and animal items", function()
     local item = obj({ "InventoryItem", "DrainableComboItem" }, {
-        getFullType = "Base.Inhaler", getDisplayName = "Inhaler", getCurrentUses = 0, getMaxUses = 25,
+        getFullType = "Base.Inhaler", getDisplayName = "Inhaler", getCurrentUses = 0, getMaxUses = 25, getCurrentUsesFloat = 0,
         getName = function(_, player) assert(player == f.chr); return "Inhaler (Empty)" end,
         getUnequippedWeight = 0.5, getEquippedWeight = 0.15, getHotbarEquippedWeight = 0.35, getAttachedSlot = 0,
     })
@@ -444,7 +476,7 @@ test("stock title and weight account for equipped, fake equipped, attached and a
 end)
 
 test("the card model reads the native stack weight", function()
-    local light = obj({ "InventoryItem", "DrainableComboItem" }, { getCurrentUses = 3, getMaxUses = 4 })
+    local light = obj({ "InventoryItem", "DrainableComboItem" }, { getCurrentUses = 3, getMaxUses = 4, getCurrentUsesFloat = 0.75 })
     local hover = { stackWeight = 0.004 }
     shows(Stats.card(light, f.chr, hover), "Stack encumbrance", "0.01")
     hover.stackWeight = 20.125
@@ -459,7 +491,7 @@ test("generic modifier and extra-item rows apply outside the clothing and food c
     local model = card(item)
     assert(shows(model, "Vision impairment", "25%").valueTone == "bad")
     shows(model, "Hearing impairment", "20%")
-    assert(shows(model, "Discomfort", "-12.5%").valueTone == "good")
+    assert(shows(model, "Discomfort", "-13%").valueTone == "good")
     shows(model, "Ingredients", "Screwdriver, Screws x2")
 end)
 
@@ -514,7 +546,7 @@ test("food, rod and generic item cards print fatigue and repairs once", function
         { obj({ "InventoryItem", "HandWeapon" }, { getFullType = "Base.FishingRod", getHaveBeenRepaired = 2,
             hasTimesHeadRepaired = true, getTimesHeadRepaired = 3 }), { ["Handle repaired"] = "2 times", ["Head repaired"] = "3 times" } },
         { obj({ "InventoryItem" }, { getTooltip = "Tool", getFatigueChange = -0.125, getHaveBeenRepaired = 2 }),
-            { Tiredness = "-12.5%", Repaired = "2" } },
+            { Tiredness = "-13%", Repaired = "2" } },
     }
     for _, case in ipairs(cases) do
         local model = card(case[1], true)
