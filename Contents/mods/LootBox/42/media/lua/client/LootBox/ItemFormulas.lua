@@ -855,10 +855,11 @@ function F.baseCrit(item)
     return chance and chance / 100 or nil
 end
 
-function F.liveAmmoName(item)
+local function ammoKey(item)
     local ammo = call(item, "getAmmoType")
-    return nameOf(ammo and (call(ammo, "getItemKey") or tostring(ammo)))
+    return ammo and (call(ammo, "getItemKey") or tostring(ammo)) or nil
 end
+function F.liveAmmoName(item) return nameOf(ammoKey(item)) end
 
 local function magazineType(item)
     local magazine = call(item, "getMagazineType")
@@ -871,7 +872,8 @@ function F.magazineName(item) return nameOf(magazineType(item)) end
 function F.shotWear(item)
     if call(item, "isMelee") or call(item, "isBareHands") then return nil end
     local odds = get(item, "getConditionLowerChance")
-    return odds and odds > 0 and 1 / odds or nil
+    -- Rand.Next returns zero when the bound is zero or less.
+    return odds and 1 / math.max(1, odds) or nil
 end
 
 local function reloadType(item, name)
@@ -1146,11 +1148,6 @@ local function heldGuns(chr)
     return guns
 end
 
-local function ammoKey(item)
-    local ammo = call(item, "getAmmoType")
-    return ammo and (call(ammo, "getItemKey") or tostring(ammo)) or nil
-end
-
 local function contains(list, value)
     if not list or value == nil then return false end
     for index = 0, list:size() - 1 do if list:get(index) == value then return true end end
@@ -1164,8 +1161,11 @@ local function fits(item, gun)
     if not kind or item == gun then return false end
     if ammoKey(gun) == kind then return true end
     if call(gun, "getMagazineType") == kind then return true end
-    local linked = Links.gun(gun)
-    if linked and (linked.rounds == kind or linked.magazine == kind) then return true end
+    local readsAmmo, readsMagazine = has(gun, "getAmmoType"), has(gun, "getMagazineType")
+    if not readsAmmo or not readsMagazine then
+        local linked = Links.gun(gun)
+        if linked and ((not readsAmmo and linked.rounds == kind) or (not readsMagazine and linked.magazine == kind)) then return true end
+    end
     if instanceof(item, "WeaponPart") then
         local mounts = call(item, "getMountOn")
         return contains(mounts, call(gun, "getFullType")) or contains(mounts, call(gun, "getType"))

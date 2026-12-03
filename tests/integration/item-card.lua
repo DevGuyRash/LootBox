@@ -335,6 +335,14 @@ test("a gun says what it fires through its magazine and every part it takes; eac
     f.primary = pistol
     local note = Stats.card(rounds, f.chr, {}).notes[1]
     assert(note.text == "Fits your M9 Pistol" and note.tone == "good")
+    -- A converted live gun no longer fits the original cartridge or magazine
+    -- in hand, even though the catalog still lists the original model.
+    pistol.getAmmoType = function() return obj({}, { getItemKey = "Other.ConvertedRound" }) end
+    pistol.getMagazineType = function() return nil end
+    assert(row(Stats.card(pistol, f.chr, {}), "Fires").text == "Other.ConvertedRound")
+    local originalRounds = Stats.card(rounds, f.chr, {})
+    assert(row(originalRounds, "Fits").text == "Pistol" and #originalRounds.notes == 0)
+    assert(#Stats.card(clip, f.chr, {}).notes == 0)
 end)
 
 -- Clothing whose getDefForPart answers per body part, as Clothing.getDefForPart does.
@@ -712,7 +720,7 @@ test("lists are one entry a line, what is yours first, and a long one shows its 
     local users = Links.users
     Links.users = function() return names end
     local round = obj({ "InventoryItem" }, { getFullType = "Base.Round" })
-    f.primary = weapon({ isRanged = true, getFullType = "Base.Gun7" })
+    f.primary = weapon({ isRanged = true, getFullType = "Base.Gun7", getAmmoType = "Base.Round" })
     local fits = row(Stats.card(round, f.chr, {}), "Fits")
     -- Stats.LIST is 6: five names and a line for the four more.
     assert(#fits.items == 6 and fits.items[1].text == "Gun7 (yours)" and fits.items[1].tone == "good")

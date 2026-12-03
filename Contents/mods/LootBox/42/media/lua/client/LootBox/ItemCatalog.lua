@@ -362,9 +362,14 @@ add { id = "rounds", group = GUN, kind = weaponKinds, label = "Fires", always = 
     value = function(item)
         local ammo = F.liveAmmoName(item)
         local magazine = F.magazineName(item)
-        local gun = (not ammo or not magazine) and Links.gun(item)
-        ammo = ammo or (gun and gun.rounds and Links.name(gun.rounds))
-        magazine = magazine or (gun and gun.magazine and Links.name(gun.magazine))
+        local readsAmmo, readsMagazine = has(item, "getAmmoType"), has(item, "getMagazineType")
+        if not readsAmmo or not readsMagazine then
+            local gun = Links.gun(item)
+            if gun then
+                if not readsAmmo and gun.rounds then ammo = Links.name(gun.rounds) end
+                if not readsMagazine and gun.magazine then magazine = Links.name(gun.magazine) end
+            end
+        end
         if ammo and magazine then return ammo .. " from a " .. magazine end
         return ammo or magazine
     end }
@@ -456,7 +461,9 @@ add { id = "usedBy", group = GUN, kind = function(item) return not Catalog.is(it
         else users = Links.users(item) end
         if not users then return nil end
         local held = {}
-        for _, gun in ipairs(F.heldGuns(ctx and ctx.chr)) do held[Links.name(call(gun, "getFullType") or "")] = true end
+        for _, gun in ipairs(F.heldGuns(ctx and ctx.chr)) do
+            if F.fits(item, gun) then held[Links.name(call(gun, "getFullType") or "")] = true end
+        end
         local mine, rest = {}, {}
         for _, name in ipairs(users) do
             if held[name] then mine[#mine + 1] = { text = name .. " (yours)", tone = "good" } else rest[#rest + 1] = { text = name } end

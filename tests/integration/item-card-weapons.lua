@@ -183,6 +183,9 @@ test("firearm getter values and effective values stay separate from the wear rol
     expect(model, "Max targets per shot", "9")
     -- CombatManager calls damageCheck with no Maintenance adjustment: 1 in 200.
     expect(model, "Wear per shot", "0.5%")
+    -- Rand.Next(0) returns zero, which makes Rand.NextBool(0) true on every shot.
+    gun.getConditionLowerChance = function() return 0 end
+    expect(card(gun), "Wear per shot", "100%")
     expect(model, "Jam chance", "1%")
     assert(not row(model, "Action"))
     f.sandbox.FirearmJamMultiplier = 200
