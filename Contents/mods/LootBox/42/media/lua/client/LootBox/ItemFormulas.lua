@@ -26,6 +26,24 @@ local function nameOf(fullTypeName)
 end
 F.nameOf = nameOf
 
+-- Other mods ---------------------------------------------------------------
+-- What another mod adds to a tooltip shows only while that mod is active, and
+-- only where its own option shows it. The game can list an active mod's ID
+-- with a leading backslash.
+function F.modActive(id)
+    local mods = getActivatedMods and getActivatedMods()
+    if not mods then return false end
+    local ok, active = pcall(function() return mods:contains(id) or mods:contains("\\" .. id) end)
+    return ok and active == true
+end
+
+-- An AllInfo row: AllInfo active and its option reading on.
+function F.allInfo(option)
+    if not F.modActive("AllInfo") or type(AllInfo) ~= "table" or type(AllInfo.enabled) ~= "function" then return false end
+    local ok, shown = pcall(AllInfo.enabled, option)
+    return ok and shown == true
+end
+
 local function itemTag(item, name)
     local tag = ItemTag and ItemTag[name]
     return tag ~= nil and call(item, "hasTag", tag) == true
@@ -268,12 +286,7 @@ local function monthText(values)
     return table.concat(months, ", ")
 end
 
-local function allInfoShows(option)
-    local enabled = AllInfo and AllInfo.enabled
-    if type(enabled) ~= "function" then return false end
-    local ok, shown = pcall(enabled, option)
-    return ok and shown == true
-end
+local function allInfoShows(option) return F.allInfo(option) end
 
 function F.sowMonths(item, ctx)
     local prop = seasonPlant(item, ctx)
@@ -1503,16 +1516,9 @@ local FRIDGE = { 0.4, 0.3, 0.2, 0.1, 0.03, 0 }
 local NEVER_SPOILS = 1000000000
 local COOK_HEAT = 1.600000023841858 -- Food.update compares to a Java float.
 
-local function foodModLoaded(id)
-    local mods = getActivatedMods and getActivatedMods()
-    return mods and mods:contains(id)
-end
+local function foodModLoaded(id) return F.modActive(id) end
 
-local function allInfoFoodOption(option)
-    if not AllInfo then return false end
-    local ok, enabled = pcall(function() return foodModLoaded("AllInfo") and AllInfo.enabled(option) end)
-    return ok and enabled == true
-end
+local function allInfoFoodOption(option) return F.allInfo(option) end
 
 local function secondNatureFull()
     if not (AutoMindful and AutoMindful.FoodHover) then return false end

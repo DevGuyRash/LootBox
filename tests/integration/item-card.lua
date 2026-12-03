@@ -795,6 +795,7 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under two days in hours.
     assert(Catalog.format((4 * 24 + 23) * 60, "minutes") == "4d 23h")
     assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
+    assert(Catalog.format((4 * 24 + 23) * 60 + 30, "minutes") == "4d 23h", "Whole hours, never rounded into the next day")
     assert(Catalog.format(49, "hours") == "2d 1h")
     assert(Catalog.format(47, "hours") == "47h")
     -- The pane hands the game's tooltip the stack weight; the card reads it from there.

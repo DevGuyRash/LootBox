@@ -97,9 +97,10 @@ function Catalog.number(value)
 end
 
 -- A span of minutes as a clock reads it: "45 min", "12h 50m".
--- Two days and more read in days and hours, as the game's mods show them: "4d 23h".
+-- Two days and more read in days and whole hours, as the user's mods show them
+-- (Second Nature's clock): "4d 23h" for 4 days 23 hours 30 minutes.
 function Catalog.days(minutes)
-    local hours = math.floor(minutes / 60 + 0.5)
+    local hours = math.floor(math.floor(minutes + 0.5) / 60)
     local d, h = math.floor(hours / 24), hours % 24
     if h == 0 then return d .. (d == 1 and " day" or " days") end
     return d .. "d " .. h .. "h"

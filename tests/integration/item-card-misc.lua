@@ -214,6 +214,7 @@ test("seed stage and harvest are distinct, with the stock season gate", function
     shows(model, "Risky months", "August")
     f.options.PlantGrowingSeasons, f.levels.Farming = false, 0
     AllInfo = { enabled = function(option) return option == "SeedGrow" or option == "SeedMonths" end }
+    f.active.AllInfo = true
     model = card(seed)
     shows(model, "Growth stage", "24h")
     shows(model, "Sow in", "April, May, August")
