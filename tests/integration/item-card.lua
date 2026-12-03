@@ -604,10 +604,13 @@ test("a value too wide for its column is written under its name, so labels keep 
     assert(layout.lines[model.groups[1].rows[2]] ~= nil and layout.value == 6 * #"15 tiles")
 end)
 
-test("an item with nothing more than its weight or what it burns for gets no card", function()
+test("stock Screws gets no card for category, weight or burn time alone", function()
+    local screws = obj({ "InventoryItem" }, {
+        getName = "Screws", getFullType = "Base.Screws", getDisplayCategory = "Material", getActualWeight = 0.05,
+    })
+    assert(Stats.card(screws, f.chr, {}) == nil)
     ISCampingMenu = { isValidFuel = function() return true end, getFuelDurationForItem = function() return 1.5 end }
-    local card = obj({ "InventoryItem" }, { getDisplayName = "ID Card", getActualWeight = 0.1 })
-    assert(Stats.card(card, f.chr, {}) == nil)
+    assert(Stats.card(screws, f.chr, {}) == nil)
     ISCampingMenu = nil
 end)
 
