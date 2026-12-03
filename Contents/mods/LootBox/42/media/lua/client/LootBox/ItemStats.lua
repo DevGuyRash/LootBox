@@ -131,6 +131,7 @@ end
 function Stats.card(item, chr, opts)
     opts = opts or {}
     local ctx = Catalog.context(chr, item)
+    ctx.stackWeight = opts.stackWeight
     local targets = opts.against ~= nil and { opts.against } or Slots.replaced(item, chr)
     local others = {}
     for _, target in ipairs(targets) do

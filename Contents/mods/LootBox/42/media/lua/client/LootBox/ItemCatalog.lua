@@ -97,6 +97,14 @@ function Catalog.number(value)
 end
 
 -- A span of minutes as a clock reads it: "45 min", "12h 50m".
+-- Two days and more read in days and hours, as the game's mods show them: "4d 23h".
+function Catalog.days(minutes)
+    local hours = math.floor(minutes / 60 + 0.5)
+    local d, h = math.floor(hours / 24), hours % 24
+    if h == 0 then return d .. (d == 1 and " day" or " days") end
+    return d .. "d " .. h .. "h"
+end
+
 function Catalog.clock(minutes)
     if minutes < 1 then return Catalog.number(minutes) .. " min" end
     local total = math.floor(minutes + 0.5)
@@ -111,17 +119,17 @@ local units = {
     share = function(v)
         local p = v * 100
         if math.abs(p) >= 10 or p == math.floor(p) then return tostring(math.floor(p + 0.5)) .. "%" end
-        return trim(string.format("%.1f", p)) .. "%"
+        return trim(string.format("%.2f", p)) .. "%"
     end,
     percent = function(v) return Catalog.number(v) .. "%" end,
     times = function(v) return "x" .. Catalog.number(v) end,
     hits = function(v) return Catalog.number(v) .. (v == 1 and " hit" or " hits") end,
     minutes = function(v)
-        if v >= 48 * 60 then return Catalog.number(v / 1440) .. " days" end
+        if v >= 48 * 60 then return Catalog.days(v) end
         return Catalog.clock(v)
     end,
     hours = function(v)
-        if v >= 48 then return Catalog.number(v / 24) .. " days" end
+        if v >= 48 then return Catalog.days(v * 60) end
         return Catalog.clock(v * 60)
     end,
     days = function(v) return Catalog.number(v) .. (v == 1 and " day" or " days") end,
@@ -1308,6 +1316,13 @@ add { id = "plantWater", group = GROW, label = "Needs water", value = F.plantWat
 
 local ITEM = "Item"
 -- Off the body, and what it weighs where it would be carried.
+-- The stack under the pointer, as the game's tooltip shows it when the pane
+-- hands it over (ObjectTooltip.getWeightOfStack, shown above 0, at least 0.01).
+add { id = "stackWeight", group = ITEM, label = text("Tooltip_item_StackWeight", "Stack encumbrance"), minor = true,
+    value = function(_, ctx)
+        local v = ctx.stackWeight
+        if type(v) == "number" and v > 0 then return math.max(v, 0.01) end
+    end, unit = "weight" }
 add { id = "weight", group = ITEM, label = text("Tooltip_item_Weight", "Weight"), short = "weight",
     value = F.weight, unit = "weight", better = -1, weight = 1, minor = true,
     text = function(v, item)

@@ -220,19 +220,19 @@ end
 -- The card for what a tooltip shows, made again at most every CACHE_MS or
 -- when the item, the hands or Shift change.
 local known = {}
-function Card.model(item, playerIndex)
+function Card.model(item, playerIndex, stackWeight)
     local chr = getSpecificPlayer(playerIndex)
     if not chr then return nil end
     local all, now = shift(), getTimestampMs()
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
-        and known.secondary == secondary and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
+        and known.secondary == secondary and known.stack == stackWeight and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
         return known.model, known.layout
     end
     -- Kept before it is made, so an item the card cannot read fails once a
     -- half second rather than every frame.
-    known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stamp = now }
-    local model = Stats.card(item, chr, { all = all })
+    known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stack = stackWeight, stamp = now }
+    local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight })
     known.model = model
     known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2) or nil
     return known.model, known.layout
@@ -242,7 +242,10 @@ function Card.show(tip, playerIndex)
     if tip.contextMenu or not tip.item or not tip:isVisible() or App.preference("itemCard") == false then return end
     if ISContextMenu and ISContextMenu.instance and ISContextMenu.instance.visibleCheck then return end
     if not instanceof(tip.item, "InventoryItem") then return end
-    local model, layout = Card.model(tip.item, playerIndex)
+    -- The pane hands the game's tooltip the weight of the stack under the pointer.
+    local native = tip.tooltip
+    local stack = native and native.getWeightOfStack and native:getWeightOfStack() or nil
+    local model, layout = Card.model(tip.item, playerIndex, stack)
     if model then Card.draw(tip, model, layout) end
 end
 

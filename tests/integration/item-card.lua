@@ -174,8 +174,8 @@ test("an axe is set against the bat in hand, by what the game works out for this
     assert(row(model, "Hits to fell a tree").text == "5 (largest 16)")
     -- IsoDoor.WeaponHit at Strength 6 (x1.15): int(80.5) + a tenth of int(241.5) = 104.1 a hit, so 500 takes 5.
     assert(row(model, "Hits to break a door").text == "5")
-    -- damageCheck: one in 35 + Maintenance 2 + half of level 4; 13 condition left.
-    assert(row(model, "Wear per hit").text == "2.6%")
+    -- damageCheck: one in 35 + Maintenance 2 + half of level 4 = 1/39 = 2.564%; 13 condition left.
+    assert(row(model, "Wear per hit").text == "2.56%")
     assert(row(model, "Hits until broken").text == "507")
     -- calculateCombatSpeed: 0.8, x0.8 for an axe, +0.12 and +0.1, x1.15.
     assert(row(model, "Swing speed").text == "x0.99 (rested)")
@@ -617,14 +617,14 @@ test("a hammer's handle and head wear apart: each has its condition, its wear pe
         getConditionLowerChance = 35, getHeadConditionMax = 10, getHeadCondition = 3, getHeadConditionLowerChance = 60,
         isOfWeaponCategory = categories("SMALL_BLUNT"), getCriticalChance = 20, getBaseSpeed = 1 })
     local model = Stats.card(hammer, f.chr, {})
-    -- damageCheck: one in 35 + Maintenance 1 + half of level 1 (rounded down to 0) = 36; head one in 61.
+    -- damageCheck: one in 35 + Maintenance 1 + half of level 1 (rounded down to 0) = 36 (2.78%); head one in 61 (1.64%).
     local handle = row(model, "Handle condition")
     -- ColorInfo.interp from bad to good at 0.8: red 1 - 0.8, green 0.8, blue 0.2 x 0.8.
     assert(handle and handle.text == "8/10" and blend(handle.bar.tone, 0.2, 0.8, 0.16))
-    assert(row(model, "Handle wear per hit").text == "2.8%" and row(model, "Hits until the handle breaks").text == "288")
+    assert(row(model, "Handle wear per hit").text == "2.78%" and row(model, "Hits until the handle breaks").text == "288")
     local head = row(model, "Head condition")
     assert(head.text == "3/10" and blend(head.bar.tone, 0.7, 0.3, 0.06) and near(head.bar.value, 0.3))
-    assert(row(model, "Head wear per hit").text == "1.6%" and row(model, "Hits until head wears out").text == "183")
+    assert(row(model, "Head wear per hit").text == "1.64%" and row(model, "Hits until head wears out").text == "183")
     assert(row(model, "Condition") == nil, "One condition row, called the handle's")
     -- A weapon without a head keeps the plain names.
     assert(row(Stats.card(bat(), f.chr, {}), "Condition") ~= nil)
@@ -783,6 +783,29 @@ test("a long list goes on in the next column line by line, and a long name wraps
     -- 84 characters at 6 px in a 420 px card less padding and indent wrap onto two lines.
     assert(lines == 101 and layout.lines[model.groups[1].rows[1]][1].tone == "good", lines)
     assert(layout.column == Card.MAX)
+end)
+
+test("the stack under the pointer and long durations read as the game's tooltip and the user's mods show them", function()
+    local Catalog = require "LootBox/ItemCatalog"
+    -- ObjectTooltip.getWeightOfStack: shown above 0, never below 0.01.
+    assert(row(Stats.card(axe(), f.chr, { stackWeight = 12 }), "Stack encumbrance").text == "12")
+    assert(row(Stats.card(axe(), f.chr, { stackWeight = 0.001 }), "Stack encumbrance").text == "0.01")
+    assert(row(Stats.card(axe(), f.chr, { stackWeight = 0 }), "Stack encumbrance") == nil)
+    assert(row(Stats.card(axe(), f.chr, {}), "Stack encumbrance") == nil)
+    -- 4 days 23 hours (Second Nature's "Stale in about 4d 23h"), whole days, and under two days in hours.
+    assert(Catalog.format((4 * 24 + 23) * 60, "minutes") == "4d 23h")
+    assert(Catalog.format(5 * 24 * 60, "minutes") == "5 days")
+    assert(Catalog.format(49, "hours") == "2d 1h")
+    assert(Catalog.format(47, "hours") == "47h")
+    -- The pane hands the game's tooltip the stack weight; the card reads it from there.
+    local seen
+    local model = Card.model
+    Card.model = function(item, index, stack) seen = stack; return nil end
+    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end } }
+    function tip:isVisible() return true end
+    Card.show(tip, 0)
+    Card.model = model
+    assert(seen == 6, tostring(seen))
 end)
 
 print(passed .. " item card cases passed")
