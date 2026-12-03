@@ -132,13 +132,17 @@ end
 -- Whose tooltip it is. Inventory panes keep the player's number in owner.player,
 -- the hotbar and the equipped-item panel in owner.playerNum, and the crafting
 -- window's item list, fluid bars and trading keep the player itself in owner.player.
+local function playerIndex(value)
+    local kind = type(value)
+    if kind == "number" then return value end
+    if (kind == "userdata" or kind == "table") and value.getPlayerNum then return value:getPlayerNum() end
+end
+-- An owner that names no player (AllInfo's crafting output image) leaves the
+-- character the game's tooltip was given.
 local function ownerOf(tip)
-    local owner = tip.owner
-    local player = owner and (owner.player or owner.playerNum)
-    if type(player) == "number" then return player end
-    local kind = type(player)
-    if (kind == "userdata" or kind == "table") and player.getPlayerNum then return player:getPlayerNum() end
-    return 0
+    local owner, native = tip.owner, tip.tooltip
+    return owner and (playerIndex(owner.player) or playerIndex(owner.playerNum))
+        or native and native.getCharacter and playerIndex(native:getCharacter()) or 0
 end
 
 local function drawBelow(tip)

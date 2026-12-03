@@ -78,7 +78,7 @@ function GameWindows.menuConsumes(menu, key)
 end
 function GameWindows.menuKeyPress(menu, key)
     if not GameWindows.menuConsumes(menu, key) then return false end
-    if key == Keyboard.KEY_ESCAPE then App.spendEscape(menu.player or 0) end
+    if key == Keyboard.KEY_ESCAPE then App.spendEscape(menu.player or 0) else App.holdKey(menu.player or 0, key) end
     menu:closeAll()
     if GameKeyboard and GameKeyboard.eatKeyPress then GameKeyboard.eatKeyPress(key) end
     return true
@@ -87,10 +87,17 @@ end
 -- submenus. Only a menu LootBox made ask for keys is set back when the option is
 -- off; the player's menu is made once, so turning it off takes effect here too,
 -- and a menu another mod made ask for keys keeps asking.
+-- Once a menu has its Java object the game keeps want-key-events there and
+-- clears the Lua field, so ask the Java object.
+local function asksForKeys(menu)
+    local java = menu.javaObject
+    if java and java.isWantKeyEvents then return java:isWantKeyEvents() == true end
+    return menu.wantKeyEvents == true
+end
 function GameWindows.wantsKeys(menu)
     if not menu then return menu end
     if App.preference("escapeClosesMenus") ~= false then
-        if menu.wantKeyEvents ~= true then
+        if not asksForKeys(menu) then
             menu.lootBoxKeys = true
             menu:setWantKeyEvents(true)
         end
@@ -119,10 +126,13 @@ end
 -- Cancel Action key and is being spent closing something, or is still held after
 -- it, the answer is no.
 function GameWindows.holdsCancel(player)
-    if not isKeyDown(Keyboard.KEY_ESCAPE) or not getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE) then return false end
     if player and player.getJoypadBind and player:getJoypadBind() ~= -1 then return false end
     local index = player and player.getPlayerNum and player:getPlayerNum() or 0
-    return App.escapeRecentlySpent(index) or App.escapeHeld(index) or GameWindows.takesEscape(index)
+    -- The key that closed a menu, also bound to Cancel Action, still held.
+    local held = App.heldKey(index)
+    if held and getCore():isKey(KeybindId.CANCEL_ACTION, held) then return true end
+    if not isKeyDown(Keyboard.KEY_ESCAPE) or not getCore():isKey(KeybindId.CANCEL_ACTION, Keyboard.KEY_ESCAPE) then return false end
+    return App.escapeRecentlySpent(index) or GameWindows.takesEscape(index)
 end
 
 -- The game opens a world menu only when press and release land on the same

@@ -555,21 +555,39 @@ test("a spent Escape stays held until the key comes up, separately from the grac
     local held = true
     isKeyDown = function(key) return held and key == 1 end
     clock = 90000; App.escapeDown = true; App.spendEscape(0)
-    assert(App.escapeHeld(0) and not App.escapeHeld(1), "Held for the player who spent it")
+    assert(App.heldKey(0) and not App.heldKey(1), "Held for the player who spent it")
     clock = 92500; App.escapeHoldTick()
-    assert(App.escapeHeld(0) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
+    assert(App.heldKey(0) and not App.escapeRecentlySpent(0, 92500), "Still held after the grace ran out")
     held = false; App.escapeHoldTick()
-    assert(not App.escapeHeld(0), "Released")
+    assert(not App.heldKey(0), "Released")
     held = true; App.spendEscape(0); App.reset()
-    assert(not App.escapeHeld(0), "Leaving the world forgets it")
+    assert(not App.heldKey(0), "Leaving the world forgets it")
     -- In a text box the ordinary read says up while the key is held; the raw one does not.
     isKeyDown = function() return false end
     GameKeyboard = {isKeyDownRaw = function(key) return held and key == 1 end}
     App.spendEscape(0); App.escapeHoldTick()
-    assert(App.escapeHeld(0), "Still held while typing")
+    assert(App.heldKey(0), "Still held while typing")
     held = false; App.escapeHoldTick()
-    assert(not App.escapeHeld(0), "Released")
+    assert(not App.heldKey(0), "Released")
     Keyboard, getCore, isKeyDown, GameKeyboard = nil, nil, nil, nil
+end)
+
+test("an Escape pressed in a text box is the box's, and leaving the box with it held makes no press", function()
+    App.reset()
+    Keyboard = {KEY_ESCAPE = 1}
+    local typing, held, pressed = true, true, 0
+    getCore = function() return {isDoingTextEntry = function() return typing end} end
+    GameKeyboard = {isKeyDownRaw = function(key) return held and key == 1 end}
+    local start = App.onKeyStartPressed
+    App.onKeyStartPressed = function() pressed = pressed + 1 end
+    clock = 100000; App.escapeDown = false; App.tick()
+    assert(pressed == 0, "Typed in the box")
+    typing = false; App.tick()
+    assert(pressed == 0, "Left the box with Escape still held")
+    held = false; App.tick(); held = true; App.tick()
+    assert(pressed == 1, "A real press afterwards is a press")
+    App.onKeyStartPressed = start
+    Keyboard, getCore, GameKeyboard = nil, nil, nil
 end)
 
 test("the hold ends on the tick that runs even while paused, or on the ordinary tick where there is none", function()

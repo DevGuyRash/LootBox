@@ -1012,24 +1012,25 @@ local function closing(playerIndex)
     if App.escapeGuard ~= nil and App.escapeGuard(playerIndex) == true then return true end
     return App.gameEscape ~= nil and App.gameEscape(playerIndex) == true
 end
--- A spent Escape also stays spent while the key is held, however long, so holding
--- it after it closed something never reaches Cancel Action. A tick that runs even
--- while the game is paused clears this on release.
-local heldBy
+-- A key that closed something stays spent while it is held, however long, so
+-- holding it never reaches Cancel Action. A tick that runs even while the game
+-- is paused clears this on release.
+local heldBy, heldKey
+-- The key itself: the ordinary isKeyDown reads false while a text box has focus,
+-- even with the key held, which would end a hold early.
+local function down(key)
+    if GameKeyboard and GameKeyboard.isKeyDownRaw then return GameKeyboard.isKeyDownRaw(key) == true end
+    return isKeyDown ~= nil and isKeyDown(key) == true
+end
+function App.holdKey(playerIndex, key) heldBy, heldKey = playerIndex, key end
 function App.spendEscape(playerIndex, now)
     escapeSpentAt[playerIndex] = now or getTimestampMs()
-    heldBy = playerIndex
+    if Keyboard then App.holdKey(playerIndex, Keyboard.KEY_ESCAPE) end
 end
-function App.escapeHeld(playerIndex) return heldBy ~= nil and heldBy == playerIndex end
--- The key itself: the ordinary isKeyDown reads false while a text box has focus,
--- even with Escape held, which would end a hold and make leaving the box a press.
-local function escapeIsDown()
-    if not Keyboard then return false end
-    if GameKeyboard and GameKeyboard.isKeyDownRaw then return GameKeyboard.isKeyDownRaw(Keyboard.KEY_ESCAPE) == true end
-    return isKeyDown ~= nil and isKeyDown(Keyboard.KEY_ESCAPE) == true
-end
+-- The key a player's spent press is still holding down, or nil.
+function App.heldKey(playerIndex) return heldBy ~= nil and heldBy == playerIndex and heldKey or nil end
 function App.escapeHoldTick()
-    if heldBy ~= nil and not escapeIsDown() then heldBy = nil end
+    if heldBy ~= nil and not down(heldKey) then heldBy, heldKey = nil, nil end
 end
 function App.escapeRecentlySpent(playerIndex, now)
     now = now or getTimestampMs()
@@ -1097,8 +1098,11 @@ end
 local Act
 function App.tick()
     -- Poll as well as subscribing: native UI may consume the key event first.
-    local escapeDown = escapeIsDown()
-    if escapeDown and not App.escapeDown then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
+    -- A press made in a text box is the box's, not a press to stop work; holding
+    -- the key while leaving the box makes no new press either.
+    local escapeDown = Keyboard ~= nil and down(Keyboard.KEY_ESCAPE)
+    local typing = getCore and getCore().isDoingTextEntry and getCore():isDoingTextEntry()
+    if escapeDown and not App.escapeDown and not typing then App.onKeyStartPressed(Keyboard.KEY_ESCAPE) end
     App.escapeDown = escapeDown
     local stamp = getTimestampMs()
     Act = Act or require("LootBox/Act")
@@ -1135,7 +1139,7 @@ function App.reset()
     end
     sessions, definitions, graph, loadError, merged, nativeCatalog = {}, nil, nil, nil, nil, nil
     preferences, preferencesError = nil, nil
-    App.escapeDown, lastNeedsUpdate, heldBy = false, {}, nil
+    App.escapeDown, lastNeedsUpdate, heldBy, heldKey = false, {}, nil, nil
 end
 
 if Events then

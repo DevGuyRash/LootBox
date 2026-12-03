@@ -22,7 +22,8 @@ local App = {preferences = {}}
 function App.preference(key) return App.preferences[key] end
 function App.spendEscape(index) f.spent[#f.spent + 1] = index end
 function App.escapeRecentlySpent(index) return f.recent[index] == true end
-function App.escapeHeld(index) return f.held[index] == true end
+function App.holdKey(index, key) f.held[index] = key end
+function App.heldKey(index) return f.held[index] end
 package.loaded["LootBox/App"] = App
 package.loaded["LootBox/Log"] = {guard = function(_, run, ...) return run(...) end}
 local events = {}
@@ -137,9 +138,12 @@ test("a walk keeps going while Escape is spent closing something, and stops othe
     assert(GameWindows.holdsCancel(keyboard) == true, "The press that closes a crafting window")
     f.ui = {}; f.recent[0] = true
     assert(GameWindows.holdsCancel(keyboard) == true, "A press right after it")
-    f.recent[0], f.held[0] = false, true
+    f.recent[0], f.held[0] = false, Keyboard.KEY_ESCAPE
     assert(GameWindows.holdsCancel(keyboard) == true, "The closing press still held after the grace")
-    f.held[0] = false; f.recent[0] = true
+    f.cancelKey = 45
+    assert(GameWindows.holdsCancel(keyboard) == false, "A held Escape that is not the Cancel Action key keeps nothing back")
+    f.cancelKey = Keyboard.KEY_ESCAPE
+    f.held[0] = nil; f.recent[0] = true
     f.down[Keyboard.KEY_ESCAPE] = false
     assert(GameWindows.holdsCancel(keyboard) == false, "Another Cancel Action key")
     f.down[Keyboard.KEY_ESCAPE], f.cancelKey = true, 45
@@ -260,14 +264,17 @@ local function menuFixture(joypads)
     GameKeyboard = {eatKeyPress = function(code) menus.eaten[code] = true end}
     local Menu = {}
     Menu.__index = Menu
+    -- As the game's: once a menu has its Java object, want-key-events lives there and the Lua field is cleared.
     local function new(player)
-        local m = setmetatable({player = player, visible = false, wantKeyEvents = false, rows = 0, children = {}}, Menu)
+        local java = {want = false}
+        function java:isWantKeyEvents() return self.want end
+        local m = setmetatable({player = player, visible = false, rows = 0, children = {}, javaObject = java}, Menu)
         menus.ui[#menus.ui + 1] = m
         return m
     end
     function Menu:isVisible() return self.visible end
     function Menu:isEmpty() return self.rows == 0 end
-    function Menu:setWantKeyEvents(want) self.wantKeyEvents = want end
+    function Menu:setWantKeyEvents(want) self.wantKeyEvents = nil; self.javaObject.want = want end
     function Menu:closeAll()
         local function hide(m) m.visible = false; for _, child in ipairs(m.children) do hide(child) end end
         hide(self)
@@ -304,11 +311,15 @@ local function windowBelow()
     table.insert(menus.ui, 1, w)
     return w
 end
+local function asks(element)
+    if element.javaObject then return element.javaObject:isWantKeyEvents() end
+    return element.wantKeyEvents == true
+end
 local function deliver(code, release)
     local listening = {}
     for index = #menus.ui, 1, -1 do
         local element = menus.ui[index]
-        if element:isVisible() and element.wantKeyEvents then listening[#listening + 1] = element end
+        if element:isVisible() and asks(element) then listening[#listening + 1] = element end
     end
     for _, element in ipairs(listening) do
         local handler = release and element.onKeyRelease or not release and element.onKeyPress
@@ -347,7 +358,7 @@ test("Escape closes an open right-click menu and its submenus and nothing else",
     local below = windowBelow()
     local root = show(0)
     local sub = root:getNew(root); sub.rows = 3
-    assert(root.wantKeyEvents and sub.wantKeyEvents, "The player's menu and its submenus ask for keys")
+    assert(asks(root) and asks(sub), "The player's menu and its submenus ask for keys")
     key(Keyboard.KEY_ESCAPE)
     assert(not root.visible and not sub.visible, "Both closed")
     assert(menus.paused == 0 and #menus.released == 0, "The release reached neither the pause menu nor any key handler")
@@ -399,6 +410,18 @@ test("a placement cursor keeps the game's Escape even with a menu open beside it
     assert(not root.visible and menus.paused == 0, "With the cursor gone the next Escape closes the menu")
 end)
 
+test("a rebound key shared by the pause menu and Cancel Action closes the menu and keeps a walk going while held", function()
+    menuFixture()
+    installMenus()
+    f.menuKey, f.cancelKey = 66, 66
+    local root = show(0)
+    key(66)
+    assert(not root.visible and menus.paused == 0 and #f.spent == 0, "The menu closes; only Escape counts as a spent Escape")
+    assert(f.held[0] == 66, "The key it took is held for the player")
+    local keyboard = {getJoypadBind = function() return -1 end, getPlayerNum = function() return 0 end}
+    assert(GameWindows.holdsCancel(keyboard) == true, "Walking does not see that held key as Cancel Action")
+end)
+
 test("an Escape held before the menu opened is released to the game", function()
     menuFixture()
     installMenus()
@@ -413,16 +436,27 @@ test("with the option off menus are left as the game made them", function()
     installMenus()
     App.preferences.escapeClosesMenus = false
     local root = show(0)
-    assert(root.wantKeyEvents == false, "A menu shown with the option off does not ask for keys")
+    assert(asks(root) == false, "A menu shown with the option off does not ask for keys")
     key(Keyboard.KEY_ESCAPE)
     assert(root.visible and menus.paused == 1 and #f.spent == 0)
     App.preferences.escapeClosesMenus = nil
-    assert(show(0).wantKeyEvents == true, "Turned on, the same menu asks again")
+    assert(asks(show(0)) == true, "Turned on, the same menu asks again")
     App.preferences.escapeClosesMenus = false
-    assert(show(0).wantKeyEvents == false, "Turned off during play, the menu the game made once stops asking")
+    assert(asks(show(0)) == false, "Turned off during play, the menu the game made once stops asking")
     local other = show(0)
     other:setWantKeyEvents(true)
-    assert(show(0).wantKeyEvents == true, "A menu another mod made ask for keys keeps asking")
+    assert(asks(show(0)) == true, "A menu another mod made ask for keys keeps asking")
+end)
+
+test("a menu another mod already made ask for keys is not LootBox's to turn off", function()
+    menuFixture()
+    local get = ISContextMenu.get
+    ISContextMenu.get = function(...) local menu = get(...); menu:setWantKeyEvents(true); return menu end
+    installMenus()
+    assert(asks(show(0)) == true)
+    App.preferences.escapeClosesMenus = false
+    assert(asks(show(0)) == true, "The other mod's key events stay on with LootBox's option off")
+    App.preferences.escapeClosesMenus = nil
 end)
 
 test("other keys, the option off and a controller player's menu leave keys to the game", function()
