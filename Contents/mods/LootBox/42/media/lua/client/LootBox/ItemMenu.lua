@@ -20,7 +20,7 @@ local function list(value)
 end
 
 -- Stop at the first visit that returns true: a test only needs to know that something matches,
--- while a visit that returns nothing, as a collector does, sees every value. A stand-in is not looked into: what it holds is
+-- while a visit that returns nothing, as a collector does, sees every value down to ItemMenu.DEPTH. A stand-in is not looked into: what it holds is
 -- not what the row acts on.
 local function each(value, visit, depth, seen, leaf)
     if value == nil then return end
