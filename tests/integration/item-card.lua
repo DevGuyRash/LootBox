@@ -408,6 +408,12 @@ test("a hovering clothing card picks up changes in coverage and worn layers on i
     f.now = f.now + Card.CACHE_MS
     local refreshed = Card.model(coat, 0)
     assert(row(refreshed, "Neck").text == "20 / 35" and not row(refreshed, "Upper torso"))
+    -- The same item hovered in another stack is a new card at once, inside the cache time.
+    local here = Card.model(coat, 0, 2)
+    assert(Card.model(coat, 0, 2) == here, "Unchanged hover: the card is reused")
+    assert(Card.model(coat, 0, 3) ~= here, "Another stack weight")
+    local inBag = Card.model(coat, 0, 3, "In: Backpack")
+    assert(Card.model(coat, 0, 3, "In: Crate") ~= inBag, "Another NeatUI source line")
 end)
 
 test("a weapon is set against the one in the other hand when the main hand is empty", function()
@@ -804,12 +810,14 @@ test("the stack under the pointer and long durations read as the game's tooltip 
     -- The pane hands the game's tooltip the stack weight; the card reads it from there.
     local seen
     local model = Card.model
-    Card.model = function(item, index, stack) seen = stack; return nil end
-    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end } }
+    local seenWhere
+    Card.model = function(item, index, stack, where) seen, seenWhere = stack, where; return nil end
+    local tip = { item = axe(), tooltip = { getWeightOfStack = function() return 6 end }, ninvWhere = "In: Backpack, Crate" }
     function tip:isVisible() return true end
     Card.show(tip, 0)
     Card.model = model
     assert(seen == 6, tostring(seen))
+    assert(seenWhere == "In: Backpack, Crate", "NeatUI's combined-view line reaches the card")
 end)
 
 print(passed .. " item card cases passed")
