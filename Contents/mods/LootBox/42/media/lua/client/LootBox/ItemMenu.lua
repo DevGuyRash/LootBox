@@ -19,7 +19,8 @@ local function list(value)
         and type(value) ~= "boolean" and type(value) ~= "function" and instanceof and instanceof(value, "ArrayList") == true
 end
 
--- Stop at the first match. A stand-in is not looked into: what it holds is
+-- Stop at the first visit that returns true: a test only needs to know that something matches,
+-- while a visit that returns nothing, as a collector does, sees every value. A stand-in is not looked into: what it holds is
 -- not what the row acts on.
 local function each(value, visit, depth, seen, leaf)
     if value == nil then return end
