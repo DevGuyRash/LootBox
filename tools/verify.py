@@ -40,7 +40,7 @@ def run(evidence: Path, name: str, command: list[str], *, env=None, timeout=180,
 # these check the source that could change it. The one exception is the tooltip hook in StorageView,
 # which wraps NeatUI's extra lines so LootBox's own lines are drawn with them: the names marked True
 # are allowed only inside that function (its first and last lines included).
-CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemStats", "ItemCard", "StorageView")
+CARD_MODULES = ("ItemCatalog", "ItemFormulas", "ItemLinks", "ItemSlots", "ItemStats", "ItemCard", "StorageView", "TooltipLines")
 MOD_NAMES = [(re.compile(pattern), hook_may) for pattern, hook_may in (
     (r"getActivatedMods", False), (r"AllInfo", False), (r"AutoMindful", False), (r"ShelfAware", False), (r"\bNH_", False),
     (r"NutritionHelper", False), (r"LootSense", False), (r"SecondNature", False), (r"Second Nature", False),

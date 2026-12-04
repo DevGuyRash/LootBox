@@ -4,6 +4,7 @@ local App = require "LootBox/App"
 local Describe = require "LootBox/Describe"
 local Facts = require "LootBox/Facts"
 local ItemCard = require "LootBox/ItemCard"
+local TooltipLines = require "LootBox/TooltipLines"
 local K = require "LootBox/UIKit"
 local Labels = require "LootBox/Labels"
 local Log = require "LootBox/Log"
@@ -219,6 +220,8 @@ local function hookTooltip()
         local extra = neat.extraLines
         function neat.extraLines(tip, ...)
             local result = extra(tip, ...)
+            -- Not while other mods' lines are read, or LootBox's would be read back as theirs.
+            if TooltipLines.active() then return result end
             tip.lootBoxDrawn = true
             for _, line in ipairs(tip.contextMenu == nil and View.lines(tip.item, ownerOf(tip)) or {}) do result[#result + 1] = line end
             return result
@@ -232,13 +235,19 @@ local function hookTooltip()
         -- been, and nothing else draws it.
         -- If the card fails to draw, the tooltip draws after all.
         local owner, linesDrawn = ownerOf(self), false
+        -- What other mods add to the tooltip goes on the card that stands in for it.
+        TooltipLines.reset()
+        self.lootBoxLines = nil
+        if Log.guard("ItemCard.mayReplace", ItemCard.mayReplace, self) == true then
+            self.lootBoxLines = Log.guard("TooltipLines.read", TooltipLines.read, self, inner, owner, ...)
+        end
         if Log.guard("ItemCard.replaces", ItemCard.replaces, self, owner) == true then
             View.standIn(self)
             Log.guard("StorageView.tooltip", drawBelow, self)
             if Log.guard("ItemCard.tooltip", ItemCard.show, self, owner) == true then return end
             linesDrawn = true
         end
-        self.lootBoxUp = nil
+        self.lootBoxUp, self.lootBoxLines = nil, nil
         self.lootBoxRendering, self.lootBoxDrawn = true, nil
         -- Another mod may draw its own box beside the tooltip, which the tooltip's
         -- size does not count. Every box drawn while it renders is noted, then
