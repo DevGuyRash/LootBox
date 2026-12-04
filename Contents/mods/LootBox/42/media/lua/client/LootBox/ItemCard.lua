@@ -50,11 +50,15 @@ local function rowHeight(row) return K.LINE + (row.bar and Card.BAR + 2 or 0) en
 -- or a list's name is never left at the foot of a column. Columns that would
 -- go past maxWidth are left out, and the card says how many lines that hides.
 function Card.layout(model, maxHeight, maxWidth)
+    -- What another mod drew is drawn whole or not at all: not where it would not fit on screen.
+    local function fits(drawing)
+        return (not maxWidth or drawing.w + PAD * 2 <= maxWidth) and (not maxHeight or drawing.h + PAD * 2 + K.LINE * 3 <= maxHeight)
+    end
     local label, value, delta, entry, drawn = 0, 0, 0, 0, 0
     for _, group in ipairs(model.groups) do
         for _, row in ipairs(group.rows) do
             if row.drawing then
-                drawn = math.max(drawn, row.drawing.w)
+                if fits(row.drawing) then drawn = math.max(drawn, row.drawing.w) end
             else
                 label = math.max(label, K.width(row.label))
                 -- A value too wide for its column is written under its name instead.
@@ -110,7 +114,7 @@ function Card.layout(model, maxHeight, maxWidth)
                 for _, line in ipairs(K.wrap(row.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = row.valueTone } end
             end
             if row.drawing then
-                units[#units + 1] = { drawing = row.drawing, height = row.drawing.h + 2 }
+                if fits(row.drawing) then units[#units + 1] = { drawing = row.drawing, height = row.drawing.h + 2 } end
             elseif lines and row.plain then
                 for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
             elseif lines then

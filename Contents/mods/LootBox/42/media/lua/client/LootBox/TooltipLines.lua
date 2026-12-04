@@ -21,32 +21,37 @@ local GOOD, BAD = { r = 0.4, g = 0.9, b = 0.4 }, { r = 0.9, g = 0.4, b = 0.4 }
 
 local function pack(...) return { n = select("#", ...), ... } end
 
--- A drawing call on the panel, kept to be made again: its method, its
--- arguments, and which of them are x and y (the first two numbers).
+-- Drawing calls on the panel whose shape is known: where x and y are, and
+-- the width and height (as arguments, or from the text or texture). A call of
+-- any other shape (lines, polygons, parts of textures) is not drawn again,
+-- rather than drawn somewhere it was not.
+local SHAPES = {
+    drawText = { x = 2, y = 3, text = 1 }, drawTextRight = { x = 2, y = 3, text = 1, right = true },
+    drawTextCentre = { x = 2, y = 3, text = 1, centre = true }, drawTextZoomed = { x = 2, y = 3, text = 1, zoom = 4 },
+    drawRect = { x = 1, y = 2, w = 3, h = 4, rect = true }, drawRectStatic = { x = 1, y = 2, w = 3, h = 4, rect = true },
+    drawTextureScaled = { x = 2, y = 3, w = 4, h = 5 }, drawTextureScaledAspect = { x = 2, y = 3, w = 4, h = 5 },
+    drawTexture = { x = 2, y = 3, texture = 1 }, drawItemIcon = { x = 2, y = 3, w = 5, h = 6 },
+}
+
+-- A drawing call on the panel, kept to be made again: its method and its arguments.
 local function keep(method, args)
-    local calls = state.calls
-    if not calls then return end
-    local call = { method = method, args = args }
-    for index = 1, args.n do
-        if type(args[index]) == "number" then
-            if not call.xi then call.xi = index elseif not call.yi then call.yi = index; break end
-        end
-    end
-    if not call.yi then return end
-    for index = 1, args.n do
-        if type(args[index]) == "string" then call.text = args[index]; break end
-    end
-    if call.text then
-        for index = call.yi + 1, args.n do
+    local calls, shape = state.calls, SHAPES[method]
+    if not calls or not shape then return end
+    if type(args[shape.x]) ~= "number" or type(args[shape.y]) ~= "number" then return end
+    local call = { method = method, args = args, shape = shape }
+    if shape.text then
+        if type(args[shape.text]) ~= "string" or trim(args[shape.text]) == "" then return end
+        call.text = args[shape.text]
+        for index = shape.y + 1, args.n do
             local value = args[index]
             if value ~= nil and type(value) ~= "number" and type(value) ~= "boolean" and type(value) ~= "string" then call.font = value end
         end
-        if trim(call.text) == "" then return end
     end
     calls[#calls + 1] = call
 end
 
--- The game's tooltip object draws as the panel would: the same call made on the panel.
+-- The game's tooltip object draws as the panel would: the same drawing made on
+-- the panel, as ObjectTooltip draws it.
 local function keepNative(name, ...)
     local a = pack(...)
     if name == "DrawText" or name == "DrawTextRight" or name == "DrawTextCentre" then
@@ -54,22 +59,33 @@ local function keepNative(name, ...)
         local method = name == "DrawText" and "drawText" or name == "DrawTextRight" and "drawTextRight" or "drawTextCentre"
         keep(method, pack(a[2], a[3], a[4], a[5] or 1, a[6] or 1, a[7] or 1, a[8] or 1, a[1]))
     elseif name == "DrawValueRight" or name == "DrawValueRightNoPlus" then
-        -- A number, signed and coloured good or bad as the game draws it.
+        -- ObjectTooltip.DrawValueRight: "+" before a gain, green (0.3, 1, 0.2) unless it goes the bad way,
+        -- then red (0.8, 0.3, 0.2); DrawValueRightNoPlus in white.
         local value = a[1]
         if type(value) ~= "number" then return end
-        local plus = name == "DrawValueRight" and value > 0
-        local color = { r = 1, g = 1, b = 1 }
-        if type(a[4]) == "boolean" then color = ((value > 0) == a[4]) and GOOD or BAD end
-        keep("drawTextRight", pack((plus and "+" or "") .. tostring(value), a[2], a[3], color.r, color.g, color.b, 1, nil))
+        local text, r, g, b = tostring(value), 1, 1, 1
+        if name == "DrawValueRight" then
+            if value > 0 then text = "+" .. text end
+            r, g, b = 0.3, 1, 0.2
+            if (value < 0 and a[4]) or (value > 0 and not a[4]) then r, g, b = 0.8, 0.3, 0.2 end
+        end
+        keep("drawTextRight", pack(text, a[2], a[3], r, g, b, 1, nil))
     elseif name == "DrawProgressBar" then
-        -- (x, y, w, h, fill, r, g, b, a): a dim track and the filled part.
+        -- ObjectTooltip.DrawProgressBar(x, y, w, h, fill, r, g, b, a): a dark frame one pixel round, the
+        -- unfilled part in grey and the filled part (w x fill, rounded down), both two pixels short.
         local x, y, w, h, fill = a[1], a[2], a[3], a[4], a[5]
-        if type(x) ~= "number" or type(w) ~= "number" or type(fill) ~= "number" then return end
-        keep("drawRect", pack(x, y, w, h, 0.35, 0.3, 0.3, 0.3))
-        keep("drawRect", pack(x, y, math.floor(w * math.max(0, math.min(1, fill)) + 0.5), h, a[9] or 1, a[6] or 1, a[7] or 1, a[8] or 1))
-    elseif name == "DrawTextureScaled" or name == "DrawTextureScaledAspect" then
-        local method = name == "DrawTextureScaled" and "drawTextureScaled" or "drawTextureScaledAspect"
-        keep(method, pack(a[1], a[2], a[3], a[4], a[5], a[6] or 1, 1, 1, 1))
+        if type(x) ~= "number" or type(y) ~= "number" or type(w) ~= "number" or type(h) ~= "number" or type(fill) ~= "number" then return end
+        fill = math.max(0, math.min(1, fill))
+        local filled = math.floor(w * fill)
+        keep("drawRect", pack(x - 1, y - 1, w + 2, h, 1, 0.25, 0.25, 0.25))
+        if fill ~= 0 and fill ~= 1 then keep("drawRect", pack(x + filled, y, w - filled, h - 2, 1, 0.5, 0.5, 0.5)) end
+        keep("drawRect", pack(x, y, filled, h - 2, a[9] or 1, a[6] or 1, a[7] or 1, a[8] or 1))
+    elseif name == "DrawTextureScaled" then
+        -- (texture, x, y, w, h, alpha)
+        keep("drawTextureScaled", pack(a[1], a[2], a[3], a[4], a[5], a[6] or 1, 1, 1, 1))
+    elseif name == "DrawTextureScaledAspect" then
+        -- (texture, x, y, w, h, r, g, b, a) on the tooltip object; (texture, x, y, w, h, a, r, g, b) on the panel.
+        keep("drawTextureScaledAspect", pack(a[1], a[2], a[3], a[4], a[5], a[9] or 1, a[6] or 1, a[7] or 1, a[8] or 1))
     end
 end
 
@@ -154,52 +170,79 @@ end
 
 -- Where a call drew: left, top, width and height.
 local function box(call)
-    local a = call.args
-    local x, y = a[call.xi], a[call.yi]
+    local a, shape = call.args, call.shape
+    local x, y = a[shape.x], a[shape.y]
     if call.text then
-        local w, h = K.width(call.text, call.font), getTextManager():getFontHeight(call.font or K.FONT)
-        if call.method:find("Right", 1, true) then x = x - w elseif call.method:find("Centre", 1, true) then x = x - w / 2 end
+        local zoom = shape.zoom and type(a[shape.zoom]) == "number" and a[shape.zoom] or 1
+        local w = K.width(call.text, call.font) * zoom
+        local h = getTextManager():getFontHeight(call.font or K.FONT) * zoom
+        if shape.right then x = x - w elseif shape.centre then x = x - w / 2 end
         return x, y, w, h
     end
-    local w, h = a[call.xi + 2], a[call.xi + 3]
+    if shape.texture then
+        local texture = a[shape.texture]
+        local ok, w, h = pcall(function() return texture:getWidth(), texture:getHeight() end)
+        return x, y, ok and w or 0, ok and h or 0
+    end
+    local w, h = a[shape.w], a[shape.h]
     return x, y, type(w) == "number" and w or 0, type(h) == "number" and h or 0
 end
 
--- The calls as a section for the card: the mod's own background (a box behind
--- every piece of text) and borders left out, since the card has its own, and
--- the item's name, which the card already has. The section starts at its first
--- piece of text: a bar or line reaching higher (beside where the game's own rows
--- were) is cut there. Nil when nothing is left.
+-- The calls as a section for the card. Left out: the mod's own background
+-- (a rect behind a whole piece of its text) and borders, since the card has
+-- its own; a line that reads as the item's name, which the card already has;
+-- and what lies above a line's height over its first text (beside where the
+-- game's own rows were), a rect reaching past that being cut there. Nil when
+-- no text is left: a mod's section always says something.
 function Lines.section(calls, names)
-    local texts, kept = nil, {}
+    for _, call in ipairs(calls) do call.x, call.y, call.w, call.h = box(call) end
+    -- Text at one height is one line; a line that reads as the item's name goes.
+    local lines = {}
     for _, call in ipairs(calls) do
-        call.x, call.y, call.w, call.h = box(call)
         if call.text then
-            if not names[trim(call.text)] then
-                if not texts then texts = { x = call.x, y = call.y, r = call.x + call.w, b = call.y + call.h } end
-                texts.x, texts.y = math.min(texts.x, call.x), math.min(texts.y, call.y)
-                texts.r, texts.b = math.max(texts.r, call.x + call.w), math.max(texts.b, call.y + call.h)
-            end
+            local line
+            for _, candidate in ipairs(lines) do if math.abs(candidate.y - call.y) <= 2 then line = candidate; break end end
+            if not line then line = { y = call.y, calls = {} }; lines[#lines + 1] = line end
+            line.calls[#line.calls + 1] = call
         end
     end
+    local named = {}
+    for _, line in ipairs(lines) do
+        table.sort(line.calls, function(a, b) return a.x < b.x end)
+        local words = {}
+        for _, call in ipairs(line.calls) do words[#words + 1] = trim(call.text) end
+        if names[table.concat(words, " ")] then for _, call in ipairs(line.calls) do named[call] = true end end
+    end
+    local top, texts
     for _, call in ipairs(calls) do
-        local background = not call.text and call.method == "drawRect" and texts ~= nil
-            and call.x <= texts.x and call.y <= texts.y and call.x + call.w >= texts.r and call.y + call.h >= texts.b
-        local drop = call.method == "drawRectBorder" or background or (call.text and names[trim(call.text)])
-            or (not call.text and (call.w <= 0 or call.h <= 0) and call.method:find("Rect", 1, true))
-        if not drop and texts and not call.text and call.y < texts.y then
-            -- Cut at the first text: what lies wholly above it goes, a rect reaching past it is shortened.
-            if call.y + call.h <= texts.y or not call.method:find("Rect", 1, true) then drop = true
-            else
-                local args = { n = call.args.n }
-                for index = 1, call.args.n do args[index] = call.args[index] end
-                args[call.yi], args[call.xi + 3] = texts.y, call.y + call.h - texts.y
-                call.args, call.h, call.y = args, call.y + call.h - texts.y, texts.y
-            end
+        if call.text and not named[call] then
+            top = math.min(top or call.y, call.y)
+            texts = texts or {}
+            texts[#texts + 1] = call
+        end
+    end
+    if not texts then return nil end
+    local function holdsText(call)
+        for _, text in ipairs(texts) do
+            if call.x <= text.x and call.y <= text.y and call.x + call.w >= text.x + text.w and call.y + call.h >= text.y + text.h then return true end
+        end
+        return false
+    end
+    local reach = top - getTextManager():getFontHeight(K.FONT)
+    local kept = {}
+    for _, call in ipairs(calls) do
+        local drop = named[call] or call.method == "drawRectBorder"
+            or (call.shape.rect and (call.w <= 0 or call.h <= 0 or holdsText(call)))
+            or (call.y + call.h <= reach)
+        if not drop and call.shape.rect and call.y < reach then
+            -- A rect reaching from above is cut where the section starts.
+            local args = { n = call.args.n }
+            for index = 1, call.args.n do args[index] = call.args[index] end
+            args[call.shape.y], args[call.shape.h] = reach, call.y + call.h - reach
+            call.args, call.h, call.y = args, call.y + call.h - reach, reach
         end
         if not drop then kept[#kept + 1] = call end
     end
-    if #kept == 0 then return nil end
     local x, y, r, b = kept[1].x, kept[1].y, kept[1].x + kept[1].w, kept[1].y + kept[1].h
     for _, call in ipairs(kept) do
         x, y = math.min(x, call.x), math.min(y, call.y)
@@ -215,8 +258,8 @@ function Lines.replay(tip, section, x, y)
         if draw then
             local args = {}
             for index = 1, call.args.n do args[index] = call.args[index] end
-            args[call.xi] = args[call.xi] - section.x + x
-            args[call.yi] = args[call.yi] - section.y + y
+            args[call.shape.x] = args[call.shape.x] - section.x + x
+            args[call.shape.y] = args[call.shape.y] - section.y + y
             draw(tip, unpack(args, 1, call.args.n))
         end
     end
@@ -255,7 +298,7 @@ function Lines.capture(tip, inner, ...)
     local native = tip.tooltip
     wrapNative(native)
     if not native or not setMeasure or state.native ~= nil then return { lines = {} } end
-    local calls, rows, saved = {}, { byItem = {} }, {}
+    local calls, rows, saved, size = {}, { byItem = {} }, {}, nil
     local wasMeasuring = isMeasure(native)
     local rendering = tip.lootBoxRendering
     local args = pack(...)
@@ -269,7 +312,10 @@ function Lines.capture(tip, inner, ...)
                 hold(name, function(_, ...) keep(name, pack(...)) end)
             end
         end
-        -- The panel stays where it is and as big: the render's own moves are held back.
+        -- The panel stays where it is, with no size (what it was last drawn at is no part of this
+        -- read): the render's own moves are held back, and its size is put back afterwards.
+        size = { tip.width, tip.height }
+        if tip.setWidth and tip.setHeight then tip:setWidth(0); tip:setHeight(0) end
         for _, name in ipairs({ "setX", "setY", "setWidth", "setHeight" }) do hold(name, function() end) end
         -- A frame drawn at the panel's place on screen, past its draw methods, lands far off it.
         hold("getAbsoluteX", function() return Lines.FAR end)
@@ -283,6 +329,10 @@ function Lines.capture(tip, inner, ...)
     tip.lootBoxRendering = rendering
     pcall(setMeasure, native, wasMeasuring)
     for index = #saved, 1, -1 do tip[saved[index][1]] = saved[index][2] end
+    if size and tip.setWidth and tip.setHeight then
+        pcall(tip.setWidth, tip, size[1] or 0)
+        pcall(tip.setHeight, tip, size[2] or 0)
+    end
     if not ok then error(failure, 0) end
     return { drawing = Lines.section(calls, tip.item and namesOf(tip.item) or {}), lines = layoutLines(rows) }
 end
@@ -293,13 +343,18 @@ function Lines.active() return state.native ~= nil end
 
 -- What other mods add to this tooltip's item, read at most every CACHE_MS, each
 -- tooltip on its own.
+local function shift()
+    return isKeyDown ~= nil and Keyboard ~= nil and (isKeyDown(Keyboard.KEY_LSHIFT) or isKeyDown(Keyboard.KEY_RSHIFT)) == true
+end
+
 function Lines.read(tip, inner, playerIndex, ...)
-    local now, known = getTimestampMs(), tip.lootBoxLinesRead
-    if known and known.item == tip.item and known.player == playerIndex and now >= known.stamp and now - known.stamp < Lines.CACHE_MS then
+    local now, known, all = getTimestampMs(), tip.lootBoxLinesRead, shift()
+    if known and known.item == tip.item and known.player == playerIndex and known.all == all
+        and now >= known.stamp and now - known.stamp < Lines.CACHE_MS then
         return known.found
     end
     -- Kept before the read, so a tooltip that cannot be read fails once a half second.
-    known = { item = tip.item, player = playerIndex, stamp = now, found = { lines = {} } }
+    known = { item = tip.item, player = playerIndex, all = all, stamp = now, found = { lines = {} } }
     tip.lootBoxLinesRead = known
     known.found = Lines.capture(tip, inner, ...)
     return known.found

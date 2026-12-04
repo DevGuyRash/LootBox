@@ -22,6 +22,8 @@ ISUIElement.drawTextRight = onScreen("text-right")
 ISUIElement.drawTextZoomed = onScreen("text-zoomed")
 ISUIElement.drawRect = onScreen("rect")
 ISUIElement.drawRectBorder = onScreen("border")
+ISUIElement.drawLine2 = onScreen("line")
+ISUIElement.drawItemIcon = onScreen("icon")
 function ISUIElement.setX(self, v) self.x = math.max(0, v) end
 function ISUIElement.setY(self, v) self.y = math.max(0, v) end
 function ISUIElement.setWidth(self, v) self.width = v end
@@ -137,11 +139,11 @@ test("what a mod draws is kept as it drew it, without its background, border or 
             assert(call.args[3] > 0, "nothing of no size")
         end
     end
-    -- The accent bar, the three-part bar and the progress bar's track and fill; not the mark above the text.
-    assert(rects == 6, rects)
-    -- The accent bar starts where the text does (24), not where it was drawn from (4): 86 - 20 high.
+    -- The accent bar, the three-part bar, and the progress bar's frame, unfilled part and fill; not the mark above.
+    assert(rects == 7, rects)
+    -- The section reaches one line (10) above its first text (24): the accent bar, drawn from 4, starts at 14.
     local accent = section.calls[1]
-    assert(accent.method == "drawRect" and accent.args[2] == 24 and accent.args[4] == 66, accent.args[2] .. "," .. accent.args[4])
+    assert(accent.method == "drawRect" and accent.args[2] == 14 and accent.args[4] == 76, accent.args[2] .. "," .. accent.args[4])
     -- Text keeps its colour and font: "Stale" in orange.
     local stale = section.calls[2]
     assert(stale.method == "drawText" and stale.args[4] == 1 and stale.args[5] == 0.6 and stale.args[8] == FONT)
@@ -149,11 +151,17 @@ test("what a mod draws is kept as it drew it, without its background, border or 
     local rating
     for _, call in ipairs(section.calls) do if call.text == "Mod rating" then rating = call end end
     assert(rating.method == "drawText" and rating.args[2] == 8 and rating.args[3] == 56 and rating.args[5] == 1 and rating.args[8] == FONT)
-    -- DrawValueRight(5, x, y, true) is drawn by the game as "+5" in its good colour, against the right.
-    local plus = section.calls[#section.calls - 2]
-    assert(plus.text == "+5" and plus.method == "drawTextRight" and plus.args[5] > plus.args[4])
-    -- Where it all sits: from the accent bar (2) and the first word (24) to the right edge of "12%" (200) and the feet (90).
-    assert(section.x == 2 and section.y == 24 and section.w == 198 and section.h == 66, section.x .. "," .. section.y .. "," .. section.w .. "," .. section.h)
+    -- ObjectTooltip.DrawValueRight(5, x, y, true) draws "+5" in (0.3, 1, 0.2), against the right.
+    local plus = section.calls[#section.calls - 3]
+    assert(plus.text == "+5" and plus.method == "drawTextRight" and plus.args[4] == 0.3 and plus.args[5] == 1 and plus.args[6] == 0.2)
+    -- ObjectTooltip.DrawProgressBar(8, 86, 100, 4, 0.5, ...): frame (7, 85, 102, 4) in 0.25 grey, the unfilled
+    -- part (58, 86, 50, 2) in 0.5 grey, the fill (8, 86, 50, 2) in the bar's colour.
+    local frame, rest, fill = section.calls[#section.calls - 2], section.calls[#section.calls - 1], section.calls[#section.calls]
+    assert(frame.args[1] == 7 and frame.args[2] == 85 and frame.args[3] == 102 and frame.args[4] == 4 and frame.args[6] == 0.25)
+    assert(rest.args[1] == 58 and rest.args[3] == 50 and rest.args[4] == 2 and rest.args[6] == 0.5)
+    assert(fill.args[1] == 8 and fill.args[3] == 50 and fill.args[4] == 2 and fill.args[7] == 1)
+    -- Where it all sits: from the accent bar (2, 14) to the right edge of "12%" (200) and the bar's foot (90).
+    assert(section.x == 2 and section.y == 14 and section.w == 198 and section.h == 76, section.x .. "," .. section.y .. "," .. section.w .. "," .. section.h)
     -- A row written into the layout from Lua, which the layout then draws from Java: read from what was written.
     assert(#found.lines == 1 and found.lines[1].label == "Protein quality" and found.lines[1].text == "High")
     assert(tip.seenX == Lines.FAR, "a frame drawn at the panel's place on screen lands far off it")
@@ -169,10 +177,51 @@ test("the card draws the section again where it puts it, every call shifted alik
     end
     Lines.replay(panel, section, 100, 300)
     assert(#drawn == #section.calls)
-    -- The section's corner is (2, 24). "Stale" at (8, 24) goes to (106, 300); the bar at (8, 42) to (106, 318).
-    assert(drawn[2].name == "drawText" and drawn[2].args[1] == "Stale" and drawn[2].args[2] == 106 and drawn[2].args[3] == 300)
-    assert(drawn[4].name == "drawRect" and drawn[4].args[1] == 106 and drawn[4].args[2] == 318 and drawn[4].args[3] == 50)
+    -- The section's corner is (2, 14). "Stale" at (8, 24) goes to (106, 310); the bar at (8, 42) to (106, 328);
+    -- "12%", drawn against the right at 200, to 298.
+    assert(drawn[2].name == "drawText" and drawn[2].args[1] == "Stale" and drawn[2].args[2] == 106 and drawn[2].args[3] == 310)
+    assert(drawn[4].name == "drawRect" and drawn[4].args[1] == 106 and drawn[4].args[2] == 328 and drawn[4].args[3] == 50)
+    local right
+    for _, d in ipairs(drawn) do if d.args[1] == "12%" then right = d end end
+    assert(right.name == "drawTextRight" and right.args[2] == 298)
     assert(drawn[2].args[5] == 0.6 and drawn[2].args[8] == FONT, "colour and font as drawn")
+end)
+
+test("only what a mod drew makes a section: the game's own background at a size left from before is nothing", function()
+    local tip = newTip()
+    tip.width, tip.height = 250, 180
+    -- The game's ISToolTipInv.render draws its background at the panel's size, and no mod adds anything.
+    local found = Lines.capture(tip, function(t)
+        t:drawRect(0, 0, t.width, t.height, 0.5, 0, 0, 0)
+        t:drawRectBorder(0, 0, t.width, t.height, 1, 0.4, 0.4, 0.4)
+    end)
+    assert(found.drawing == nil, "no section")
+    assert(tip.width == 250 and tip.height == 180, "the size is put back")
+end)
+
+test("each box's background goes, the item's name goes only as a whole line, and unknown shapes are not drawn again", function()
+    local tip = newTip()
+    tip.item = { getDisplayName = function() return "Bell Pepper" end, getName = function() return "Bell Pepper" end }
+    local found = Lines.capture(tip, function(t)
+        t:drawRect(0, 0, 100, 30, 0.8, 0, 0, 0)          -- one box's background
+        t:drawText("Bell", 6, 4, 1, 1, 1, 1)             -- the name, a word at a time
+        t:drawText("Pepper", 34, 4, 1, 1, 1, 1)
+        t:drawText("Left", 6, 16, 1, 1, 1, 1)
+        t:drawRect(110, 0, 100, 30, 0.8, 0, 0, 0)        -- a second box beside it
+        t:drawText("Bait:", 116, 16, 1, 1, 1, 1)         -- a line that only contains the name's words
+        t:drawText("Bell Pepper", 150, 16, 1, 1, 1, 1)
+        t:drawLine2(0, 40, 200, 40, 1, 1, 1, 1)          -- a shape whose points are not x, y, w, h
+        t:drawTextZoomed("Big", 6, 50, 2, 1, 1, 1, 1)    -- zoomed twice: 36 wide, 20 high
+        t:drawItemIcon({}, 60, 50, 1, 32, 32)            -- an icon 32 square
+    end)
+    local section = found.drawing
+    assert(texts(section) == "Left|Bait:|Bell Pepper|Big", texts(section))
+    for _, call in ipairs(section.calls) do
+        assert(call.method ~= "drawRect", "both backgrounds go")
+        assert(call.method ~= "drawLine2", "a line is not drawn again somewhere it was not")
+    end
+    -- From "Left" (6, 16) and its line above (6) to the icon's foot (82) and the far "Bell Pepper"'s end (216).
+    assert(section.x == 6 and section.y == 16 and section.h == 66 and section.w == 210, section.y .. " " .. section.h .. " " .. section.w)
 end)
 
 test("afterwards the panel is where its owner put it and draws as before", function()
@@ -270,6 +319,39 @@ test("the card puts the section under its own rows, widened to fit it, and the l
     local plain = { title = "Rag", groups = {} }
     Card.withLines(plain, { lines = { { label = "Rag" } } })
     assert(#plain.groups == 0, "nothing new: no group")
+    -- Laid out for a screen it cannot fit on, a drawing is left out whole.
+    local small = Card.layout(model, 600, 500)
+    for _, column in ipairs(small.columns) do for _, unit in ipairs(column) do assert(not unit.drawing, "too wide for the screen") end end
+end)
+
+test("the card draws another mod's section at its place on the card, as the mod drew it", function()
+    local Card = require "LootBox/ItemCard"
+    local tip = newTip()
+    local section = Lines.capture(tip, render).drawing
+    local model = { title = "Apple (Fresh)", groups = {} }
+    Card.withLines(model, { drawing = section, lines = {} })
+    local drawn = {}
+    local card = { width = 0, height = 0, backgroundColor = { r = 0, g = 0, b = 0, a = 1 }, borderColor = { r = 1, g = 1, b = 1, a = 1 } }
+    function card:getAbsoluteX() return 100 end
+    function card:getAbsoluteY() return 100 end
+    for _, name in ipairs({ "drawText", "drawTextRight", "drawRect", "drawRectBorder", "drawTextureScaled" }) do
+        card[name] = function(_, ...) drawn[#drawn + 1] = { name = name, args = { ... } } end
+    end
+    package.loaded["LootBox/UIKit"].colors = setmetatable({}, { __index = function() return { r = 1, g = 1, b = 1, a = 1 } end })
+    getCore = function() return { getScreenWidth = function() return 1280 end, getScreenHeight = function() return 720 end } end
+    local layout = Card.layout(model)
+    local x, y = Card.draw(card, model, layout)
+    -- The section starts under the title and the group's name, inside the card's padding (8): its first call
+    -- (the accent bar) goes to the card's left edge plus the padding, every other call shifted alike.
+    local accent, stale
+    for _, d in ipairs(drawn) do
+        if d.name == "drawRect" and d.args[3] == 2 then accent = d end
+        if d.args[1] == "Stale" then stale = d end
+    end
+    assert(accent and stale, "the section is drawn")
+    -- Text is (text, x, y, ...): "Stale" was 6 right of the accent bar and 10 below its top.
+    assert(accent.args[1] == x + 8 and stale.args[2] == accent.args[1] + 6 and stale.args[3] == accent.args[2] + 10)
+    assert(stale.args[4] == 1 and stale.args[5] == 0.6, "in its own colour")
 end)
 
 print(passed .. " tooltip line cases passed")
