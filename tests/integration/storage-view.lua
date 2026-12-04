@@ -44,7 +44,7 @@ package.loaded["LootBox/ItemCard"] = {show = function(tip, owner)
     forget = function() end, install = function() end}
 -- Reading other mods' lines has its own suite; here it only records being asked, with what the card is given.
 package.loaded["LootBox/TooltipLines"] = {active = function() return false end,
-    read = function(tip) tip.linesRead = (tip.linesRead or 0) + 1; return {{label = "Theirs"}} end}
+    read = function(tip) tip.linesRead = (tip.linesRead or 0) + 1; return {lines = {{label = "Theirs"}}} end}
 function getMouseX() return 200 end
 function getMouseY() return 150 end
 local View = require "LootBox/StorageView"
@@ -244,7 +244,7 @@ test("where the card stands in for the tooltip, the tooltip is not drawn and the
     -- (adjustPositionToAvoidOverlap with x - 48, y - 48). The stand-in takes that spot with no size, so nothing sits
     -- under the pointer to take the hover, and tells the card to keep off the square.
     assert(not tip.rendered, "the game's tooltip is not drawn")
-    assert(tip.linesRead == 1 and tip.lootBoxLines[1].label == "Theirs", "what other mods add is read for the card")
+    assert(tip.linesRead == 1 and tip.lootBoxLines.lines[1].label == "Theirs", "what other mods add is read for the card")
     assert(tip.cards == 1 and tip.x == 224 and tip.y == 174 and tip.width == 0 and tip.height == 0 and not tip.lootBoxUp)
     assert(tip.lootBoxLeft == -48 and tip.lootBoxAbove == -48)
     assert(tip.text == "Goes to Pantry", "LootBox's own lines still show")

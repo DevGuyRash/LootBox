@@ -8,6 +8,7 @@ local Log = require "LootBox/Log"
 local Stats = require "LootBox/ItemStats"
 local Catalog = require "LootBox/ItemCatalog"
 local F = require "LootBox/ItemFormulas"
+local TooltipLines = require "LootBox/TooltipLines"
 
 local Card = { MIN = 220, MAX = 420, VALUE = 170, GAP = 4, BAR = 3, CACHE_MS = 500 }
 
@@ -49,20 +50,25 @@ local function rowHeight(row) return K.LINE + (row.bar and Card.BAR + 2 or 0) en
 -- or a list's name is never left at the foot of a column. Columns that would
 -- go past maxWidth are left out, and the card says how many lines that hides.
 function Card.layout(model, maxHeight, maxWidth)
-    local label, value, delta, entry = 0, 0, 0, 0
+    local label, value, delta, entry, drawn = 0, 0, 0, 0, 0
     for _, group in ipairs(model.groups) do
         for _, row in ipairs(group.rows) do
-            label = math.max(label, K.width(row.label))
-            -- A value too wide for its column is written under its name instead.
-            local wide = K.width(row.text) > Card.VALUE
-            if not row.wrap and not row.items and not wide then value = math.max(value, K.width(row.text)) end
-            if row.delta then delta = math.max(delta, K.width(row.delta)) end
-            for _, item in ipairs(row.items or {}) do entry = math.max(entry, K.width(item.text) + COLUMN) end
+            if row.drawing then
+                drawn = math.max(drawn, row.drawing.w)
+            else
+                label = math.max(label, K.width(row.label))
+                -- A value too wide for its column is written under its name instead.
+                local wide = K.width(row.text) > Card.VALUE
+                if not row.wrap and not row.items and not wide then value = math.max(value, K.width(row.text)) end
+                if row.delta then delta = math.max(delta, K.width(row.delta)) end
+                for _, item in ipairs(row.items or {}) do entry = math.max(entry, K.width(item.text) + COLUMN) end
+            end
         end
     end
     local columns = math.max(label + COLUMN + value + (delta > 0 and COLUMN + delta or 0), entry)
     local head = K.width(model.title) + (model.vs and COLUMN + K.width(model.vs) or 0)
-    local width = math.max(Card.MIN, math.min(Card.MAX, math.max(columns, head) + PAD * 2))
+    -- What another mod drew keeps its own width, so the card widens for it.
+    local width = math.max(Card.MIN, math.min(Card.MAX, math.max(columns, head) + PAD * 2), drawn + PAD * 2)
     local inner = width - PAD * 2
     local layout = { column = width, inner = inner, label = label, value = value, delta = delta,
         chips = chips(model.summary, inner), notes = {}, lines = {} }
@@ -83,7 +89,9 @@ function Card.layout(model, maxHeight, maxWidth)
         units[#units + 1] = { group = group, height = K.LINE + 2, keep = true }
         for _, row in ipairs(group.rows) do
             local lines = nil
-            if row.items then
+            if row.drawing then
+                lines = nil
+            elseif row.items then
                 lines = {}
                 for _, item in ipairs(row.items) do
                     for _, line in ipairs(K.wrap(item.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = item.tone } end
@@ -101,7 +109,9 @@ function Card.layout(model, maxHeight, maxWidth)
                 lines = {}
                 for _, line in ipairs(K.wrap(row.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = row.valueTone } end
             end
-            if lines and row.plain then
+            if row.drawing then
+                units[#units + 1] = { drawing = row.drawing, height = row.drawing.h + 2 }
+            elseif lines and row.plain then
                 for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
             elseif lines then
                 layout.lines[row] = lines
@@ -134,7 +144,7 @@ function Card.layout(model, maxHeight, maxWidth)
         if #current > 0 then dealt[#dealt + 1] = current end
         local hidden = 0
         while #dealt > fit do
-            for _, unit in ipairs(table.remove(dealt)) do if unit.line or unit.row then hidden = hidden + 1 end end
+            for _, unit in ipairs(table.remove(dealt)) do if unit.line or unit.row or unit.drawing then hidden = hidden + 1 end end
         end
         return dealt, hidden
     end
@@ -250,6 +260,8 @@ function Card.draw(tip, model, layout)
                 else
                     text(tip, K.fit(unit.line.text, layout.inner - indent), cx + indent, cy, tone(unit.line.tone))
                 end
+            elseif unit.drawing then
+                TooltipLines.replay(tip, unit.drawing, cx, cy)
             elseif unit.bar then
                 bar(tip, unit.bar, cx, cy, layout.inner)
             else
@@ -279,29 +291,29 @@ end
 -- The card for what a tooltip shows, made again at most every CACHE_MS or
 -- when the item, the hands or Shift change.
 local known = {}
--- What other mods wrote on the tooltip, under the card's own rows: a line that
--- says what a row of the card already says, or the item's name, is left out.
-function Card.withLines(model, lines, item)
-    if not model or not lines or #lines == 0 then return model end
+-- What other mods add to the tooltip, under the card's own rows: what they drew,
+-- drawn again as they drew it, and rows they wrote into its layout, but for a
+-- row that says what the card already says, or the item's name.
+function Card.withLines(model, found, item)
+    if not model or not found then return model end
     local said = { [model.title] = true }
     for _, method in ipairs({ "getDisplayName", "getName" }) do
         local name = item and Catalog.call(item, method)
         if name then said[tostring(name)] = true end
     end
     for _, group in ipairs(model.groups) do
-        for _, row in ipairs(group.rows) do
-            said[tostring(row.label) .. "\0" .. tostring(row.text)] = true
-        end
+        for _, row in ipairs(group.rows) do said[tostring(row.label) .. "\0" .. tostring(row.text)] = true end
     end
     local rows = {}
-    for _, line in ipairs(lines) do
+    if found.drawing then rows[1] = { drawing = found.drawing } end
+    for _, line in ipairs(found.lines or {}) do
         local key = line.label .. "\0" .. tostring(line.text)
         if not said[line.label] and not said[key] then
             said[key] = true
             if line.text then
                 rows[#rows + 1] = { label = line.label, text = line.text, valueTone = line.valueColor }
             else
-                rows[#rows + 1] = { plain = true, label = line.label, text = line.label, valueTone = line.labelColor, spans = line.spans }
+                rows[#rows + 1] = { plain = true, label = line.label, text = line.label, valueTone = line.labelColor }
             end
         end
     end
