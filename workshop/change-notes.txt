@@ -1,17 +1,15 @@
-LootBox 0.10.12
+LootBox 0.10.13
 
-One card instead of two: the item card now shows in place of the game's tooltip.
+What your other tooltip mods show now comes along on the item card.
 
 ### What's changed
 
-- Hovering an item shows only the item card, where the game's tooltip used to be. The card has every line the game's tooltip shows, including encumbrance, so every item now gets one. It keeps clear of the pointer, and with a controller it sits above the window like the tooltip did.
-- With the card as your only tooltip, rows that read the same as what you hold are no longer folded behind Shift, and long lists such as a magazine's recipes are shown in full.
-- The game's tooltip still shows where the card cannot give every line: tooltips beside a right-click menu, crafting-bench slots, and the few items whose material and hit points the game keeps from mods (beer bottles and cans). If the card ever fails to draw, the game's tooltip appears instead.
-- A tape you have both watched and heard now says both.
-- Lines other mods add to the game's tooltip are hidden along with it. Turn this off under Settings > Storage: **Show the item card instead of the game's tooltip** to have the card beside the tooltip as before.
+- With the card standing in for the game's tooltip, what other mods add to the tooltip is drawn at the foot of the card under **From other mods**, as those mods draw it: a food mod's section with its bars, swatches and colours, or another mod's rows and columns. The card's own rows stay as they are above it.
+- It only appears when such a mod is installed and draws on the tooltip. LootBox names no other mod; it reads what is drawn. The mod's own background and border, and the item's name, are left out, since the card already has them, and a section that would not fit on screen is left out whole.
+- Rows a mod writes into the tooltip's own layout are shown as lines, unless they repeat one of the card's rows.
 
 ### Verification
 
-96 of 96 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Every line the game's item tooltip can draw was checked against the card in the game's own code. Played in a test world: an apple, a shotgun, shells and bleach each showed only the card, clear of the pointer, with no errors. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
+98 of 98 checks pass, every suite in Lua 5.1 and in the installed Build 42.22.2 Kahlua interpreter. Played in a test world with several tooltip mods: an apple showed a food mod's section with its macro bar and coloured legend, a knife another mod's rows with its accent bar, with no errors; with no other mods, cards were unchanged. Not tested live: multiplayer, split screen, controllers. The release ZIP holds exactly the tested build's files.
 
 **Install:** Extract `Contents/mods/LootBox` from the ZIP into `Zomboid/mods`, keeping both `42` and `common`. Enable LootBox in the normal Mods menu. The package contains only client-side Lua.
