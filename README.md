@@ -84,7 +84,7 @@ Hovering an item shows a card in place of the game's tooltip: everything the too
 - Fishing rods: how long the line holds for your Fishing, line and its condition, hook, bait; line, hooks and bait say what they do on a rod.
 - Lights and radios: hours left, reach, beam width; seeds: days to grow and when to sow, once the game would tell you; also fire fuel time, fluid held, medical power, charge remaining, and what an item weighs off you and where it would be carried (worn, held or on a belt).
 
-Where the card cannot read a line the game's tooltip has, such as a beer bottle's material and hit points, the tooltip still shows with the card beside it. Settings, Storage, **Show the item card instead of the game's tooltip** off puts the card beside the tooltip everywhere, and **Show an item's stats beside its tooltip** turns the card off.
+Where the card cannot read a line the game's tooltip has, such as a beer bottle's material and hit points, the tooltip still shows with the card beside it. Lines other tooltip mods add (AllInfo's, Second Nature's food lines and the like) are read from what they draw and shown at the foot of the card under **From other mods**, in their own colours; LootBox names none of them. Settings, Storage, **Show the item card instead of the game's tooltip** off puts the card beside the tooltip everywhere, and **Show an item's stats beside its tooltip** turns the card off.
 
 ## Pouring
 

@@ -88,11 +88,22 @@ function Card.layout(model, maxHeight, maxWidth)
                 for _, item in ipairs(row.items) do
                     for _, line in ipairs(K.wrap(item.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = item.tone } end
                 end
+            elseif row.plain then
+                -- A line of its own, as another mod wrote it, and nothing else: each word in its
+                -- own colour where it fits on one line, else wrapped in the colour it starts with.
+                lines = {}
+                if row.spans and #row.spans > 1 and K.width(row.text) <= inner then
+                    lines[1] = { text = row.text, tone = row.valueTone, flush = true, spans = row.spans }
+                else
+                    for _, line in ipairs(K.wrap(row.text, inner)) do lines[#lines + 1] = { text = line, tone = row.valueTone, flush = true } end
+                end
             elseif row.wrap or K.width(row.text) > Card.VALUE then
                 lines = {}
                 for _, line in ipairs(K.wrap(row.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = row.valueTone } end
             end
-            if lines then
+            if lines and row.plain then
+                for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
+            elseif lines then
                 layout.lines[row] = lines
                 units[#units + 1] = { label = row, height = K.LINE, keep = true }
                 for _, line in ipairs(lines) do units[#units + 1] = { line = line, height = K.LINE } end
@@ -229,7 +240,16 @@ function Card.draw(tip, model, layout)
                 -- A value written under its name keeps its change beside the name.
                 if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
             elseif unit.line then
-                text(tip, K.fit(unit.line.text, layout.inner - COLUMN), cx + COLUMN, cy, tone(unit.line.tone))
+                local indent = unit.line.flush and 0 or COLUMN
+                if unit.line.spans then
+                    local at, space = cx + indent, K.width(" ")
+                    for _, span in ipairs(unit.line.spans) do
+                        text(tip, span.text, at, cy, tone(span.color))
+                        at = at + K.width(span.text) + space
+                    end
+                else
+                    text(tip, K.fit(unit.line.text, layout.inner - indent), cx + indent, cy, tone(unit.line.tone))
+                end
             elseif unit.bar then
                 bar(tip, unit.bar, cx, cy, layout.inner)
             else
@@ -259,21 +279,51 @@ end
 -- The card for what a tooltip shows, made again at most every CACHE_MS or
 -- when the item, the hands or Shift change.
 local known = {}
-function Card.model(item, playerIndex, stackWeight, standalone)
+-- What other mods wrote on the tooltip, under the card's own rows: a line that
+-- says what a row of the card already says, or the item's name, is left out.
+function Card.withLines(model, lines, item)
+    if not model or not lines or #lines == 0 then return model end
+    local said = { [model.title] = true }
+    for _, method in ipairs({ "getDisplayName", "getName" }) do
+        local name = item and Catalog.call(item, method)
+        if name then said[tostring(name)] = true end
+    end
+    for _, group in ipairs(model.groups) do
+        for _, row in ipairs(group.rows) do
+            said[tostring(row.label) .. "\0" .. tostring(row.text)] = true
+        end
+    end
+    local rows = {}
+    for _, line in ipairs(lines) do
+        local key = line.label .. "\0" .. tostring(line.text)
+        if not said[line.label] and not said[key] then
+            said[key] = true
+            if line.text then
+                rows[#rows + 1] = { label = line.label, text = line.text, valueTone = line.valueColor }
+            else
+                rows[#rows + 1] = { plain = true, label = line.label, text = line.label, valueTone = line.labelColor, spans = line.spans }
+            end
+        end
+    end
+    if #rows > 0 then model.groups[#model.groups + 1] = { name = "From other mods", rows = rows } end
+    return model
+end
+
+function Card.model(item, playerIndex, stackWeight, standalone, lines)
     local chr = getSpecificPlayer(playerIndex)
     if not chr then return nil end
     local all, now = shift(), getTimestampMs()
     local primary, secondary = chr:getPrimaryHandItem(), chr:getSecondaryHandItem()
     if known.item == item and known.player == playerIndex and known.all == all and known.primary == primary
-        and known.secondary == secondary and known.stack == stackWeight and known.standalone == standalone
+        and known.secondary == secondary and known.stack == stackWeight and known.standalone == standalone and known.lines == lines
         and now >= known.stamp and now - known.stamp < Card.CACHE_MS then
         return known.model, known.layout
     end
     -- Kept before it is made, so an item the card cannot read fails once a
     -- half second rather than every frame.
     known = { item = item, player = playerIndex, all = all, primary = primary, secondary = secondary, stack = stackWeight,
-        standalone = standalone, stamp = now }
-    local model = Stats.card(item, chr, { all = all, stackWeight = stackWeight, standalone = standalone })
+        standalone = standalone, lines = lines, stamp = now }
+    local model = Card.withLines(Stats.card(item, chr, { all = all, stackWeight = stackWeight, standalone = standalone }), lines, item)
     known.model = model
     known.layout = model and Card.layout(model, getCore():getScreenHeight() - Card.GAP * 2, getCore():getScreenWidth() - Card.GAP * 2) or nil
     return known.model, known.layout
@@ -287,7 +337,7 @@ local function cardFor(tip, playerIndex)
     -- The pane hands the game's tooltip the weight of the stack under the pointer.
     local native = tip.tooltip
     local stack = native and native.getWeightOfStack and native:getWeightOfStack() or nil
-    return Card.model(tip.item, playerIndex, stack, App.preference("itemCardOnly") ~= false)
+    return Card.model(tip.item, playerIndex, stack, App.preference("itemCardOnly") ~= false, tip.lootBoxLines)
 end
 
 -- True once the card is drawn.
@@ -307,8 +357,16 @@ end
 -- Whether the card stands in for the game's tooltip on this one: the player wants
 -- only the card, it is drawn here, and it has every line the tooltip would.
 function Card.replaces(tip, playerIndex)
-    if App.preference("itemCardOnly") == false then return false end
-    return cardFor(tip, playerIndex) ~= nil and Card.covers(tip.item)
+    if App.preference("itemCardOnly") == false or not tip.item or not Card.covers(tip.item) then return false end
+    return cardFor(tip, playerIndex) ~= nil
+end
+
+-- Whether to read other mods' lines for this tooltip: only where the card may stand in for it.
+function Card.mayReplace(tip)
+    if App.preference("itemCardOnly") == false or App.preference("itemCard") == false then return false end
+    if tip.contextMenu or not tip.item or not instanceof(tip.item, "InventoryItem") then return false end
+    if ISContextMenu and ISContextMenu.instance and ISContextMenu.instance.visibleCheck then return false end
+    return Card.covers(tip.item)
 end
 
 function Card.forget() known = {} end
