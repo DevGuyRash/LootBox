@@ -89,9 +89,14 @@ function Card.layout(model, maxHeight, maxWidth)
                     for _, line in ipairs(K.wrap(item.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = item.tone } end
                 end
             elseif row.plain then
-                -- A line of its own, in its own colour, as another mod wrote it, and nothing else.
+                -- A line of its own, as another mod wrote it, and nothing else: each word in its
+                -- own colour where it fits on one line, else wrapped in the colour it starts with.
                 lines = {}
-                for _, line in ipairs(K.wrap(row.text, inner)) do lines[#lines + 1] = { text = line, tone = row.valueTone, flush = true } end
+                if row.spans and #row.spans > 1 and K.width(row.text) <= inner then
+                    lines[1] = { text = row.text, tone = row.valueTone, flush = true, spans = row.spans }
+                else
+                    for _, line in ipairs(K.wrap(row.text, inner)) do lines[#lines + 1] = { text = line, tone = row.valueTone, flush = true } end
+                end
             elseif row.wrap or K.width(row.text) > Card.VALUE then
                 lines = {}
                 for _, line in ipairs(K.wrap(row.text, inner - COLUMN)) do lines[#lines + 1] = { text = line, tone = row.valueTone } end
@@ -236,7 +241,15 @@ function Card.draw(tip, model, layout)
                 if row.delta then right(tip, row.delta, cedge, cy, tone(row.tone or "dim")) end
             elseif unit.line then
                 local indent = unit.line.flush and 0 or COLUMN
-                text(tip, K.fit(unit.line.text, layout.inner - indent), cx + indent, cy, tone(unit.line.tone))
+                if unit.line.spans then
+                    local at, space = cx + indent, K.width(" ")
+                    for _, span in ipairs(unit.line.spans) do
+                        text(tip, span.text, at, cy, tone(span.color))
+                        at = at + K.width(span.text) + space
+                    end
+                else
+                    text(tip, K.fit(unit.line.text, layout.inner - indent), cx + indent, cy, tone(unit.line.tone))
+                end
             elseif unit.bar then
                 bar(tip, unit.bar, cx, cy, layout.inner)
             else
@@ -288,7 +301,7 @@ function Card.withLines(model, lines, item)
             if line.text then
                 rows[#rows + 1] = { label = line.label, text = line.text, valueTone = line.valueColor }
             else
-                rows[#rows + 1] = { plain = true, label = line.label, text = line.label, valueTone = line.labelColor }
+                rows[#rows + 1] = { plain = true, label = line.label, text = line.label, valueTone = line.labelColor, spans = line.spans }
             end
         end
     end

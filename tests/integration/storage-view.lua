@@ -43,7 +43,7 @@ package.loaded["LootBox/ItemCard"] = {show = function(tip, owner)
     replaces = function(tip) return tip.cardReplaces == true end, mayReplace = function(tip) return tip.cardReplaces == true end,
     forget = function() end, install = function() end}
 -- Reading other mods' lines has its own suite; here it only records being asked, with what the card is given.
-package.loaded["LootBox/TooltipLines"] = {reset = function() end, active = function() return false end,
+package.loaded["LootBox/TooltipLines"] = {active = function() return false end,
     read = function(tip) tip.linesRead = (tip.linesRead or 0) + 1; return {{label = "Theirs"}} end}
 function getMouseX() return 200 end
 function getMouseY() return 150 end

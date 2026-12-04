@@ -230,13 +230,13 @@ local function hookTooltip()
     -- Another mod may draw some tooltips itself, without NeatUI's lines.
     local inner = ISToolTipInv.render
     local function render(self, ...)
-        if self.lootBoxRendering then return inner(self, ...) end
+        -- A tooltip drawn inside a read of another's is drawn as it is, and read for nothing.
+        if self.lootBoxRendering or TooltipLines.active() then return inner(self, ...) end
         -- In place of the tooltip: the card and LootBox's lines go where it would have
         -- been, and nothing else draws it.
         -- If the card fails to draw, the tooltip draws after all.
         local owner, linesDrawn = ownerOf(self), false
         -- What other mods add to the tooltip goes on the card that stands in for it.
-        TooltipLines.reset()
         self.lootBoxLines = nil
         if Log.guard("ItemCard.mayReplace", ItemCard.mayReplace, self) == true then
             self.lootBoxLines = Log.guard("TooltipLines.read", TooltipLines.read, self, inner, owner, ...)
