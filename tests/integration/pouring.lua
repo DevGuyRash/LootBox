@@ -94,6 +94,18 @@ for _, mp in ipairs({ false, true }) do
         assert(job.state == 'cancelled' and job.reason:find('liquid changed') and near(b.fluid.amount, 0), job.reason)
     end)
 
+    case('reports an emptied source instead of a completed pour', function()
+        local a, b, reserve = give(vessel(0.73)), give(vessel(0)), give(vessel(0))
+        local job = pour(entry(a), { entry(b) })
+        -- Another ordinary transfer takes the source while the flow waits for the queue.
+        local from, into = ISFluidContainer:new(a.fluid), ISFluidContainer:new(reserve.fluid)
+        ISTimedActionQueue.add(ISFluidTransferAction:new(player, from, from:getFluidObject(), into, into:getFluidObject(), 0.73))
+        Game.run(job)
+        assert(job.state == 'cancelled' and job.reason == 'There is no liquid left to pour from the source', job.reason)
+        assert(job.count == 0 and job.liters == 0 and not job.launched)
+        assert(a.fluid.amount == 0 and b.fluid.amount == 0 and near(reserve.fluid.amount, 0.73))
+    end)
+
     case('follows a vessel moved to another bag', function()
         local bag = Game.item('Base.Bag')
         bag.inside = Game.container('bag', { bag = bag })
