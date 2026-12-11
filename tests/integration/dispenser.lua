@@ -151,4 +151,34 @@ local anchor = Dispenser.capture(player, { object })
 assert(#Dispenser.destinations(player, Game.world, anchor) == 0, 'a full bottle offers nothing')
 assert(Dispenser.capture(player, { object, Game.dispenser(Game.square(9, 10), 1) }) == nil, 'two dispensers are not one choice')
 assert(Dispenser.capture(player, {}) == nil)
+
+-- Capture the menu at its rendering boundary; discovery still uses real
+-- dispenser, bottle, fluid and inventory logic.
+local DispenserMenu, Rows = require 'LootBox/DispenserMenu', require 'LootBox/FluidRows'
+local originalAdd, heading, choices = Rows.add
+Rows.add = function(_, _, _, _, _, tip, rows)
+    heading, choices = tip, rows
+    return #rows > 0
+end
+local function menuFor(amount, unknownName)
+    player = Game.reset(false)
+    local stand = Game.dispenser(Game.square(11, 10), amount)
+    if unknownName then
+        stand.fluid.getPrimaryFluid = function() return nil end
+        stand.fluid.getUiName = function() return nil end
+    end
+    if amount == nil then give(Game.bottle(3)) end
+    bucket(4)
+    assert(DispenserMenu.add({playerIndex=0, objects={stand}, app={world=Game.world}}))
+end
+menuFor(6, true)
+assert(heading:find('6 / 18.9 L', 1, true) and not heading:find('Empty', 1, true), heading)
+menuFor(6)
+assert(heading:find('Water', 1, true), heading)
+menuFor(0)
+assert(heading:find('Empty', 1, true), heading)
+menuFor(nil)
+local donorTip = choices[1].children[1].tip
+assert(donorTip:find('carried bottle', 1, true) and not donorTip:find('again', 1, true), donorTip)
+Rows.add = originalAdd
 print('dispenser tests passed')
