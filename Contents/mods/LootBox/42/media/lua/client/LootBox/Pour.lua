@@ -85,7 +85,11 @@ function Pour:next()
     if not self.ending then
         source, problem = self:live(self.source)
         if not source then self:unwind(problem)
-        elseif not target or not Vessels.amount(source.amount, source.amount) then self:unwind("The pouring is done", "finished") end
+        elseif not target then self:unwind("The pouring is done", "finished")
+        elseif not Vessels.amount(source.amount, source.amount) then
+            if self.count == 0 then self:unwind("There is no liquid left to pour from the source")
+            else self:unwind("The pouring is done", "finished") end
+        end
     end
     if not self.ending then
         local live, why = self:live(target)
