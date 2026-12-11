@@ -75,6 +75,8 @@ end
 local function donorRows(ctx,anchor,bottle,donors,truncated)
     local rows,liquids={},{}
     local groupDonors=anchor.kind=="mounted" and not truncated
+    local steps=anchor.kind=="mounted" and "Takes the bottle, pours and fits the same bottle again."
+        or "Fills the selected carried bottle and fits it to the stand."
     for _,e in ipairs(donors) do
         local how=relation(e,bottle)
         local liquid=Inventory.liquid(e.fluid)
@@ -83,7 +85,7 @@ local function donorRows(ctx,anchor,bottle,donors,truncated)
         local title=kind..", "..litres(e.amount,e.capacity)
         if how=="mixes" then title=title.." (mixes with "..(contents(bottle.state) or "other liquid")..")" end
         rows[#rows+1]={title=title,kind=kind,place=e.place,item=e.item,
-            tip="From "..e.label..". Takes the bottle, pours and fits the same bottle again.",
+            tip="From "..e.label..". "..steps,
             start=start(ctx,anchor,e,bottle)}
         if groupDonors and how~="mixes" then
             local group
@@ -138,7 +140,8 @@ local function add(given)
     local tip="Choose the bottle, then what to fill it from."
     if anchor.kind=="mounted" then
         local state=bottles[1] and bottles[1].state
-        tip=state and ((contents(state) or "Empty")..", "..litres(state.amount,state.cap)) or nil
+        tip=state and ((state.amount==0 and "Empty" or contents(state) or "Unknown liquid")
+            ..", "..litres(state.amount,state.cap)) or nil
     end
     local added=Rows.add(ctx,given.parent,title,TANK,nil,tip,rows)
     Log.trace(nil,"MENU","menu","dispenser","stand",anchor.kind,"square",Log.point(anchor.square),"bottles",#bottles,
